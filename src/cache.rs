@@ -202,12 +202,12 @@ fn discover(bases: impl IntoIterator<Item = PathBuf>) -> (BTreeSet<PathBuf>, usi
     (roots, missing)
 }
 
-pub fn scan() -> Report {
+pub fn libraries() -> (BTreeSet<PathBuf>, usize) {
     let Some(home) = env::var_os("HOME")
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
     else {
-        return Report::default();
+        return (BTreeSet::new(), 0);
     };
     let steam = [
         ".local/share/Steam",
@@ -215,7 +215,11 @@ pub fn scan() -> Report {
         ".steam/root",
         ".var/app/com.valvesoftware.Steam/data/Steam",
     ];
-    let (paths, undiscoverable) = discover(steam.into_iter().map(|p| home.join(p)));
+    discover(steam.into_iter().map(|p| home.join(p)))
+}
+
+pub fn scan() -> Report {
+    let (paths, undiscoverable) = libraries();
     let libraries = paths
         .into_iter()
         .map(|steamapps| Library {

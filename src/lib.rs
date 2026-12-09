@@ -2,6 +2,7 @@ pub mod actions;
 pub mod cache;
 pub mod catalog;
 pub mod flatpak;
+pub mod maintenance;
 pub mod proton;
 mod safe_fs;
 pub mod system;

@@ -1,5 +1,6 @@
 use crate::{
     flatpak::{self, Scope},
+    maintenance::ShaderTarget,
     proton,
 };
 use std::sync::atomic::AtomicBool;
@@ -12,6 +13,7 @@ pub enum Action {
     Update(Scope),
     ProtonInstall(String),
     ProtonRemove(String),
+    ShaderMove(ShaderTarget, bool),
 }
 
 impl Action {
@@ -26,6 +28,9 @@ impl Action {
                 if target.is_empty() { "latest" } else { target }.into(),
             )),
             "ge-remove" if !target.is_empty() => Ok(Self::ProtonRemove(target.into())),
+            "shader-backup" | "shader-restore" => {
+                ShaderTarget::parse(target).map(|t| Self::ShaderMove(t, op == "shader-restore"))
+            }
             _ => Err("Invalid action or target; choose an exact app ID or GE-Proton tag."),
         }
     }
@@ -47,6 +52,22 @@ impl Action {
             _ => None,
         };
         let detail = match (self, en) {
+            (Self::ShaderMove(t, false), true) => format!(
+                "Move the shader cache for {} to a reversible backup in this library. No space is freed yet; compatdata is untouched. Quit Steam first.",
+                t.show()
+            ),
+            (Self::ShaderMove(t, false), false) => format!(
+                "在同一游戏库内移出 {} 的着色器缓存，可恢复。不会释放空间，也不会碰 compatdata。请先退出 Steam。",
+                t.show()
+            ),
+            (Self::ShaderMove(t, true), true) => format!(
+                "Restore the shader cache for {} without overwriting a new cache. Quit Steam first.",
+                t.show()
+            ),
+            (Self::ShaderMove(t, true), false) => format!(
+                "恢复 {} 的着色器缓存，不覆盖 Steam 新建的缓存。请先退出 Steam。",
+                t.show()
+            ),
             (Self::Flathub(_), true) => "Add the official Flathub remote if missing.".to_owned(),
             (Self::Flathub(_), false) => "仅在缺失时添加官方 Flathub 软件源。".to_owned(),
             (Self::Install(_, id), true) => format!(
@@ -92,6 +113,12 @@ impl Action {
                     .map_err(|e| e.to_string());
             }
             Self::ProtonRemove(tag) => proton::remove(tag).map_err(|e| e.to_string()),
+            Self::ShaderMove(target, restore) => {
+                return target
+                    .execute(*restore)
+                    .map(|p| Some(p.display().to_string()))
+                    .map_err(|e| e.to_string());
+            }
         }
         .map(|_| None)
     }

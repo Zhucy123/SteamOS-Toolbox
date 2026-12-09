@@ -239,6 +239,8 @@ fn gui() -> Result<(), slint::PlatformError> {
             3 => "update",
             4 => "ge-install",
             5 => "ge-remove",
+            6 => "shader-backup",
+            7 => "shader-restore",
             _ => return,
         };
         let scope = if system {
@@ -379,7 +381,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage [--en]\n--action flathub|install|uninstall|update|ge-install|ge-remove [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage [--en]\n--action flathub|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--action") => return action_cli(&args[1..]),
