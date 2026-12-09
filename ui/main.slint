@@ -88,6 +88,12 @@ export component Toolbox inherits Window {
                 primary: root.page == 4;
                 clicked => { root.load(4); }
             }
+            Button {
+                text: root.english ? "Gaming" : "游戏平台";
+                enabled: !root.busy && !root.confirming;
+                primary: root.page == 5;
+                clicked => { root.load(5); }
+            }
             Rectangle { horizontal-stretch: 1; }
             Button {
                 text: root.english ? "Refresh" : "刷新";
@@ -102,7 +108,8 @@ export component Toolbox inherits Window {
                   : root.page == 1 ? (root.english ? "INSTALLED APPLICATIONS" : "已安装应用")
                   : root.page == 2 ? (root.english ? "LIBRARY SIZE PREVIEW" : "游戏库占用预览")
                   : root.page == 3 ? (root.english ? "APPLICATIONS & GE-PROTON" : "应用与 GE-PROTON")
-                  : (root.english ? "READ-ONLY SYSTEM CHECKS" : "高级系统检查 · 只读"));
+                  : root.page == 4 ? (root.english ? "READ-ONLY SYSTEM CHECKS" : "高级系统检查 · 只读")
+                  : (root.english ? "GAME PLATFORMS & DECKY" : "游戏平台与 DECKY"));
             color: root.light ? #095d5b : #73d9d2;
             font-size: 15px;
             font-weight: 700;
@@ -151,6 +158,32 @@ export component Toolbox inherits Window {
                     clicked => { target.text = root.add-catalog(choices.current-index, target.text); }
                 }
             }
+        }
+        if !root.about && root.page == 5 : HorizontalLayout {
+            spacing: 8px;
+            platform := ComboBox {
+                model: ["Epic Games", "Ubisoft Connect", "Battle.net", "Decky Loader"];
+                enabled: !root.busy && !root.confirming;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: root.english ? "Install client" : "安装客户端";
+                enabled: !root.busy && !root.confirming && platform.current-index < 3;
+                clicked => { root.preview(8, false, platform.current-index == 0 ? "epic" : platform.current-index == 1 ? "ubisoft" : "battlenet"); }
+            }
+            Button {
+                text: root.english ? "Open client" : "打开客户端";
+                enabled: !root.busy && !root.confirming && platform.current-index < 3;
+                clicked => { root.preview(9, false, platform.current-index == 0 ? "epic" : platform.current-index == 1 ? "ubisoft" : "battlenet"); }
+            }
+            Button {
+                text: root.english ? "Upstream guide" : "上游指南";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(10, false, platform.current-index == 0 ? "epic" : platform.current-index == 1 ? "ubisoft" : platform.current-index == 2 ? "battlenet" : "decky"); }
+            }
+        }
+        if !root.about && (root.page == 3 || root.page == 5) : VerticalLayout {
+            spacing: 7px;
             if root.notice-en != "" : TextEdit {
                 read-only: true;
                 wrap: word-wrap;

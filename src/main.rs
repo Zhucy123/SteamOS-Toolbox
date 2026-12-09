@@ -1,6 +1,8 @@
 use std::sync::atomic::AtomicBool;
 use std::{env, fmt::Write as _, process::ExitCode};
-use steamdeck_toolbox::{actions::Action, advanced, cache, catalog, flatpak, proton, size, system};
+use steamdeck_toolbox::{
+    actions::Action, advanced, cache, catalog, flatpak, gaming, proton, size, system,
+};
 
 #[derive(Clone, Copy)]
 enum View {
@@ -9,6 +11,7 @@ enum View {
     Caches,
     Manage,
     Advanced,
+    Gaming,
 }
 
 impl View {
@@ -19,6 +22,7 @@ impl View {
             2 => Self::Caches,
             3 => Self::Manage,
             4 => Self::Advanced,
+            5 => Self::Gaming,
             _ => Self::System,
         }
     }
@@ -104,6 +108,58 @@ fn report(view: View) -> Report {
                 "Could not read the Flatpak inventory. Check your Flatpak installation.",
             ),
         },
+        View::Gaming => {
+            let flatpaks = flatpak::installed();
+            for entry in gaming::Entry::ALL {
+                let name = entry.name();
+                if let Some((client, id)) = entry.client() {
+                    let found = match &flatpaks {
+                        flatpak::Status::Available(apps) if apps.iter().any(|app| app.id == id) => {
+                            ("已安装", "Installed")
+                        }
+                        flatpak::Status::Available(_) => ("未安装", "Not installed"),
+                        _ => ("安装状态未知", "Installation status unavailable"),
+                    };
+                    out.line(
+                        format!("{name} → {client} · {}", found.0),
+                        format!("{name} → {client} · {}", found.1),
+                    );
+                } else {
+                    let info = gaming::decky();
+                    let state = if info.loader_present {
+                        (
+                            "找到加载器文件，运行状态未检查",
+                            "Loader file found; service not checked",
+                        )
+                    } else if info.available {
+                        (
+                            "找到 homebrew 目录，未找到常见加载器文件",
+                            "Homebrew directory found; loader file not found",
+                        )
+                    } else {
+                        (
+                            "未找到常见安装目录",
+                            "Default installation directory not found",
+                        )
+                    };
+                    out.line(
+                        format!("\n{name} · {}", state.0),
+                        format!("\n{name} · {}", state.1),
+                    );
+                    for (plugin, version) in info.plugins {
+                        let row = format!("  {plugin}  {}", version.unwrap_or_default());
+                        out.line(&row, &row);
+                    }
+                    if info.skipped != 0 {
+                        out.line(
+                            format!("  有 {} 个插件条目未能读取", info.skipped),
+                            format!("  {} plugin entries not read", info.skipped),
+                        );
+                    }
+                }
+                out.line(entry.guide(), entry.guide());
+            }
+        }
         View::Advanced => {
             let status = advanced::inspect();
             let state = |detected| {
@@ -292,6 +348,10 @@ fn gui() -> Result<(), slint::PlatformError> {
         if app.get_busy() {
             return;
         }
+        if app.get_page() != index {
+            app.set_notice_zh("".into());
+            app.set_notice_en("".into());
+        }
         app.set_page(index);
         app.set_busy(true);
         app.set_summary_zh("正在读取……".into());
@@ -324,6 +384,9 @@ fn gui() -> Result<(), slint::PlatformError> {
             5 => "ge-remove",
             6 => "shader-backup",
             7 => "shader-restore",
+            8 => "game-install",
+            9 => "game-launch",
+            10 => "game-guide",
             _ => return,
         };
         let scope = if system {
@@ -373,9 +436,10 @@ fn gui() -> Result<(), slint::PlatformError> {
         app.set_notice_en("Working. Keep the Toolbox open.".into());
         cancel.store(false, std::sync::atomic::Ordering::Relaxed);
         let (weak, cancel) = (weak.clone(), cancel.clone());
+        let view = View::from_index(app.get_page());
         std::thread::spawn(move || {
             let result = action.execute(&cancel);
-            let data = report(View::Manage);
+            let data = report(view);
             let _ = weak.upgrade_in_event_loop(move |app| {
                 let (zh, en) = match result {
                     Ok(Some(detail)) => (format!("完成：{detail}"), format!("Done: {detail}")),
@@ -464,7 +528,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced [--en]\n--action flathub|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming [--en]\n--action flathub|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|game-install|game-launch|game-guide [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--action") => return action_cli(&args[1..]),
@@ -475,8 +539,9 @@ fn main() -> ExitCode {
                 "caches" => View::Caches,
                 "manage" => View::Manage,
                 "advanced" => View::Advanced,
+                "gaming" => View::Gaming,
                 _ => {
-                    eprintln!("Expected system, flatpak, caches, manage or advanced.");
+                    eprintln!("Expected system, flatpak, caches, manage, advanced or gaming.");
                     return ExitCode::from(2);
                 }
             };

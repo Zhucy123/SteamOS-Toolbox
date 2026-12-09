@@ -1,5 +1,6 @@
 use crate::{
     flatpak::{self, Scope},
+    gaming,
     maintenance::ShaderTarget,
     proton,
 };
@@ -14,6 +15,7 @@ pub enum Action {
     ProtonInstall(String),
     ProtonRemove(String),
     ShaderMove(ShaderTarget, bool),
+    Gaming(gaming::Request),
 }
 
 impl Action {
@@ -28,6 +30,12 @@ impl Action {
                 if target.is_empty() { "latest" } else { target }.into(),
             )),
             "ge-remove" if !target.is_empty() => Ok(Self::ProtonRemove(target.into())),
+            "game-install" | "game-launch" | "game-guide" if matches!(scope, Scope::User) => {
+                gaming::Request::parse(op, target).map(Self::Gaming)
+            }
+            "game-install" | "game-launch" | "game-guide" => {
+                Err("Gaming handoffs do not support --system.")
+            }
             "shader-backup" | "shader-restore" => {
                 ShaderTarget::parse(target).map(|t| Self::ShaderMove(t, op == "shader-restore"))
             }
@@ -52,6 +60,7 @@ impl Action {
             _ => None,
         };
         let detail = match (self, en) {
+            (Self::Gaming(request), _) => request.describe(en),
             (Self::ShaderMove(t, false), true) => format!(
                 "Move the shader cache for {} to a reversible backup in this library. No space is freed yet; compatdata is untouched. Quit Steam first.",
                 t.show()
@@ -119,6 +128,7 @@ impl Action {
                     .map_err(|e| e.to_string());
             }
             Self::ProtonRemove(tag) => proton::remove(tag).map_err(|e| e.to_string()),
+            Self::Gaming(request) => return request.execute(),
             Self::ShaderMove(target, restore) => {
                 return target
                     .execute(*restore)

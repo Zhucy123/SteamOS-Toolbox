@@ -1,6 +1,6 @@
 # SteamOS Toolbox
 
-SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.1 是整合测试版，不是旧版的完整替代。** 原 Python 仓库不受影响。
+SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.2 是整合测试版，不是旧版的完整替代。** 原 Python 仓库不受影响。
 
 ## 启动
 
@@ -12,6 +12,7 @@ SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.1 是整�
 - **Flatpak**：用户与系统清单分开；添加 Flathub、从目录选多个应用或按 ID 安装、卸载、按范围更新。默认当前用户；系统范围可能需要系统授权。卸载不删除应用数据。
 - **GE-Proton**：原生 Steam 最新版或指定标签；从官方 GitHub 下载、验证上游 SHA-512 并暂存解包，不覆盖已有版本。仅卸载由本工具安装的版本。暂不支持 Flatpak Steam 的 GE 安装。
 - **着色器缓存**：退出 Steam 后可把某个 App ID 的缓存移出并恢复；已重新生成的缓存不会被覆盖。不触碰 Proton 前缀或存档。备份位于同一库的 `steamapps/.steamos-toolbox-shader-backups`，不会释放磁盘空间。
+- **游戏平台与 Decky**：为当前用户安装或打开 Heroic（Epic）、Lutris（Ubisoft/Battle.net）；Decky 显示常见安装文件与插件元数据，提供上游指南，不负责提权安装。
 - **高级检查**：UEFI、EFI 变量可见性、NTFS 挂载和 fstab 条目、Swap、ZRAM；不执行系统写入。
 - **设置**：中英文、深浅色记忆。应用不以 root 运行。每项更改都要先预览再确认。
 
@@ -25,10 +26,12 @@ SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.1 是整�
 ./steamdeck-toolbox --inspect caches
 ./steamdeck-toolbox --inspect manage
 ./steamdeck-toolbox --inspect advanced
+./steamdeck-toolbox --inspect gaming
 
 # 默认只给出计划。加 --apply 才执行。
 ./steamdeck-toolbox --action install org.mozilla.firefox
 ./steamdeck-toolbox --action ge-install latest
+./steamdeck-toolbox --action game-install epic
 ./steamdeck-toolbox --action shader-backup 'APPID@/absolute/path/to/steamapps'
 ```
 
@@ -36,7 +39,7 @@ Flatpak 操作可用 `--user` 或 `--system` 指定范围。GE-Proton 在下载�
 
 ## 开发
 
-Ubuntu 22.04 CI 使用 Rust stable 和 `libfontconfig1-dev` 构建；运行时不需要编译工具。项目保留木兰宽松许可证第 2 版；Slint 按随附的免版税桌面许可使用，About 页面有归属标识。
+Ubuntu 22.04 CI 使用 Rust stable 和 `libfontconfig1-dev` 构建，并以系统 XKB 和字体库验证 X11 启动；运行时不需要编译工具。项目保留木兰宽松许可证第 2 版；Slint 按随附的免版税桌面许可使用，About 页面有归属标识。
 
 ```sh
 cargo fmt --check

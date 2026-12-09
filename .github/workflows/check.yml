@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable && rustup default stable && rustup component add rustfmt
-      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev fonts-noto-cjk xvfb xauth xdotool
+      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev fonts-noto-cjk libxkbcommon-x11-0 libxcb-xkb1 xvfb xauth xdotool
       - run: cargo fmt --check
       - run: cargo test --locked --no-default-features
       - run: cargo test --locked --release
@@ -34,7 +34,7 @@ jobs:
           '
       - name: Package beta
         run: |
-          pkg=steamos-toolbox-0.2.0-beta.1-linux-x86_64
+          pkg=steamos-toolbox-0.2.0-beta.2-linux-x86_64
           mkdir -p "dist/$pkg"
           install -m 755 target/release/steamdeck-toolbox "dist/$pkg/"
           cp README.md ROADMAP.md FEATURES.md TEST-PLAN.md LICENSE "dist/$pkg/"
@@ -43,5 +43,5 @@ jobs:
           (cd dist && sha256sum "$pkg.tar.gz" > "$pkg.tar.gz.sha256")
       - uses: actions/upload-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.1-linux-x86_64
+          name: steamos-toolbox-0.2.0-beta.2-linux-x86_64
           path: dist/*.tar.gz*

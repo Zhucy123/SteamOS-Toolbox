@@ -78,3 +78,62 @@ fn flatpak_plan_does_not_execute_and_apply_uses_exact_scope() {
         "--system\nuninstall\n--noninteractive\n--app\norg.mozilla.firefox\n"
     );
 }
+
+#[test]
+fn gaming_platform_actions_use_fixed_arguments_and_never_use_system_scope() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let log = home.path().join("calls");
+    let fake = home.path().join("flatpak");
+    fs::write(
+        &fake,
+        "#!/bin/sh\n[ \"$1\" != list ] || exit 0\n{ printf '[call]\\n'; printf '%s\\n' \"$@\"; } >> \"$HOME/calls\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamdeck-toolbox"))
+            .args(args)
+            .env("PATH", home.path())
+            .env("HOME", home.path())
+            .output()
+            .unwrap()
+    };
+    assert!(invoke(&["--inspect", "gaming", "--en"]).status.success());
+    assert!(
+        invoke(&["--action", "game-install", "epic"])
+            .status
+            .success()
+    );
+    assert!(
+        !invoke(&["--action", "game-install", "epic", "--system", "--apply"])
+            .status
+            .success()
+    );
+    assert!(
+        !invoke(&["--action", "game-install", "decky", "--apply"])
+            .status
+            .success()
+    );
+    assert!(!log.exists());
+    assert!(
+        invoke(&["--action", "game-install", "epic", "--apply"])
+            .status
+            .success()
+    );
+    let calls = fs::read_to_string(&log).unwrap();
+    assert_eq!(
+        calls,
+        "[call]\n--user\nremote-add\n--noninteractive\n--if-not-exists\nflathub\nhttps://dl.flathub.org/repo/flathub.flatpakrepo\n[call]\n--user\ninstall\n--noninteractive\n--app\nflathub\ncom.heroicgameslauncher.hgl\n"
+    );
+    assert!(
+        invoke(&["--action", "game-launch", "battlenet", "--apply"])
+            .status
+            .success()
+    );
+    assert!(
+        fs::read_to_string(&log)
+            .unwrap()
+            .ends_with("[call]\nrun\nnet.lutris.Lutris\n")
+    );
+}

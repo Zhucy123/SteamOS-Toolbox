@@ -3,6 +3,7 @@ pub mod advanced;
 pub mod cache;
 pub mod catalog;
 pub mod flatpak;
+pub mod gaming;
 pub mod maintenance;
 pub mod preferences;
 pub mod proton;
