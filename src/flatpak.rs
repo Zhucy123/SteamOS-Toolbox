@@ -235,22 +235,36 @@ pub fn add_flathub(scope: Scope) -> Result<(), String> {
     )
 }
 
-pub fn install(scope: Scope, id: &str) -> Result<(), String> {
-    if !valid_app(id) {
-        return Err("Invalid Flatpak application ID.".into());
+pub fn app_ids(input: &str) -> Result<Vec<String>, &'static str> {
+    let mut ids = Vec::new();
+    for id in input.split(',').map(str::trim) {
+        if !valid_app(id) || ids.len() >= 40 {
+            return Err("Use up to 40 exact Flatpak application IDs, separated by commas.");
+        }
+        if !ids.iter().any(|existing| existing == id) {
+            ids.push(id.to_owned());
+        }
     }
-    run(
-        scope,
-        &["install", "--noninteractive", "--app", "flathub", id],
-    )
+    Ok(ids)
 }
 
-pub fn uninstall(scope: Scope, id: &str) -> Result<(), String> {
-    if !valid_app(id) {
+pub fn install(scope: Scope, ids: &[String]) -> Result<(), String> {
+    if ids.is_empty() || !ids.iter().all(|id| valid_app(id)) {
+        return Err("Invalid Flatpak application ID.".into());
+    }
+    let mut args = vec!["install", "--noninteractive", "--app", "flathub"];
+    args.extend(ids.iter().map(String::as_str));
+    run(scope, &args)
+}
+
+pub fn uninstall(scope: Scope, ids: &[String]) -> Result<(), String> {
+    if ids.is_empty() || !ids.iter().all(|id| valid_app(id)) {
         return Err("Invalid Flatpak application ID.".into());
     }
     // Do not add --delete-data, --unused, --all or --force-remove.
-    run(scope, &["uninstall", "--noninteractive", "--app", id])
+    let mut args = vec!["uninstall", "--noninteractive", "--app"];
+    args.extend(ids.iter().map(String::as_str));
+    run(scope, &args)
 }
 
 pub fn update(scope: Scope) -> Result<(), String> {
@@ -260,6 +274,16 @@ pub fn update(scope: Scope) -> Result<(), String> {
 #[cfg(test)]
 mod action_tests {
     use super::*;
+
+    #[test]
+    fn batch_ids_are_deduplicated_and_reject_the_entire_list_on_error() {
+        assert_eq!(
+            app_ids("org.x.App, org.x.Second, org.x.App").unwrap(),
+            ["org.x.App", "org.x.Second"]
+        );
+        assert!(app_ids("org.x.App,--all").is_err());
+        assert!(app_ids("org.x.App,").is_err());
+    }
 
     #[test]
     fn only_application_ids_are_accepted() {

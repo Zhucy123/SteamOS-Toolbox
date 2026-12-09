@@ -324,6 +324,11 @@ pub fn install(requested: &str, cancel: &AtomicBool) -> Result<String> {
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_body(Some(Duration::from_secs(1500)))
         .https_only(true)
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
         .user_agent("SteamOS-Toolbox")
         .build()
         .into();

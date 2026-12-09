@@ -8,8 +8,8 @@ use std::sync::atomic::AtomicBool;
 #[derive(Debug, Clone)]
 pub enum Action {
     Flathub(Scope),
-    Install(Scope, String),
-    Uninstall(Scope, String),
+    Install(Scope, Vec<String>),
+    Uninstall(Scope, Vec<String>),
     Update(Scope),
     ProtonInstall(String),
     ProtonRemove(String),
@@ -21,8 +21,8 @@ impl Action {
         let target = target.trim();
         match op {
             "flathub" if target.is_empty() => Ok(Self::Flathub(scope)),
-            "install" if flatpak::valid_app(target) => Ok(Self::Install(scope, target.into())),
-            "uninstall" if flatpak::valid_app(target) => Ok(Self::Uninstall(scope, target.into())),
+            "install" => flatpak::app_ids(target).map(|ids| Self::Install(scope, ids)),
+            "uninstall" => flatpak::app_ids(target).map(|ids| Self::Uninstall(scope, ids)),
             "update" if target.is_empty() => Ok(Self::Update(scope)),
             "ge-install" => Ok(Self::ProtonInstall(
                 if target.is_empty() { "latest" } else { target }.into(),
@@ -70,14 +70,20 @@ impl Action {
             ),
             (Self::Flathub(_), true) => "Add the official Flathub remote if missing.".to_owned(),
             (Self::Flathub(_), false) => "仅在缺失时添加官方 Flathub 软件源。".to_owned(),
-            (Self::Install(_, id), true) => format!(
-                "Install {id} from the configured Flathub remote; required runtimes may also be installed."
+            (Self::Install(_, ids), true) => format!(
+                "Install {} from the configured Flathub remote; required runtimes may also be installed.",
+                ids.join(", ")
             ),
-            (Self::Install(_, id), false) => {
-                format!("从已配置的 Flathub 安装 {id}，可能同时安装所需运行库。")
+            (Self::Install(_, ids), false) => {
+                format!(
+                    "从已配置的 Flathub 安装 {}，可能同时安装所需运行库。",
+                    ids.join("、")
+                )
             }
-            (Self::Uninstall(_, id), true) => format!("Uninstall {id}; preserve application data."),
-            (Self::Uninstall(_, id), false) => format!("卸载 {id}，保留应用数据。"),
+            (Self::Uninstall(_, ids), true) => {
+                format!("Uninstall {}; preserve application data.", ids.join(", "))
+            }
+            (Self::Uninstall(_, ids), false) => format!("卸载 {}，保留应用数据。", ids.join("、")),
             (Self::Update(_), true) => {
                 "Update all Flatpak apps and runtimes in this scope.".to_owned()
             }

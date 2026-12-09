@@ -250,6 +250,28 @@ fn gui() -> Result<(), slint::PlatformError> {
     use slint::ComponentHandle;
     let app = Toolbox::new()?;
     let prefs = steamdeck_toolbox::preferences::read();
+    let catalog_model = catalog::APPS
+        .iter()
+        .map(|(_, name, id)| slint::SharedString::from(format!("{name} ({id})")))
+        .collect::<Vec<_>>();
+    app.set_catalog(std::rc::Rc::new(slint::VecModel::from(catalog_model)).into());
+    app.on_add_catalog(|index, current| {
+        let Some((_, _, id)) = usize::try_from(index)
+            .ok()
+            .and_then(|idx| catalog::APPS.get(idx))
+        else {
+            return current;
+        };
+        if current.split(',').any(|existing| existing.trim() == *id) {
+            return current;
+        }
+        let text = current.trim();
+        if text.is_empty() {
+            (*id).into()
+        } else {
+            format!("{text}, {id}").into()
+        }
+    });
     app.set_english(prefs.english);
     app.set_light(prefs.light);
     app.on_save_preferences(|english, light| {
