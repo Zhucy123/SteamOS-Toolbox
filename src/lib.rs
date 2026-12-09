@@ -1,0 +1,17 @@
+pub mod cache;
+pub mod flatpak;
+pub mod system;
+
+pub fn size(bytes: u64) -> String {
+    for (threshold, unit) in [
+        (1 << 40, "TiB"),
+        (1 << 30, "GiB"),
+        (1 << 20, "MiB"),
+        (1 << 10, "KiB"),
+    ] {
+        if bytes >= threshold {
+            return format!("{:.1} {unit}", bytes as f64 / threshold as f64);
+        }
+    }
+    format!("{bytes} B")
+}

@@ -1,0 +1,18 @@
+[package]
+name = "steamdeck-toolbox"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["gui"]
+gui = ["dep:slint", "dep:slint-build"]
+
+[dependencies]
+slint = { version = "=1.13.1", optional = true, default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2"] }
+
+[build-dependencies]
+slint-build = { version = "=1.13.1", optional = true }
+
+[profile.release]
+strip = true

@@ -1,0 +1,293 @@
+use std::{
+    collections::BTreeSet,
+    env, fs,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, PartialEq, Eq)]
+enum Token {
+    Word(String),
+    Open,
+    Close,
+}
+
+fn tokenize(input: &str) -> Option<Vec<Token>> {
+    let mut tokens = Vec::new();
+    let mut chars = input.trim_start_matches('\u{feff}').chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' => tokens.push(Token::Open),
+            '}' => tokens.push(Token::Close),
+            '/' if chars.peek() == Some(&'/') => {
+                for ch in chars.by_ref() {
+                    if ch == '\n' {
+                        break;
+                    }
+                }
+            }
+            '"' => {
+                let mut word = String::new();
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        '\\' if matches!(chars.peek(), Some('"' | '\\')) => {
+                            word.push(chars.next()?)
+                        }
+                        ch => word.push(ch),
+                    }
+                }
+                tokens.push(Token::Word(word));
+            }
+            ch if ch.is_whitespace() => {}
+            _ => return None,
+        }
+    }
+    Some(tokens)
+}
+
+fn library_paths(text: &str) -> Option<Vec<PathBuf>> {
+    use Token::{Close, Open, Word};
+    let tokens = tokenize(text)?;
+    let [Word(root), Open, tail @ ..] = tokens.as_slice() else {
+        return None;
+    };
+    if !root.eq_ignore_ascii_case("libraryfolders") {
+        return None;
+    }
+    let mut paths = Vec::new();
+    let mut i = 0;
+    let mut depth = 1u32;
+    let mut in_library = false;
+    while let Some(token) = tail.get(i) {
+        match token {
+            Close => {
+                depth = depth.checked_sub(1)?;
+                if depth == 1 {
+                    in_library = false;
+                }
+                if depth == 0 {
+                    return (i + 1 == tail.len()).then_some(paths);
+                }
+                i += 1;
+            }
+            Word(key) => {
+                let numbered = !key.is_empty() && key.bytes().all(|c| c.is_ascii_digit());
+                match tail.get(i + 1)? {
+                    Open => {
+                        if depth == 1 {
+                            in_library = numbered;
+                        }
+                        depth = depth.checked_add(1)?;
+                    }
+                    Word(value)
+                        if (depth == 1 && numbered)
+                            || (depth == 2 && in_library && key.eq_ignore_ascii_case("path")) =>
+                    {
+                        let path = PathBuf::from(value);
+                        if path.is_absolute() {
+                            paths.push(path);
+                        }
+                    }
+                    Word(_) => {}
+                    Close => return None,
+                }
+                i += 2;
+            }
+            Open => return None,
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Size {
+    pub bytes: u64,
+    pub skipped: usize,
+}
+
+fn tree_size(root: &Path) -> Size {
+    let mut result = Size::default();
+    match fs::symlink_metadata(root) {
+        Ok(meta) if meta.is_dir() => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return result,
+        _ => {
+            result.skipped += 1;
+            return result;
+        }
+    }
+    let mut dirs = vec![root.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        // Refuse to follow symlinks, including cache roots and nested entries.
+        if !fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir()) {
+            result.skipped += 1;
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            result.skipped += 1;
+            continue;
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                result.skipped += 1;
+                continue;
+            };
+            match entry.file_type() {
+                Ok(t) if t.is_dir() => dirs.push(entry.path()),
+                Ok(t) if t.is_file() => match fs::symlink_metadata(entry.path()) {
+                    Ok(m) if m.is_file() => result.bytes = result.bytes.saturating_add(m.len()),
+                    _ => result.skipped += 1,
+                },
+                _ => result.skipped += 1,
+            }
+        }
+    }
+    result
+}
+
+#[derive(Debug)]
+pub struct Library {
+    pub steamapps: PathBuf,
+    pub shaders: Size,
+    pub compat: Size,
+}
+
+#[derive(Debug, Default)]
+pub struct Report {
+    pub libraries: Vec<Library>,
+    pub undiscoverable: usize,
+}
+
+fn discover(bases: impl IntoIterator<Item = PathBuf>) -> (BTreeSet<PathBuf>, usize) {
+    let mut roots = BTreeSet::new();
+    let mut missing = 0;
+    let mut visited_vdf = BTreeSet::new();
+    for base in bases {
+        let candidate = base.join("steamapps");
+        if let Ok(real) = candidate.canonicalize()
+            && real.is_dir()
+        {
+            roots.insert(real);
+        }
+        let vdf = candidate.join("libraryfolders.vdf");
+        let Ok(vdf) = vdf.canonicalize() else {
+            continue;
+        };
+        if !visited_vdf.insert(vdf.clone()) {
+            continue;
+        }
+        // Malformed/unreadable library files must not hide other working roots.
+        let paths = fs::File::open(vdf).ok().and_then(|file| {
+            let mut text = String::new();
+            file.take(8 * 1024 * 1024 + 1)
+                .read_to_string(&mut text)
+                .ok()?;
+            (text.len() <= 8 * 1024 * 1024)
+                .then(|| library_paths(&text))
+                .flatten()
+        });
+        let Some(paths) = paths else {
+            missing += 1;
+            continue;
+        };
+        for path in paths {
+            match path.join("steamapps").canonicalize() {
+                Ok(real) if real.is_dir() => {
+                    roots.insert(real);
+                }
+                _ => missing += 1,
+            }
+        }
+    }
+    (roots, missing)
+}
+
+pub fn scan() -> Report {
+    let Some(home) = env::var_os("HOME")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+    else {
+        return Report::default();
+    };
+    let steam = [
+        ".local/share/Steam",
+        ".steam/steam",
+        ".steam/root",
+        ".var/app/com.valvesoftware.Steam/data/Steam",
+    ];
+    let (paths, undiscoverable) = discover(steam.into_iter().map(|p| home.join(p)));
+    let libraries = paths
+        .into_iter()
+        .map(|steamapps| Library {
+            shaders: tree_size(&steamapps.join("shadercache")),
+            compat: tree_size(&steamapps.join("compatdata")),
+            steamapps,
+        })
+        .collect();
+    Report {
+        libraries,
+        undiscoverable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn supports_current_legacy_and_escaped_paths_without_reading_app_ids() {
+        let vdf = r#"// comment
+        "libraryfolders" {
+            "0" { "path" "/home/deck/.local/share/Steam" "apps" { "path" "/ignore" } }
+            "1" "/run/media/deck/Card A"
+            "2" { "path" "/run/media/deck/A \"quoted\"" }
+        }"#;
+        assert_eq!(
+            library_paths(vdf).unwrap(),
+            [
+                PathBuf::from("/home/deck/.local/share/Steam"),
+                PathBuf::from("/run/media/deck/Card A"),
+                PathBuf::from("/run/media/deck/A \"quoted\""),
+            ]
+        );
+        assert!(library_paths(r#""libraryfolders" { "1" "/card""#).is_none());
+    }
+    #[test]
+    fn counts_files_skips_symlinks_and_deduplicates_library_aliases() {
+        use std::os::unix::fs::symlink;
+        let tmp = env::temp_dir().join(format!(
+            "toolbox-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&tmp).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(tmp.clone());
+        let steam = tmp.join("Steam");
+        let cache = steam.join("steamapps/shadercache");
+        fs::create_dir_all(cache.join("42")).unwrap();
+        fs::write(cache.join("42/data"), b"12345").unwrap();
+        fs::write(tmp.join("outside"), b"not in the cache").unwrap();
+        symlink(tmp.join("outside"), cache.join("skip")).unwrap();
+        symlink(&cache, cache.join("cycle")).unwrap();
+        symlink(&steam, tmp.join("alias")).unwrap();
+        let (roots, missing) = discover([steam, tmp.join("alias")]);
+        assert_eq!(missing, 0);
+        assert_eq!(roots.len(), 1);
+        assert_eq!(
+            tree_size(&cache),
+            Size {
+                bytes: 5,
+                skipped: 2
+            }
+        );
+        assert_eq!(tree_size(&cache.join("uninstalled")), Size::default());
+    }
+}
