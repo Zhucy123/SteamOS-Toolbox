@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod advanced;
 pub mod cache;
 pub mod catalog;
 pub mod flatpak;

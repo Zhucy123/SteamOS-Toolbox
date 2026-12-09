@@ -1,6 +1,6 @@
 use std::sync::atomic::AtomicBool;
 use std::{env, fmt::Write as _, process::ExitCode};
-use steamdeck_toolbox::{actions::Action, cache, catalog, flatpak, proton, size, system};
+use steamdeck_toolbox::{actions::Action, advanced, cache, catalog, flatpak, proton, size, system};
 
 #[derive(Clone, Copy)]
 enum View {
@@ -8,6 +8,7 @@ enum View {
     Flatpak,
     Caches,
     Manage,
+    Advanced,
 }
 
 impl View {
@@ -17,6 +18,7 @@ impl View {
             1 => Self::Flatpak,
             2 => Self::Caches,
             3 => Self::Manage,
+            4 => Self::Advanced,
             _ => Self::System,
         }
     }
@@ -102,6 +104,52 @@ fn report(view: View) -> Report {
                 "Could not read the Flatpak inventory. Check your Flatpak installation.",
             ),
         },
+        View::Advanced => {
+            let status = advanced::inspect();
+            let state = |detected| {
+                if detected {
+                    ("检测到", "Detected")
+                } else {
+                    ("未检测到", "Not detected")
+                }
+            };
+            for (zh, en, v) in [
+                ("UEFI 启动", "UEFI boot", status.uefi),
+                (
+                    "可见 EFI 变量",
+                    "Visible EFI variables",
+                    status.efi_variables,
+                ),
+                ("ZRAM 设备", "ZRAM device", status.zram),
+            ] {
+                let (vzh, ven) = state(v);
+                out.line(format!("{zh}：{vzh}"), format!("{en}: {ven}"));
+            }
+            for (zh, en, count) in [
+                ("活动 Swap 文件", "Active swap files", status.swap_files),
+                (
+                    "活动 Swap 分区（含 ZRAM）",
+                    "Active swap partitions (including ZRAM)",
+                    status.swap_partitions,
+                ),
+                (
+                    "已挂载 NTFS",
+                    "Mounted NTFS filesystems",
+                    status.mounted_ntfs,
+                ),
+                (
+                    "fstab 中的 NTFS 条目",
+                    "NTFS entries in fstab",
+                    status.configured_ntfs,
+                ),
+            ] {
+                out.field(zh, en, count.map(|n| n.to_string()));
+            }
+            out.line(
+                "\n仅检查：不会写入 EFI、fstab、磁盘分区或内存配置。",
+                "\nInspection only: no writes to EFI, fstab, partitions, or swap configuration.",
+            );
+        }
         View::Manage => {
             out.line("GE-Proton · 原生 Steam", "GE-Proton · Native Steam");
             match proton::installed() {
@@ -381,7 +429,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage [--en]\n--action flathub|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced [--en]\n--action flathub|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--action") => return action_cli(&args[1..]),
@@ -391,8 +439,9 @@ fn main() -> ExitCode {
                 "flatpak" => View::Flatpak,
                 "caches" => View::Caches,
                 "manage" => View::Manage,
+                "advanced" => View::Advanced,
                 _ => {
-                    eprintln!("Expected system, flatpak, caches or manage.");
+                    eprintln!("Expected system, flatpak, caches, manage or advanced.");
                     return ExitCode::from(2);
                 }
             };

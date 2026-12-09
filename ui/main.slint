@@ -74,6 +74,12 @@ export component Toolbox inherits Window {
                 primary: root.page == 3;
                 clicked => { root.load(3); }
             }
+            Button {
+                text: root.english ? "Advanced" : "高级检查";
+                enabled: !root.busy && !root.confirming;
+                primary: root.page == 4;
+                clicked => { root.load(4); }
+            }
             Rectangle { horizontal-stretch: 1; }
             Button {
                 text: root.english ? "Refresh" : "刷新";
@@ -87,7 +93,8 @@ export component Toolbox inherits Window {
                 : (root.page == 0 ? (root.english ? "SYSTEM OVERVIEW" : "系统概览")
                   : root.page == 1 ? (root.english ? "INSTALLED APPLICATIONS" : "已安装应用")
                   : root.page == 2 ? (root.english ? "LIBRARY SIZE PREVIEW" : "游戏库占用预览")
-                  : (root.english ? "APPLICATIONS & GE-PROTON" : "应用与 GE-PROTON"));
+                  : root.page == 3 ? (root.english ? "APPLICATIONS & GE-PROTON" : "应用与 GE-PROTON")
+                  : (root.english ? "READ-ONLY SYSTEM CHECKS" : "高级系统检查 · 只读"));
             color: #73d9d2;
             font-size: 15px;
             font-weight: 700;
