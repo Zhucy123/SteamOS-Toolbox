@@ -9,6 +9,7 @@ pub mod preferences;
 pub mod proton;
 mod safe_fs;
 pub mod system;
+pub mod zram;
 
 pub fn size(bytes: u64) -> String {
     for (threshold, unit) in [

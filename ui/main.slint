@@ -108,7 +108,7 @@ export component Toolbox inherits Window {
                   : root.page == 1 ? (root.english ? "INSTALLED APPLICATIONS" : "已安装应用")
                   : root.page == 2 ? (root.english ? "LIBRARY SIZE PREVIEW" : "游戏库占用预览")
                   : root.page == 3 ? (root.english ? "APPLICATIONS & GE-PROTON" : "应用与 GE-PROTON")
-                  : root.page == 4 ? (root.english ? "READ-ONLY SYSTEM CHECKS" : "高级系统检查 · 只读")
+                  : root.page == 4 ? (root.english ? "SYSTEM CHECKS & DRAFTS" : "高级检查与草稿")
                   : (root.english ? "GAME PLATFORMS & DECKY" : "游戏平台与 DECKY"));
             color: root.light ? #095d5b : #73d9d2;
             font-size: 15px;
@@ -182,7 +182,20 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(10, false, platform.current-index == 0 ? "epic" : platform.current-index == 1 ? "ubisoft" : platform.current-index == 2 ? "battlenet" : "decky"); }
             }
         }
-        if !root.about && (root.page == 3 || root.page == 5) : VerticalLayout {
+        if !root.about && root.page == 4 : HorizontalLayout {
+            spacing: 8px;
+            profile := ComboBox {
+                model: root.english ? ["Conservative ZRAM draft", "Balanced ZRAM draft"] : ["保守 ZRAM 草稿", "均衡 ZRAM 草稿"];
+                enabled: !root.busy && !root.confirming;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: root.english ? "Preview export" : "预览导出";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(11, false, profile.current-index == 0 ? "conservative" : "balanced"); }
+            }
+        }
+        if !root.about && (root.page == 3 || root.page == 4 || root.page == 5) : VerticalLayout {
             spacing: 7px;
             if root.notice-en != "" : TextEdit {
                 read-only: true;

@@ -2,7 +2,7 @@ use crate::{
     flatpak::{self, Scope},
     gaming,
     maintenance::ShaderTarget,
-    proton,
+    proton, zram,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -16,6 +16,7 @@ pub enum Action {
     ProtonRemove(String),
     ShaderMove(ShaderTarget, bool),
     Gaming(gaming::Request),
+    ZramDraft(zram::Profile),
 }
 
 impl Action {
@@ -36,6 +37,10 @@ impl Action {
             "game-install" | "game-launch" | "game-guide" => {
                 Err("Gaming handoffs do not support --system.")
             }
+            "zram-export" if matches!(scope, Scope::User) => {
+                zram::Profile::parse(target).map(Self::ZramDraft)
+            }
+            "zram-export" => Err("ZRAM draft export only writes to the current user's home."),
             "shader-backup" | "shader-restore" => {
                 ShaderTarget::parse(target).map(|t| Self::ShaderMove(t, op == "shader-restore"))
             }
@@ -61,6 +66,23 @@ impl Action {
         };
         let detail = match (self, en) {
             (Self::Gaming(request), _) => request.describe(en),
+            (Self::ZramDraft(profile), _) => {
+                let dest = zram::destination(*profile)
+                    .ok()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or("$HOME/.steamos-toolbox-drafts/".into());
+                if en {
+                    format!(
+                        "Write a new draft to {dest}; refuse to overwrite. No system configuration or active swap is changed.\n\n{}",
+                        profile.text()
+                    )
+                } else {
+                    format!(
+                        "只把草稿导出到 {dest}，拒绝覆盖已有文件。不修改系统配置或活动 Swap。\n\n{}",
+                        profile.text()
+                    )
+                }
+            }
             (Self::ShaderMove(t, false), true) => format!(
                 "Move the shader cache for {} to a reversible backup in this library. No space is freed yet; compatdata is untouched. Quit Steam first.",
                 t.show()
@@ -129,6 +151,11 @@ impl Action {
             }
             Self::ProtonRemove(tag) => proton::remove(tag).map_err(|e| e.to_string()),
             Self::Gaming(request) => return request.execute(),
+            Self::ZramDraft(profile) => {
+                return zram::export(*profile)
+                    .map(|p| Some(p.display().to_string()))
+                    .map_err(|e| e.to_string());
+            }
             Self::ShaderMove(target, restore) => {
                 return target
                     .execute(*restore)

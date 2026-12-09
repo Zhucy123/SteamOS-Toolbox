@@ -137,3 +137,47 @@ fn gaming_platform_actions_use_fixed_arguments_and_never_use_system_scope() {
             .ends_with("[call]\nrun\nnet.lutris.Lutris\n")
     );
 }
+
+#[test]
+fn zram_export_previews_and_cannot_overwrite_user_data() {
+    let home = tempfile::tempdir().unwrap();
+    let dest = home
+        .path()
+        .join(".steamos-toolbox-drafts/zram-balanced.conf");
+    let call = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamdeck-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .output()
+            .unwrap()
+    };
+    let output = call(&["--action", "zram-export", "balanced"]);
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("min(ram / 2, 4096)"));
+    assert!(!dest.exists());
+    assert!(
+        !call(&["--action", "zram-export", "balanced", "--system", "--apply"])
+            .status
+            .success()
+    );
+    assert!(!dest.exists());
+    let actual = call(&["--action", "zram-export", "balanced", "--apply"]);
+    if unsafe { libc::geteuid() } == 0 {
+        assert!(!actual.status.success());
+        assert!(!dest.exists());
+        return;
+    }
+    assert!(
+        actual.status.success(),
+        "{}",
+        String::from_utf8_lossy(&actual.stderr)
+    );
+    assert!(fs::read_to_string(&dest).unwrap().contains("[zram0]"));
+    fs::write(&dest, "my own draft").unwrap();
+    assert!(
+        !call(&["--action", "zram-export", "balanced", "--apply"])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read_to_string(dest).unwrap(), "my own draft");
+}

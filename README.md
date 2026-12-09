@@ -1,6 +1,6 @@
 # SteamOS Toolbox
 
-SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.2 是整合测试版，不是旧版的完整替代。** 原 Python 仓库不受影响。
+SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.3 是整合测试版，不是旧版的完整替代。** 原 Python 仓库不受影响。
 
 ## 启动
 
@@ -13,7 +13,7 @@ SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.2 是整�
 - **GE-Proton**：原生 Steam 最新版或指定标签；从官方 GitHub 下载、验证上游 SHA-512 并暂存解包，不覆盖已有版本。仅卸载由本工具安装的版本。暂不支持 Flatpak Steam 的 GE 安装。
 - **着色器缓存**：退出 Steam 后可把某个 App ID 的缓存移出并恢复；已重新生成的缓存不会被覆盖。不触碰 Proton 前缀或存档。备份位于同一库的 `steamapps/.steamos-toolbox-shader-backups`，不会释放磁盘空间。
 - **游戏平台与 Decky**：为当前用户安装或打开 Heroic（Epic）、Lutris（Ubisoft/Battle.net）；Decky 显示常见安装文件与插件元数据，提供上游指南，不负责提权安装。
-- **高级检查**：UEFI、EFI 变量可见性、NTFS 挂载和 fstab 条目、Swap、ZRAM；不执行系统写入。
+- **高级检查**：UEFI、EFI 变量可见性、NTFS 挂载和 fstab 条目、Swap、ZRAM；可预览和导出 ZRAM 用户目录草稿，不执行系统写入。
 - **设置**：中英文、深浅色记忆。应用不以 root 运行。每项更改都要先预览再确认。
 
 旧版功能的迁移状态见 [FEATURES.md](FEATURES.md)。建议在备用 Steam Deck 或测试用户上按 [TEST-PLAN.md](TEST-PLAN.md) 验收。
@@ -32,10 +32,13 @@ SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.2 是整�
 ./steamdeck-toolbox --action install org.mozilla.firefox
 ./steamdeck-toolbox --action ge-install latest
 ./steamdeck-toolbox --action game-install epic
+./steamdeck-toolbox --action zram-export balanced
 ./steamdeck-toolbox --action shader-backup 'APPID@/absolute/path/to/steamapps'
 ```
 
 Flatpak 操作可用 `--user` 或 `--system` 指定范围。GE-Proton 在下载及解包阶段可请求取消，只有到提交点才让 Steam 看到新目录。
+
+ZRAM 草稿导出到当前用户的 `~/.steamos-toolbox-drafts`，不会覆盖同名文件，也不会写入 `/etc` 或启动/关闭 Swap。如不要草稿，删除该文件即可。格式沿用 [zram-generator 配置手册](https://github.com/systemd/zram-generator/blob/main/man/zram-generator.conf.md)。
 
 ## 开发
 

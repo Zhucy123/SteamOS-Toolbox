@@ -1,7 +1,7 @@
 use std::sync::atomic::AtomicBool;
 use std::{env, fmt::Write as _, process::ExitCode};
 use steamdeck_toolbox::{
-    actions::Action, advanced, cache, catalog, flatpak, gaming, proton, size, system,
+    actions::Action, advanced, cache, catalog, flatpak, gaming, proton, size, system, zram,
 };
 
 #[derive(Clone, Copy)]
@@ -162,6 +162,14 @@ fn report(view: View) -> Report {
         }
         View::Advanced => {
             let status = advanced::inspect();
+            if zram::generator_present() {
+                out.line(
+                    "系统路径找到 zram-generator。",
+                    "zram-generator found in a standard system path.",
+                );
+            } else {
+                out.line("常见系统路径未找到 zram-generator。草稿仍可导出，不会自动安装。", "zram-generator not found at standard paths. Draft export is available; nothing is installed.");
+            }
             let state = |detected| {
                 if detected {
                     ("检测到", "Detected")
@@ -387,6 +395,7 @@ fn gui() -> Result<(), slint::PlatformError> {
             8 => "game-install",
             9 => "game-launch",
             10 => "game-guide",
+            11 => "zram-export",
             _ => return,
         };
         let scope = if system {
@@ -528,7 +537,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming [--en]\n--action flathub|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|game-install|game-launch|game-guide [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming [--en]\n--action flathub|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|game-install|game-launch|game-guide|zram-export [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--action") => return action_cli(&args[1..]),
