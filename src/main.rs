@@ -249,6 +249,19 @@ slint::include_modules!();
 fn gui() -> Result<(), slint::PlatformError> {
     use slint::ComponentHandle;
     let app = Toolbox::new()?;
+    let prefs = steamdeck_toolbox::preferences::read();
+    app.set_english(prefs.english);
+    app.set_light(prefs.light);
+    app.on_save_preferences(|english, light| {
+        if let Err(e) =
+            steamdeck_toolbox::preferences::write(steamdeck_toolbox::preferences::Preferences {
+                english,
+                light,
+            })
+        {
+            eprintln!("Could not save preferences: {e}");
+        }
+    });
     let weak = app.as_weak();
     app.on_load(move |index| {
         let Some(app) = weak.upgrade() else {

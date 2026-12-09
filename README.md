@@ -1,33 +1,48 @@
 # SteamOS Toolbox
 
-面向 SteamOS 桌面模式的 Rust + Slint 工具箱。当前是 **第一阶段只读预览 (0.1.0)**，不是旧版 40 余项功能的完整替代。旧版仓库继续独立使用。
+SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.1 是整合测试版，不是旧版的完整替代。** 原 Python 仓库不受影响。
+
+## 启动
+
+解压 Ubuntu 22.04 构建的 Linux x86_64 压缩包。在 Steam Deck 桌面模式双击 `steamdeck-toolbox`，或在解压目录的终端运行 `./steamdeck-toolbox`。无需安装 Python、Rust、GTK 或 VTE；图形版仍需系统提供兼容的窗口、字体和基础运行库。缺少 Flatpak 时只有 Flatpak 管理不可用。
 
 ## 当前可用
 
-- 系统概览：系统、设备、内核、内存和根挂载的读写状态。
-- Flatpak 清单：分开显示用户和系统安装；缺少 Flatpak 不影响其他页面。
-- Steam 缓存预览：从常见 Steam 路径和 `libraryfolders.vdf` 发现多个库（包括已挂载的 SD 卡库）。统计着色器缓存与 Proton 兼容数据的逻辑文件大小，不跟随缓存内符号链接，不删除内容。
-- 中英文界面。应用不访问网络、不执行安装或系统写入，不使用 sudo。
+- **系统和缓存**：系统、设备、内核、内存；识别主盘和已挂载 SD 卡 Steam 库，显示着色器与兼容数据占用。
+- **Flatpak**：用户与系统清单分开；添加 Flathub、按应用 ID 安装、卸载、按范围更新。默认当前用户；系统范围可能需要系统授权。卸载不删除应用数据。
+- **GE-Proton**：原生 Steam 最新版或指定标签；从官方 GitHub 下载、验证上游 SHA-512 并暂存解包，不覆盖已有版本。仅卸载由本工具安装的版本。暂不支持 Flatpak Steam 的 GE 安装。
+- **着色器缓存**：退出 Steam 后可把某个 App ID 的缓存移出并恢复；已重新生成的缓存不会被覆盖。不触碰 Proton 前缀或存档。备份位于同一库的 `steamapps/.steamos-toolbox-shader-backups`，不会释放磁盘空间。
+- **高级检查**：UEFI、EFI 变量可见性、NTFS 挂载和 fstab 条目、Swap、ZRAM；不执行系统写入。
+- **设置**：中英文、深浅色记忆。应用不以 root 运行。每项更改都要先预览再确认。
 
-## 启动与开发
+旧版功能的迁移状态见 [FEATURES.md](FEATURES.md)。建议在备用 Steam Deck 或测试用户上按 [TEST-PLAN.md](TEST-PLAN.md) 验收。
 
-在 SteamOS 桌面模式解压 Linux x86_64 测试包，执行 `./steamdeck-toolbox`。构建机需要 Rust，运行二进制不需要 Rust、Python、GTK 或 VTE；仍需要兼容的 Linux 图形和基础运行库。中文显示依赖系统可用字体；此版本的目标是实机验证，而非保证覆盖所有 SteamOS 版本。
+## CLI
 
 ```sh
-cargo run --locked
-cargo test --locked
-cargo test --locked --no-default-features
+./steamdeck-toolbox --inspect system
+./steamdeck-toolbox --inspect flatpak --en
+./steamdeck-toolbox --inspect caches
+./steamdeck-toolbox --inspect manage
+./steamdeck-toolbox --inspect advanced
+
+# 默认只给出计划。加 --apply 才执行。
+./steamdeck-toolbox --action install org.mozilla.firefox
+./steamdeck-toolbox --action ge-install latest
+./steamdeck-toolbox --action shader-backup 'APPID@/absolute/path/to/steamapps'
+```
+
+Flatpak 操作可用 `--user` 或 `--system` 指定范围。GE-Proton 在下载及解包阶段可请求取消，只有到提交点才让 Steam 看到新目录。
+
+## 开发
+
+Ubuntu 22.04 CI 使用 Rust stable 和 `libfontconfig1-dev` 构建；运行时不需要编译工具。项目保留木兰宽松许可证第 2 版；Slint 按随附的免版税桌面许可使用，About 页面有归属标识。
+
+```sh
 cargo fmt --check
+cargo test --locked --no-default-features
+cargo test --locked --release
+cargo build --locked --release
 ```
 
-没图形会话也能检查核心功能：
-
-```sh
-steamdeck-toolbox --inspect system
-steamdeck-toolbox --inspect flatpak --en
-steamdeck-toolbox --inspect caches
-```
-
-`src/{system,flatpak,cache}.rs` 是独立的只读能力，`src/main.rs` 把报告交给界面和命令行，`ui/main.slint` 只负责界面。上游依赖由 `Cargo.lock` 固定。
-
-项目保留木兰宽松许可证第 2 版；Slint 按随附的免版税桌面许可使用，应用 About 页面有归属标识。
+参考：[Flatpak 命令文档](https://docs.flatpak.org/en/latest/flatpak-command-reference.html) · [GE-Proton 源项目](https://github.com/GloriousEggroll/proton-ge-custom)。
