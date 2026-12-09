@@ -43,3 +43,38 @@ fn desktop_binary_also_supports_read_only_inspection_without_flatpak() {
     assert!(report.contains("Shader cache: 2.0 KiB"), "{report}");
     assert_eq!(fs::metadata(cache.join("sample")).unwrap().len(), 2048);
 }
+
+#[test]
+fn flatpak_plan_does_not_execute_and_apply_uses_exact_scope() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let program = home.path().join("flatpak");
+    let log = home.path().join("calls");
+    fs::write(
+        &program,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HOME/calls\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let run_action = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamdeck-toolbox"))
+            .args(["--action", "uninstall", "org.mozilla.firefox", "--system"])
+            .args(extra)
+            .env("PATH", home.path())
+            .env("HOME", home.path())
+            .output()
+            .unwrap()
+    };
+    assert!(run_action(&[]).status.success());
+    assert!(!log.exists());
+    let result = run_action(&["--apply"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(log).unwrap(),
+        "--system\nuninstall\n--noninteractive\n--app\norg.mozilla.firefox\n"
+    );
+}

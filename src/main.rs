@@ -1,11 +1,13 @@
+use std::sync::atomic::AtomicBool;
 use std::{env, fmt::Write as _, process::ExitCode};
-use steamdeck_toolbox::{cache, flatpak, size, system};
+use steamdeck_toolbox::{actions::Action, cache, catalog, flatpak, proton, size, system};
 
 #[derive(Clone, Copy)]
 enum View {
     System,
     Flatpak,
     Caches,
+    Manage,
 }
 
 impl View {
@@ -14,6 +16,7 @@ impl View {
         match index {
             1 => Self::Flatpak,
             2 => Self::Caches,
+            3 => Self::Manage,
             _ => Self::System,
         }
     }
@@ -99,6 +102,37 @@ fn report(view: View) -> Report {
                 "Could not read the Flatpak inventory. Check your Flatpak installation.",
             ),
         },
+        View::Manage => {
+            out.line("GE-Proton · 原生 Steam", "GE-Proton · Native Steam");
+            match proton::installed() {
+                Ok(versions) if versions.is_empty() => {
+                    out.line("未找到已安装版本。", "No installed version found.")
+                }
+                Ok(versions) => {
+                    for (tag, managed) in versions {
+                        out.line(
+                            format!(
+                                "{tag} · {}",
+                                if managed {
+                                    "工具箱安装"
+                                } else {
+                                    "外部安装"
+                                }
+                            ),
+                            format!("{tag} · {}", if managed { "managed" } else { "external" }),
+                        );
+                    }
+                }
+                Err(e) => out.line(&e, &e),
+            }
+            out.line(
+                "\nFlatpak 应用目录（应用 ID 可用于安装）",
+                "\nFlatpak catalog (use an exact application ID)",
+            );
+            for (zh, en, id) in catalog::APPS {
+                out.line(format!("{zh}   {id}"), format!("{en}   {id}"));
+            }
+        }
         View::Caches => {
             let result = cache::scan();
             if result.libraries.is_empty() {
@@ -189,24 +223,174 @@ fn gui() -> Result<(), slint::PlatformError> {
             });
         });
     });
+    let pending = std::rc::Rc::new(std::cell::RefCell::new(None::<Action>));
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
+    let weak = app.as_weak();
+    let request = pending.clone();
+    app.on_preview(move |index, system, target| {
+        let Some(app) = weak.upgrade() else { return };
+        if app.get_busy() {
+            return;
+        }
+        let op = match index {
+            0 => "flathub",
+            1 => "install",
+            2 => "uninstall",
+            3 => "update",
+            4 => "ge-install",
+            5 => "ge-remove",
+            _ => return,
+        };
+        let scope = if system {
+            flatpak::Scope::System
+        } else {
+            flatpak::Scope::User
+        };
+        match Action::parse(op, scope, target.as_str()) {
+            Ok(action) => {
+                app.set_notice_zh(action.plan(false).into());
+                app.set_notice_en(action.plan(true).into());
+                app.set_confirming(true);
+                *request.borrow_mut() = Some(action);
+            }
+            Err(e) => {
+                app.set_notice_zh(format!("操作或目标无效：{e}").into());
+                app.set_notice_en(e.into());
+                app.set_confirming(false);
+            }
+        }
+    });
+    let weak = app.as_weak();
+    let request = pending.clone();
+    app.on_reject(move || {
+        request.borrow_mut().take();
+        if let Some(app) = weak.upgrade() {
+            app.set_confirming(false);
+            app.set_notice_zh("已取消，未改动。".into());
+            app.set_notice_en("Cancelled. No changes made.".into());
+        }
+    });
+    let flag = cancel.clone();
+    app.on_cancel_operation(move || flag.store(true, std::sync::atomic::Ordering::Relaxed));
+    let weak = app.as_weak();
+    app.on_confirm(move || {
+        let (Some(action), Some(app)) = (pending.borrow_mut().take(), weak.upgrade()) else {
+            return;
+        };
+        if app.get_busy() {
+            return;
+        }
+        app.set_confirming(false);
+        app.set_busy(true);
+        app.set_operation_running(true);
+        app.set_cancellable(action.can_cancel());
+        app.set_notice_zh("正在执行，请勿关闭工具箱。".into());
+        app.set_notice_en("Working. Keep the Toolbox open.".into());
+        cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+        let (weak, cancel) = (weak.clone(), cancel.clone());
+        std::thread::spawn(move || {
+            let result = action.execute(&cancel);
+            let data = report(View::Manage);
+            let _ = weak.upgrade_in_event_loop(move |app| {
+                let (zh, en) = match result {
+                    Ok(Some(detail)) => (format!("完成：{detail}"), format!("Done: {detail}")),
+                    Ok(None) => ("完成。".into(), "Done.".into()),
+                    Err(detail) => (
+                        format!("未完成：{detail}"),
+                        format!("Not completed: {detail}"),
+                    ),
+                };
+                app.set_notice_zh(zh.into());
+                app.set_notice_en(en.into());
+                app.set_summary_zh(data.zh.into());
+                app.set_summary_en(data.en.into());
+                app.set_cancellable(false);
+                app.set_operation_running(false);
+                app.set_busy(false);
+            });
+        });
+    });
+    let weak = app.as_weak();
+    app.window().on_close_requested(move || {
+        if weak
+            .upgrade()
+            .is_some_and(|app| app.get_operation_running())
+        {
+            slint::CloseRequestResponse::KeepWindowShown
+        } else {
+            slint::CloseRequestResponse::HideWindow
+        }
+    });
     app.invoke_load(0);
     app.run()
+}
+
+fn action_cli(args: &[String]) -> ExitCode {
+    let Some(op) = args.first() else {
+        eprintln!("Missing operation.");
+        return ExitCode::from(2);
+    };
+    let mut scope = flatpak::Scope::User;
+    let mut seen_scope = false;
+    let mut apply = false;
+    let mut target = None;
+    for arg in &args[1..] {
+        match arg.as_str() {
+            "--apply" if !apply => apply = true,
+            "--system" | "--user" if !seen_scope => {
+                seen_scope = true;
+                if arg == "--system" {
+                    scope = flatpak::Scope::System;
+                }
+            }
+            s if !s.starts_with('-') && target.is_none() => target = Some(s),
+            _ => {
+                eprintln!("Invalid argument: {arg}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    match Action::parse(op, scope, target.unwrap_or("")) {
+        Ok(action) if !apply => {
+            println!(
+                "Plan: {}\nNo changes made. Add --apply to confirm.",
+                action.plan(true)
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(action) => match action.execute(&AtomicBool::new(false)) {
+            Ok(detail) => {
+                println!("Done. {}", detail.unwrap_or_default());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        },
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(2)
+        }
+    }
 }
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox (read-only preview)\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches [--en]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage [--en]\n--action flathub|install|uninstall|update|ge-install|ge-remove [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
+        Some("--action") => return action_cli(&args[1..]),
         Some("--inspect") if args.len() == 2 || (args.len() == 3 && args[2] == "--en") => {
             let view = match args[1].as_str() {
                 "system" => View::System,
                 "flatpak" => View::Flatpak,
                 "caches" => View::Caches,
+                "manage" => View::Manage,
                 _ => {
-                    eprintln!("Expected system, flatpak or caches.");
+                    eprintln!("Expected system, flatpak, caches or manage.");
                     return ExitCode::from(2);
                 }
             };

@@ -1,5 +1,9 @@
+pub mod actions;
 pub mod cache;
+pub mod catalog;
 pub mod flatpak;
+pub mod proton;
+mod safe_fs;
 pub mod system;
 
 pub fn size(bytes: u64) -> String {

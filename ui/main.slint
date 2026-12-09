@@ -1,4 +1,4 @@
-import { AboutSlint, Button, TextEdit } from "std-widgets.slint";
+import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, TextEdit } from "std-widgets.slint";
 
 export component Toolbox inherits Window {
     title: "SteamOS Toolbox";
@@ -14,7 +14,16 @@ export component Toolbox inherits Window {
     in-out property <bool> busy: false;
     in-out property <string> summary-zh;
     in-out property <string> summary-en;
+    in-out property <bool> confirming: false;
+    in-out property <bool> cancellable: false;
+    in-out property <bool> operation-running: false;
+    in-out property <string> notice-en;
+    in-out property <string> notice-zh;
     callback load(int);
+    callback preview(int, bool, string);
+    callback confirm();
+    callback reject();
+    callback cancel-operation();
 
     VerticalLayout {
         padding: 24px;
@@ -26,7 +35,7 @@ export component Toolbox inherits Window {
                 spacing: 3px;
                 Text { text: "SteamOS Toolbox"; color: #f5f8ff; font-size: 28px; font-weight: 700; }
                 Text {
-                    text: root.english ? "Read-only preview • Desktop mode" : "只读预览 · 桌面模式";
+                    text: root.english ? "Desktop mode • Changes require confirmation" : "桌面模式 · 改动前会确认";
                     color: #a0b9cc; font-size: 14px;
                 }
             }
@@ -43,26 +52,32 @@ export component Toolbox inherits Window {
             spacing: 8px;
             Button {
                 text: root.english ? "System" : "系统信息";
-                enabled: !root.busy;
+                enabled: !root.busy && !root.confirming;
                 primary: root.page == 0;
                 clicked => { root.load(0); }
             }
             Button {
                 text: "Flatpak";
-                enabled: !root.busy;
+                enabled: !root.busy && !root.confirming;
                 primary: root.page == 1;
                 clicked => { root.load(1); }
             }
             Button {
                 text: root.english ? "Steam caches" : "Steam 缓存";
-                enabled: !root.busy;
+                enabled: !root.busy && !root.confirming;
                 primary: root.page == 2;
                 clicked => { root.load(2); }
+            }
+            Button {
+                text: root.english ? "Manage" : "软件管理";
+                enabled: !root.busy && !root.confirming;
+                primary: root.page == 3;
+                clicked => { root.load(3); }
             }
             Rectangle { horizontal-stretch: 1; }
             Button {
                 text: root.english ? "Refresh" : "刷新";
-                enabled: !root.busy;
+                enabled: !root.busy && !root.confirming;
                 clicked => { root.load(root.page); }
             }
         }
@@ -71,7 +86,8 @@ export component Toolbox inherits Window {
                 ? (root.english ? "Reading locally…" : "正在读取本机数据……")
                 : (root.page == 0 ? (root.english ? "SYSTEM OVERVIEW" : "系统概览")
                   : root.page == 1 ? (root.english ? "INSTALLED APPLICATIONS" : "已安装应用")
-                  : (root.english ? "LIBRARY SIZE PREVIEW" : "游戏库占用预览"));
+                  : root.page == 2 ? (root.english ? "LIBRARY SIZE PREVIEW" : "游戏库占用预览")
+                  : (root.english ? "APPLICATIONS & GE-PROTON" : "应用与 GE-PROTON"));
             color: #73d9d2;
             font-size: 15px;
             font-weight: 700;
@@ -82,6 +98,53 @@ export component Toolbox inherits Window {
             wrap: word-wrap;
             text: root.english ? root.summary-en : root.summary-zh;
         }
+        if !root.about && root.page == 3 : VerticalLayout {
+            spacing: 7px;
+            HorizontalLayout {
+                spacing: 8px;
+                operation := ComboBox {
+                    enabled: !root.busy && !root.confirming;
+                    model: root.english ? ["Add Flathub", "Install app", "Uninstall app", "Update Flatpaks", "Install GE-Proton", "Remove GE-Proton"]
+                                        : ["添加 Flathub", "安装应用", "卸载应用", "更新 Flatpak", "安装 GE-Proton", "卸载 GE-Proton"];
+                }
+                system-scope := CheckBox {
+                    text: root.english ? "System-wide" : "系统范围";
+                    enabled: !root.busy && !root.confirming && operation.current-index < 4;
+                }
+                target := LineEdit {
+                    horizontal-stretch: 1;
+                    enabled: !root.busy && !root.confirming && operation.current-index != 0 && operation.current-index != 3;
+                    placeholder-text: operation.current-index < 4 ? "org.mozilla.firefox" : "GE-Proton11-17 / latest";
+                }
+                Button {
+                    text: root.english ? "Preview" : "预览";
+                    enabled: !root.busy && !root.confirming;
+                    clicked => { root.preview(operation.current-index, system-scope.checked,
+                        operation.current-index == 0 || operation.current-index == 3 ? "" : target.text); }
+                }
+            }
+            if root.notice-en != "" : TextEdit {
+                read-only: true;
+                wrap: word-wrap;
+                height: 76px;
+                text: root.english ? root.notice-en : root.notice-zh;
+            }
+            if root.confirming || root.cancellable : HorizontalLayout {
+                spacing: 8px;
+                if root.confirming : Button {
+                    text: root.english ? "Apply" : "确认执行";
+                    primary: true;
+                    clicked => { root.confirm(); }
+                }
+                Button {
+                    text: root.english ? "Cancel" : "取消";
+                    clicked => {
+                        if (root.confirming) { root.reject(); }
+                        else { root.cancel-operation(); }
+                    }
+                }
+            }
+        }
         if root.about : Rectangle {
             background: #f6faff;
             border-radius: 8px;
@@ -89,7 +152,7 @@ export component Toolbox inherits Window {
             AboutSlint {}
         }
         Text {
-            text: root.english ? "No applications, game files, or OS settings are changed." : "不修改应用、游戏文件或系统设置。";
+            text: root.english ? "The Toolbox runs without sudo. Review the target before applying changes." : "工具箱不以管理员身份运行。确认前请核对目标。";
             color: #a0b9cc;
             font-size: 13px;
         }

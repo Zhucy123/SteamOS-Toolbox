@@ -125,3 +125,155 @@ mod tests {
         assert_eq!(entries[1].installation, "user");
     }
 }
+
+#[derive(Clone, Copy, Debug)]
+pub enum Scope {
+    User,
+    System,
+}
+
+impl Scope {
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::User => "--user",
+            Self::System => "--system",
+        }
+    }
+}
+
+pub fn valid_app(id: &str) -> bool {
+    let fields: Vec<_> = id.split('.').collect();
+    fields.len() >= 3
+        && id.len() <= 255
+        && fields.iter().all(|field| {
+            field
+                .as_bytes()
+                .first()
+                .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
+                && field
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+        })
+}
+
+fn run(scope: Scope, args: &[&str]) -> Result<(), String> {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::CommandExt;
+    use std::sync::mpsc;
+    // Keep stderr bounded; Flatpak can report a long list of dependencies.
+    let mut child = Command::new("flatpak")
+        .arg(scope.flag())
+        .args(args)
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(|e| format!("Flatpak: {e}"))?;
+    let stderr = child.stderr.take().expect("piped stderr");
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut tail = Vec::new();
+        let mut reader = BufReader::new(stderr);
+        loop {
+            let Ok(bytes) = reader.fill_buf() else { break };
+            let n = bytes.len();
+            if n == 0 {
+                break;
+            }
+            tail.extend_from_slice(bytes);
+            if tail.len() > 4096 {
+                tail.drain(..tail.len() - 4096);
+            }
+            reader.consume(n);
+        }
+        let _ = tx.send(String::from_utf8_lossy(&tail).trim().to_owned());
+    });
+    let deadline = Instant::now() + Duration::from_secs(1800);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(80)),
+            result => {
+                // The child is its group leader. Signal only the group we started.
+                unsafe {
+                    libc::kill(-(child.id() as i32), libc::SIGTERM);
+                }
+                thread::sleep(Duration::from_millis(200));
+                unsafe {
+                    libc::kill(-(child.id() as i32), libc::SIGKILL);
+                }
+                let _ = child.wait();
+                return Err(match result {
+                    Err(e) => e.to_string(),
+                    _ => "Flatpak timed out (30 min); refresh inventory before retrying.".into(),
+                });
+            }
+        }
+    };
+    if status.success() {
+        Ok(())
+    } else {
+        let detail = rx
+            .recv_timeout(Duration::from_millis(250))
+            .unwrap_or_default();
+        Err(format!("Flatpak ({status}): {detail}"))
+    }
+}
+
+pub fn add_flathub(scope: Scope) -> Result<(), String> {
+    run(
+        scope,
+        &[
+            "remote-add",
+            "--noninteractive",
+            "--if-not-exists",
+            "flathub",
+            "https://dl.flathub.org/repo/flathub.flatpakrepo",
+        ],
+    )
+}
+
+pub fn install(scope: Scope, id: &str) -> Result<(), String> {
+    if !valid_app(id) {
+        return Err("Invalid Flatpak application ID.".into());
+    }
+    run(
+        scope,
+        &["install", "--noninteractive", "--app", "flathub", id],
+    )
+}
+
+pub fn uninstall(scope: Scope, id: &str) -> Result<(), String> {
+    if !valid_app(id) {
+        return Err("Invalid Flatpak application ID.".into());
+    }
+    // Do not add --delete-data, --unused, --all or --force-remove.
+    run(scope, &["uninstall", "--noninteractive", "--app", id])
+}
+
+pub fn update(scope: Scope) -> Result<(), String> {
+    run(scope, &["update", "--noninteractive"])
+}
+
+#[cfg(test)]
+mod action_tests {
+    use super::*;
+
+    #[test]
+    fn only_application_ids_are_accepted() {
+        for (zh, en, id) in crate::catalog::APPS {
+            assert!(valid_app(id), "{zh}, {en}, {id}");
+        }
+        for id in [
+            "--all",
+            "app/org.foo.Bar",
+            "org.foo.Bar;ls",
+            "foo..Bar",
+            "org.foo.Bar\n",
+        ] {
+            assert!(!valid_app(id), "{id}");
+        }
+    }
+}

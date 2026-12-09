@@ -1,0 +1,98 @@
+use crate::{
+    flatpak::{self, Scope},
+    proton,
+};
+use std::sync::atomic::AtomicBool;
+
+#[derive(Debug, Clone)]
+pub enum Action {
+    Flathub(Scope),
+    Install(Scope, String),
+    Uninstall(Scope, String),
+    Update(Scope),
+    ProtonInstall(String),
+    ProtonRemove(String),
+}
+
+impl Action {
+    pub fn parse(op: &str, scope: Scope, target: &str) -> Result<Self, &'static str> {
+        let target = target.trim();
+        match op {
+            "flathub" if target.is_empty() => Ok(Self::Flathub(scope)),
+            "install" if flatpak::valid_app(target) => Ok(Self::Install(scope, target.into())),
+            "uninstall" if flatpak::valid_app(target) => Ok(Self::Uninstall(scope, target.into())),
+            "update" if target.is_empty() => Ok(Self::Update(scope)),
+            "ge-install" => Ok(Self::ProtonInstall(
+                if target.is_empty() { "latest" } else { target }.into(),
+            )),
+            "ge-remove" if !target.is_empty() => Ok(Self::ProtonRemove(target.into())),
+            _ => Err("Invalid action or target; choose an exact app ID or GE-Proton tag."),
+        }
+    }
+
+    pub fn can_cancel(&self) -> bool {
+        matches!(self, Self::ProtonInstall(_))
+    }
+
+    pub fn plan(&self, en: bool) -> String {
+        let scope = match self {
+            Self::Flathub(s) | Self::Install(s, _) | Self::Uninstall(s, _) | Self::Update(s) => {
+                Some(match (s, en) {
+                    (Scope::User, false) => "当前用户",
+                    (Scope::User, true) => "current user",
+                    (Scope::System, false) => "系统范围；可能需要系统授权",
+                    (Scope::System, true) => "system-wide; system authorization may be required",
+                })
+            }
+            _ => None,
+        };
+        let detail = match (self, en) {
+            (Self::Flathub(_), true) => "Add the official Flathub remote if missing.".to_owned(),
+            (Self::Flathub(_), false) => "仅在缺失时添加官方 Flathub 软件源。".to_owned(),
+            (Self::Install(_, id), true) => format!(
+                "Install {id} from the configured Flathub remote; required runtimes may also be installed."
+            ),
+            (Self::Install(_, id), false) => {
+                format!("从已配置的 Flathub 安装 {id}，可能同时安装所需运行库。")
+            }
+            (Self::Uninstall(_, id), true) => format!("Uninstall {id}; preserve application data."),
+            (Self::Uninstall(_, id), false) => format!("卸载 {id}，保留应用数据。"),
+            (Self::Update(_), true) => {
+                "Update all Flatpak apps and runtimes in this scope.".to_owned()
+            }
+            (Self::Update(_), false) => "更新此范围内所有 Flatpak 应用及运行库。".to_owned(),
+            (Self::ProtonInstall(tag), true) => format!(
+                "Download official GE-Proton ({tag}), verify SHA-512, and add it to native Steam without overwriting another version. Close and restart Steam to use it."
+            ),
+            (Self::ProtonInstall(tag), false) => format!(
+                "下载官方 GE-Proton（{tag}），校验 SHA-512 后装入原生 Steam，不覆盖现有版本。安装后重启 Steam。"
+            ),
+            (Self::ProtonRemove(tag), true) => format!(
+                "Remove Toolbox-managed {tag} only. Quit Steam and check no games use this version."
+            ),
+            (Self::ProtonRemove(tag), false) => {
+                format!("仅卸载由本工具箱安装的 {tag}。请退出 Steam，确认游戏未指定使用该版本。")
+            }
+        };
+        match scope {
+            Some(s) => format!("[{s}] {detail}"),
+            None => detail,
+        }
+    }
+
+    pub fn execute(&self, cancel: &AtomicBool) -> Result<Option<String>, String> {
+        match self {
+            Self::Flathub(scope) => flatpak::add_flathub(*scope),
+            Self::Install(scope, id) => flatpak::install(*scope, id),
+            Self::Uninstall(scope, id) => flatpak::uninstall(*scope, id),
+            Self::Update(scope) => flatpak::update(*scope),
+            Self::ProtonInstall(tag) => {
+                return proton::install(tag, cancel)
+                    .map(Some)
+                    .map_err(|e| e.to_string());
+            }
+            Self::ProtonRemove(tag) => proton::remove(tag).map_err(|e| e.to_string()),
+        }
+        .map(|_| None)
+    }
+}
