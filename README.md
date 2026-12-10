@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.65`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.66`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -113,7 +113,7 @@ ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不
 
 ### 恢复缺失的 Clover 目录
 
-如果当前 EFI 分区仍有其他有效引导目录，但 `EFI/CLOVER` 已丢失，可以用自己的 `clover-…` 文件备份恢复。先用 `--action clover-esp-backup /esp --apply` 保存当前分区内容，再预览 `--action clover-restore-missing '/esp|clover-ID|esp-files-ID'`。用实际挂载点和两个备份 ID 替换示例。确认选对分区后才加 `--apply`。目标必须是已可写、有明确 GPT 和 FAT 标识的 EFI 分区，安全启动处于关闭，且当前分区匹配刚备份的文件树。只接受带已核验官方 5175 或 5176 引导器的本机可信备份；目录里的其他自定义驱动和配置按备份校验，不是官方认证。已有目录（包括空目录）不会被覆盖。操作不修改其他引导目录、NVRAM 或启动顺序，也不写入原始磁盘镜像。保留两份备份；该入口没有自动撤销，不建议拿正在使用的 EFI 分区做试验。
+如果当前 EFI 分区仍有其他有效引导目录，但 `EFI/CLOVER` 已丢失，可以用自己的 `clover-…` 文件备份恢复。先用 `--action clover-esp-backup /esp --apply` 保存当前分区内容，再预览 `--action clover-restore-missing '/esp|clover-ID|esp-files-ID'`。用实际挂载点和两个备份 ID 替换示例。确认选对分区后才加 `--apply`。目标必须是已可写、有明确 GPT 和 FAT 标识的 EFI 分区，安全启动处于关闭，且当前分区匹配刚备份的文件树。只接受带已核验官方 5175 或 5176 引导器的本机可信备份；目录里的其他自定义驱动和配置按备份校验，不是官方认证。已有目录（包括空目录）不会被覆盖。操作不修改其他引导目录、NVRAM 或启动顺序，也不写入原始磁盘镜像。保留两份备份。此次恢复会给出 `clover-restore-ID`，可在同一次启动和同一挂载中预览 `--action clover-restore-park '/esp|clover-restore-ID'`，再按需加 `--apply`。只有能识别且文件完全未改动的恢复副本才会被移到同一分区的 `EFI/.clover-restore-ID-parked`；不删除文件，也不修改启动项。此操作会暂时使 Clover 无法从原路径启动，有其他可用引导方式时才执行。不建议拿正在使用的 EFI 分区做试验。
 
 ### CryoByte 风格内存参数
 
@@ -227,8 +227,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.65
-archive=steamos-toolbox-0.2.0-beta.65-linux-x86_64.tar.gz
+version=0.2.0-beta.66
+archive=steamos-toolbox-0.2.0-beta.66-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```

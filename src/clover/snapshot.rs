@@ -737,7 +737,15 @@ pub(super) fn stage_clover(folder: &Path, staging: &Path, uid: u32) -> io::Resul
         return Err(invalid());
     }
     target.sync_all()?;
-    let bytes = serde_json::to_vec(&manifest).map_err(io::Error::other)?;
+    clover_manifest_digest(&manifest)
+}
+
+pub(super) fn clover_digest(dir: &File) -> io::Result<String> {
+    clover_manifest_digest(&walk(dir, None, Scope::Clover)?)
+}
+
+fn clover_manifest_digest(manifest: &[Entry]) -> io::Result<String> {
+    let bytes = serde_json::to_vec(manifest).map_err(io::Error::other)?;
     Ok(format!("{:x}", Sha512::digest(&bytes)))
 }
 

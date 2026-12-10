@@ -1401,6 +1401,25 @@ fn clover_restore_missing_requires_an_explicit_mount_and_two_backup_ids() {
     ] {
         assert!(!run(malformed, &[]).status.success());
     }
+    let park = |target: &str, opts: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(["--action", "clover-restore-park", target])
+            .args(opts)
+            .env("HOME", home.path())
+            .output()
+            .unwrap()
+    };
+    let plan = park("/esp|clover-restore-Va123", &[]);
+    assert!(plan.status.success());
+    assert!(
+        String::from_utf8_lossy(&plan.stdout).contains("may make Clover temporarily unavailable")
+    );
+    assert!(!park("/esp|clover-Va123", &[]).status.success());
+    assert!(
+        !park("/esp|clover-restore-Va123", &["--system", "--apply"])
+            .status
+            .success()
+    );
     assert!(!home.path().join(".steamos-toolbox-drafts").exists());
 }
 

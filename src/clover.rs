@@ -454,6 +454,7 @@ impl Request {
         match op {
             "clover-install-new"
             | "clover-restore-missing"
+            | "clover-restore-park"
             | "clover-install-rollback"
             | "clover-loader-update"
             | "clover-loader-rollback" => install::Operation::parse(op, target).map(Self::Install),
