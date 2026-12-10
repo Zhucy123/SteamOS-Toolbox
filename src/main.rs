@@ -428,30 +428,32 @@ fn report(view: View) -> Report {
             );
         }
         View::Manage => {
-            out.line(
-                "Proton 兼容层 · 原生 Steam",
-                "Proton compatibility tools · Native Steam",
-            );
-            match proton::installed() {
-                Ok(versions) if versions.is_empty() => {
-                    out.line("未找到已安装版本。", "No installed version found.")
-                }
-                Ok(versions) => {
-                    for (tag, managed) in versions {
-                        out.line(
-                            format!(
-                                "{tag} · {}",
-                                if managed {
-                                    "工具箱安装"
-                                } else {
-                                    "外部安装"
-                                }
-                            ),
-                            format!("{tag} · {}", if managed { "managed" } else { "external" }),
-                        );
+            for target in proton::SteamTarget::ALL {
+                out.line(
+                    format!("Proton 兼容层 · {}", target.label(false)),
+                    format!("Proton compatibility tools · {}", target.label(true)),
+                );
+                match proton::installed(target) {
+                    Ok(versions) if versions.is_empty() => {
+                        out.line("未找到已安装版本。", "No installed version found.")
                     }
+                    Ok(versions) => {
+                        for (tag, managed) in versions {
+                            out.line(
+                                format!(
+                                    "{tag} · {}",
+                                    if managed {
+                                        "工具箱安装"
+                                    } else {
+                                        "外部安装"
+                                    }
+                                ),
+                                format!("{tag} · {}", if managed { "managed" } else { "external" }),
+                            );
+                        }
+                    }
+                    Err(e) => out.line(&e, &e),
                 }
-                Err(e) => out.line(&e, &e),
             }
             out.line(
                 "\nFlatpak 应用目录（应用 ID 可用于安装）",
@@ -798,6 +800,12 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
             58 => "cachy-remove",
             59 => "dw-install",
             60 => "dw-remove",
+            61 => "ge-install-flatpak",
+            62 => "ge-remove-flatpak",
+            63 => "cachy-install-flatpak",
+            64 => "cachy-remove-flatpak",
+            65 => "dw-install-flatpak",
+            66 => "dw-remove-flatpak",
             _ => return,
         };
         let scope = if system {
@@ -945,7 +953,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--clover-settings opens the standalone settings window.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store|clover|device [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-shortcut|uninstall|update|ge-install|ge-remove|cachy-install|cachy-remove|dw-install|dw-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|zram-export|zram-pause|zram-resume|deck-calibrate-sticks|deck-calibrate-triggers|hosts-steam-draft|ntfs-draft|ntfs-rollback|ntfs-mount-ro|ntfs-unmount|ntfs-check|ntfs-register-ro|ntfs-unregister|clover-backup|clover-rehearse|clover-settings-draft|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\nProton actions accept a -flatpak suffix to select Flatpak Steam.\n--clover-settings opens the standalone settings window.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store|clover|device [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-shortcut|uninstall|update|ge-install|ge-remove|cachy-install|cachy-remove|dw-install|dw-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|zram-export|zram-pause|zram-resume|deck-calibrate-sticks|deck-calibrate-triggers|hosts-steam-draft|ntfs-draft|ntfs-rollback|ntfs-mount-ro|ntfs-unmount|ntfs-check|ntfs-register-ro|ntfs-unregister|clover-backup|clover-rehearse|clover-settings-draft|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--search-flathub") if (2..=3).contains(&args.len()) => {

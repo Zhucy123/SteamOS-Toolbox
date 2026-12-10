@@ -151,21 +151,24 @@ export component Toolbox inherits Window {
                 spacing: 8px;
                 operation := ComboBox {
                     enabled: !root.busy && !root.confirming;
-                    model: root.english ? ["Add Flathub", "Install from catalog", "Uninstall app", "Update Flatpaks", "Install GE-Proton", "Remove GE-Proton", "Back up shaders", "Restore shaders", "Delete shader backup", "Back up Proton prefix", "Restore Proton prefix", "Delete Proton backup and its saves"]
-                                        : ["添加 Flathub", "从软件库安装", "卸载应用", "更新 Flatpak", "安装 GE-Proton", "卸载 GE-Proton", "备份着色器", "恢复着色器", "永久删除着色器备份", "备份 Proton 前缀", "恢复 Proton 前缀", "永久删除 Proton 备份及存档"];
+                    model: root.english ? ["Add Flathub", "Install from catalog", "Uninstall app", "Update Flatpaks", "Install Proton tools", "Remove Proton tool", "Back up shaders", "Restore shaders", "Delete shader backup", "Back up Proton prefix", "Restore Proton prefix", "Delete Proton backup and its saves"]
+                                        : ["添加 Flathub", "从软件库安装", "卸载应用", "更新 Flatpak", "安装 Proton 兼容层", "卸载 Proton 兼容层", "备份着色器", "恢复着色器", "永久删除着色器备份", "备份 Proton 前缀", "恢复 Proton 前缀", "永久删除 Proton 备份及存档"];
                     selected => { target.text = ""; }
                 }
                 system-scope := CheckBox {
+                    visible: operation.current-index < 4;
                     text: root.english ? "System-wide" : "系统范围";
                     enabled: !root.busy && !root.confirming && operation.current-index < 4;
                     toggled => { if operation.current-index == 1 || operation.current-index == 2 { target.text = ""; } }
                 }
                 target := LineEdit {
+                    visible: operation.current-index != 4 && operation.current-index != 5;
                     horizontal-stretch: 1;
                     enabled: !root.busy && !root.confirming && operation.current-index != 0 && operation.current-index != 3;
                     placeholder-text: operation.current-index < 4 ? "org.mozilla.firefox" : operation.current-index < 6 ? "GE-Proton11-17 / latest" : operation.current-index == 11 ? "APPID#DELETE-SAVES@/path/to/steamapps" : "APPID@/path/to/steamapps";
                 }
                 Button {
+                    visible: operation.current-index != 4 && operation.current-index != 5;
                     text: root.english ? "Preview" : "预览";
                     enabled: !root.busy && !root.confirming;
                     clicked => { root.preview(operation.current-index == 1 ? 43 : operation.current-index < 8 ? operation.current-index : 31 + operation.current-index, operation.current-index < 4 && system-scope.checked,
@@ -195,19 +198,29 @@ export component Toolbox inherits Window {
             }
             if operation.current-index == 4 || operation.current-index == 5 : HorizontalLayout {
                 spacing: 8px;
-                extra-proton := ComboBox {
-                    model: ["CachyOS Proton SLR", "DW Proton"];
+                proton-family := ComboBox {
+                    model: ["GE-Proton", "CachyOS SLR", "DW Proton"];
+                    enabled: !root.busy && !root.confirming;
+                    selected => { proton-tag.text = ""; }
+                }
+                proton-target := ComboBox {
+                    model: root.english ? ["Native Steam", "Flatpak Steam"] : ["原生 Steam", "Flatpak Steam"];
                     enabled: !root.busy && !root.confirming;
                 }
-                extra-tag := LineEdit {
+                proton-tag := LineEdit {
                     horizontal-stretch: 1;
                     enabled: !root.busy && !root.confirming;
-                    placeholder-text: extra-proton.current-index == 0 ? "cachyos-11.0-20261015-slr / latest" : "dwproton-11.0-18 / latest";
+                    placeholder-text: proton-family.current-index == 0 ? "GE-Proton11-17 / latest"
+                        : proton-family.current-index == 1 ? "cachyos-11.0-20261015-slr / latest" : "dwproton-11.0-18 / latest";
                 }
                 Button {
                     text: root.english ? "Preview selected Proton" : "预览该兼容层";
                     enabled: !root.busy && !root.confirming;
-                    clicked => { root.preview(57 + 2 * extra-proton.current-index + (operation.current-index == 5 ? 1 : 0), false, extra-tag.text); }
+                    clicked => {
+                        root.preview((proton-target.current-index == 1 ? 61 + 2 * proton-family.current-index
+                                     : proton-family.current-index == 0 ? 4 : 55 + 2 * proton-family.current-index)
+                                     + (operation.current-index == 5 ? 1 : 0), false, proton-tag.text);
+                    }
                 }
             }
             if operation.current-index == 1 || operation.current-index == 2 : VerticalLayout {

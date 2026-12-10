@@ -45,7 +45,7 @@ struct Release {
     prerelease: bool,
 }
 
-fn version(s: &str) -> bool {
+pub fn valid_ge_tag(s: &str) -> bool {
     s.strip_prefix("GE-Proton").is_some_and(|rest| {
         s.len() <= 64
             && rest.starts_with(|c: char| c.is_ascii_digit())
@@ -57,7 +57,7 @@ fn version(s: &str) -> bool {
 
 fn select(release: &Release) -> Result<(&Asset, &Asset)> {
     let tag = &release.tag_name;
-    if !version(tag) {
+    if !valid_ge_tag(tag) {
         return Err("Unexpected upstream release tag.".into());
     }
     for stem in [format!("{tag}-x86_64"), tag.to_owned()] {
@@ -188,25 +188,92 @@ fn checksum(text: &str, asset: &str) -> Result<String> {
     Ok(hash.to_ascii_lowercase())
 }
 
-pub fn native_root() -> Result<PathBuf> {
-    let home = PathBuf::from(env::var_os("HOME").ok_or("HOME is missing.")?).canonicalize()?;
-    for candidate in [
-        home.join(".local/share/Steam"),
-        home.join(".steam/root"),
-        home.join(".steam/steam"),
-    ] {
-        if let Ok(real) = candidate.canonicalize()
-            && real.starts_with(&home)
-            && real != home
-            && real.join("steamapps").is_dir()
-        {
-            return Ok(real);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SteamTarget {
+    Native,
+    Flatpak,
+}
+
+impl SteamTarget {
+    pub const ALL: [Self; 2] = [Self::Native, Self::Flatpak];
+
+    pub fn label(self, en: bool) -> &'static str {
+        match (self, en) {
+            (Self::Native, true) => "Native Steam",
+            (Self::Native, false) => "原生 Steam",
+            (Self::Flatpak, _) => "Flatpak Steam",
         }
     }
-    Err(
-        "Native Steam installation was not found under HOME. Steam Flatpak is not supported here."
-            .into(),
-    )
+
+    fn root(self) -> Result<PathBuf> {
+        let home = PathBuf::from(env::var_os("HOME").ok_or("HOME is missing.")?).canonicalize()?;
+        let flatpak_installed = self == Self::Flatpak
+            && matches!(crate::flatpak::installed(), crate::flatpak::Status::Available(apps)
+                if apps.iter().any(|app| app.id == "com.valvesoftware.Steam"));
+        root_from(&home, self, flatpak_installed)
+    }
+}
+
+pub fn native_root() -> Result<PathBuf> {
+    SteamTarget::Native.root()
+}
+
+fn root_from(home: &Path, target: SteamTarget, flatpak_installed: bool) -> Result<PathBuf> {
+    let sandbox = home.join(".var/app");
+    match target {
+        SteamTarget::Native => {
+            let resolved_sandbox = sandbox.canonicalize().ok();
+            for candidate in [".local/share/Steam", ".steam/root", ".steam/steam"] {
+                if let Ok(real) = home.join(candidate).canonicalize()
+                    && real.starts_with(home)
+                    && real != home
+                    && !real.starts_with(&sandbox)
+                    && !resolved_sandbox
+                        .as_ref()
+                        .is_some_and(|path| real.starts_with(path))
+                    && owned_steam_root(&real)
+                {
+                    return Ok(real);
+                }
+            }
+            Err("No verified native Steam data directory under HOME.".into())
+        }
+        SteamTarget::Flatpak => {
+            if !flatpak_installed {
+                return Err("Flatpak Steam (com.valvesoftware.Steam) is not installed or cannot be verified.".into());
+            }
+            let root = sandbox.join("com.valvesoftware.Steam/data/Steam");
+            if root.canonicalize().ok().as_deref() != Some(root.as_path())
+                || !owned_steam_root(&root)
+            {
+                return Err("Start Flatpak Steam once; a real user-owned sandbox data directory is required.".into());
+            }
+            let mut cursor = root.as_path();
+            while cursor != home {
+                let meta = fs::symlink_metadata(cursor)?;
+                if !meta.is_dir()
+                    || meta.uid() != unsafe { libc::geteuid() }
+                    || meta.mode() & 0o022 != 0
+                {
+                    return Err(
+                        "Flatpak Steam data path is not completely user-owned and protected."
+                            .into(),
+                    );
+                }
+                cursor = cursor.parent().ok_or("Flatpak Steam path left HOME.")?;
+            }
+            Ok(root)
+        }
+    }
+}
+
+fn owned_steam_root(real: &Path) -> bool {
+    let owned = |path: &Path| {
+        fs::symlink_metadata(path).is_ok_and(|m| {
+            m.is_dir() && m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o022 == 0
+        })
+    };
+    owned(real) && owned(&real.join("steamapps"))
 }
 
 fn directory(root: &Path, create: bool) -> Result<PathBuf> {
@@ -239,8 +306,8 @@ fn external_xz_name(name: &str) -> bool {
     })
 }
 
-pub fn installed() -> Result<Vec<(String, bool)>> {
-    let root = native_root()?;
+pub fn installed(target: SteamTarget) -> Result<Vec<(String, bool)>> {
+    let root = target.root()?;
     let dir = match directory(&root, false) {
         Ok(path) => path,
         Err(e)
@@ -255,7 +322,7 @@ pub fn installed() -> Result<Vec<(String, bool)>> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if (version(&name)
+        if (valid_ge_tag(&name)
             || XzFamily::ALL.iter().any(|f| f.valid_tag(&name))
             || external_xz_name(&name))
             && entry.file_type()?.is_dir()
@@ -580,11 +647,14 @@ fn github_agent() -> ureq::Agent {
         .into()
 }
 
-pub fn install(requested: &str, cancel: &AtomicBool) -> Result<String> {
-    if requested != "latest" && !version(requested) {
+pub fn install(target: SteamTarget, requested: &str, cancel: &AtomicBool) -> Result<String> {
+    if requested != "latest" && !valid_ge_tag(requested) {
         return Err("Invalid GE-Proton tag.".into());
     }
-    let root = native_root()?;
+    if unsafe { libc::geteuid() } == 0 {
+        return Err("Run as the regular Steam user.".into());
+    }
+    let root = target.root()?;
     let agent = github_agent();
     let suffix = if requested == "latest" {
         "latest".to_owned()
@@ -628,14 +698,19 @@ pub fn install(requested: &str, cancel: &AtomicBool) -> Result<String> {
     Ok(release.tag_name)
 }
 
-pub fn install_xz(family: XzFamily, requested: &str, cancel: &AtomicBool) -> Result<String> {
+pub fn install_xz(
+    target: SteamTarget,
+    family: XzFamily,
+    requested: &str,
+    cancel: &AtomicBool,
+) -> Result<String> {
     if !cfg!(target_arch = "x86_64") || (requested != "latest" && !family.valid_tag(requested)) {
         return Err("Use a stable tag of the selected family on x86_64 SteamOS.".into());
     }
     if unsafe { libc::geteuid() } == 0 {
         return Err("Run as the regular Steam user.".into());
     }
-    let root = native_root()?;
+    let root = target.root()?;
     let agent = github_agent();
     let (api, _) = family.source();
     let release = if requested == "latest" {
@@ -700,11 +775,14 @@ fn install_xz_archive(
     Ok(())
 }
 
-pub fn remove(tag: &str) -> Result<()> {
-    if !version(tag) && !XzFamily::ALL.iter().any(|family| family.valid_tag(tag)) {
+pub fn remove(target: SteamTarget, tag: &str) -> Result<()> {
+    if !valid_ge_tag(tag) && !XzFamily::ALL.iter().any(|family| family.valid_tag(tag)) {
         return Err("Invalid managed Proton tag.".into());
     }
-    let root = native_root()?;
+    if unsafe { libc::geteuid() } == 0 {
+        return Err("Run as the regular Steam user.".into());
+    }
+    let root = target.root()?;
     let dir = directory(&root, false)?;
     let path = dir.join(tag);
     if !managed(&path, tag) {
@@ -724,6 +802,83 @@ pub fn remove(tag: &str) -> Result<()> {
 mod tests {
     use super::*;
     use flate2::{Compression, write::GzEncoder};
+
+    #[test]
+    fn steam_scope_roots_never_follow_aliases_into_the_other_installation() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path().canonicalize().unwrap();
+        let native = home.join(".local/share/Steam");
+        let flat = home.join(".var/app/com.valvesoftware.Steam/data/Steam");
+        for path in [&native, &flat] {
+            fs::create_dir_all(path.join("steamapps")).unwrap();
+        }
+        assert_eq!(
+            root_from(&home, SteamTarget::Native, false).unwrap(),
+            native
+        );
+        assert_eq!(root_from(&home, SteamTarget::Flatpak, true).unwrap(), flat);
+        assert!(root_from(&home, SteamTarget::Flatpak, false).is_err());
+        fs::remove_dir_all(&native).unwrap();
+        symlink(&flat, &native).unwrap();
+        assert!(root_from(&home, SteamTarget::Native, true).is_err());
+        fs::remove_file(&native).unwrap();
+        fs::create_dir_all(native.join("steamapps")).unwrap();
+        fs::remove_dir_all(&flat).unwrap();
+        symlink(&native, &flat).unwrap();
+        assert!(root_from(&home, SteamTarget::Flatpak, true).is_err());
+        assert_eq!(root_from(&home, SteamTarget::Native, true).unwrap(), native);
+    }
+
+    #[test]
+    fn fixture_can_stage_same_release_in_both_roots_without_overwrite() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path().canonicalize().unwrap();
+        let native = home.join(".local/share/Steam");
+        let flat = home.join(".var/app/com.valvesoftware.Steam/data/Steam");
+        for path in [&native, &flat] {
+            fs::create_dir_all(path.join("steamapps")).unwrap();
+        }
+        let tag = "cachyos-11.0-20261015-slr";
+        let name = XzFamily::Cachy.filename(tag);
+        let stem = name.trim_end_matches(".tar.xz");
+        let archive = home.join("test.tar.xz");
+        let encoder = xz2::write::XzEncoder::new(fs::File::create(&archive).unwrap(), 1);
+        let mut tar = tar::Builder::new(encoder);
+        for item in ["proton", "compatibilitytool.vdf"] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(1);
+            header.set_mode(0o755);
+            tar.append_data(&mut header, format!("{stem}/{item}"), &b"x"[..])
+                .unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap();
+        let cancel = AtomicBool::new(false);
+        for scope in SteamTarget::ALL {
+            let root = root_from(&home, scope, true).unwrap();
+            let dir = directory(&root, true).unwrap();
+            let dest = dir.join(tag);
+            let stage = tempfile::tempdir_in(&dir).unwrap();
+            install_xz_archive(&archive, stage.path(), tag, &name, &dest, &cancel).unwrap();
+            let unwanted = tempfile::tempdir_in(&dir).unwrap();
+            assert!(
+                install_xz_archive(&archive, unwanted.path(), tag, &name, &dest, &cancel).is_err()
+            );
+            assert!(managed(&dest, tag));
+        }
+        assert!(
+            native
+                .join("compatibilitytools.d")
+                .join(tag)
+                .join("proton")
+                .exists()
+        );
+        assert!(
+            flat.join("compatibilitytools.d")
+                .join(tag)
+                .join("proton")
+                .exists()
+        );
+    }
 
     #[test]
     fn xz_metadata_pins_publisher_and_generic_architecture_and_requires_hash() {

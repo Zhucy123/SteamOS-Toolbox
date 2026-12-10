@@ -16,9 +16,9 @@ pub enum Action {
     Shortcut(Scope, String),
     Uninstall(Scope, Vec<String>),
     Update(Scope),
-    ProtonInstall(String),
-    ProtonXzInstall(proton::XzFamily, String),
-    ProtonRemove(String),
+    ProtonInstall(proton::SteamTarget, String),
+    ProtonXzInstall(proton::SteamTarget, proton::XzFamily, String),
+    ProtonRemove(proton::SteamTarget, String),
     SteamCache(maintenance::Request),
     Gaming(gaming::Request),
     ZramDraft(zram::Profile),
@@ -39,6 +39,46 @@ pub enum Action {
 impl Action {
     pub fn parse(op: &str, scope: Scope, target: &str) -> Result<Self, &'static str> {
         let target = target.trim();
+        let (proton_op, steam_target) = if let Some(raw) = op.strip_suffix("-flatpak") {
+            (raw, proton::SteamTarget::Flatpak)
+        } else {
+            (op, proton::SteamTarget::Native)
+        };
+        if matches!(
+            proton_op,
+            "ge-install"
+                | "ge-remove"
+                | "cachy-install"
+                | "cachy-remove"
+                | "dw-install"
+                | "dw-remove"
+        ) {
+            if !matches!(scope, Scope::User) {
+                return Err("Proton compatibility tools are per-user, not system-wide.");
+            }
+            let installing = proton_op.ends_with("-install");
+            let tag = if target.is_empty() && installing {
+                "latest"
+            } else {
+                target
+            };
+            let family = match proton_op.split_once('-').map(|(f, _)| f) {
+                Some("cachy") => Some(proton::XzFamily::Cachy),
+                Some("dw") => Some(proton::XzFamily::Dw),
+                _ => None,
+            };
+            let known = family.map_or_else(|| proton::valid_ge_tag(tag), |f| f.valid_tag(tag));
+            if !(known || installing && tag == "latest") {
+                return Err("Use an exact stable tag for the selected Proton family.");
+            }
+            return Ok(if !installing {
+                Self::ProtonRemove(steam_target, tag.into())
+            } else if let Some(family) = family {
+                Self::ProtonXzInstall(steam_target, family, tag.into())
+            } else {
+                Self::ProtonInstall(steam_target, tag.into())
+            });
+        }
         match op {
             "flathub" if target.is_empty() => Ok(Self::Flathub(scope)),
             "flathub-mirror" => flatpak::mirror(target).map(|m| Self::Mirror(scope, m)),
@@ -55,33 +95,6 @@ impl Action {
             "install" => flatpak::app_ids(target).map(|ids| Self::Install(scope, ids)),
             "uninstall" => flatpak::app_ids(target).map(|ids| Self::Uninstall(scope, ids)),
             "update" if target.is_empty() => Ok(Self::Update(scope)),
-            "cachy-install" | "dw-install" if matches!(scope, Scope::User) => {
-                let family = if op == "cachy-install" {
-                    proton::XzFamily::Cachy
-                } else {
-                    proton::XzFamily::Dw
-                };
-                let tag = if target.is_empty() { "latest" } else { target };
-                if tag != "latest" && !family.valid_tag(tag) {
-                    return Err("Use an exact stable tag of the selected Proton family.");
-                }
-                Ok(Self::ProtonXzInstall(family, tag.into()))
-            }
-            "cachy-remove" | "dw-remove" if matches!(scope, Scope::User) => {
-                let family = if op == "cachy-remove" {
-                    proton::XzFamily::Cachy
-                } else {
-                    proton::XzFamily::Dw
-                };
-                if !family.valid_tag(target) {
-                    return Err("Use an exact stable tag of the selected Proton family.");
-                }
-                Ok(Self::ProtonRemove(target.into()))
-            }
-            "ge-install" => Ok(Self::ProtonInstall(
-                if target.is_empty() { "latest" } else { target }.into(),
-            )),
-            "ge-remove" if !target.is_empty() => Ok(Self::ProtonRemove(target.into())),
             "game-install" | "game-launch" | "game-guide" if matches!(scope, Scope::User) => {
                 gaming::Request::parse(op, target).map(Self::Gaming)
             }
@@ -196,8 +209,8 @@ impl Action {
     pub fn can_cancel(&self) -> bool {
         matches!(
             self,
-            Self::ProtonInstall(_)
-                | Self::ProtonXzInstall(_, _)
+            Self::ProtonInstall(_, _)
+                | Self::ProtonXzInstall(_, _, _)
                 | Self::DeckyStore(_)
                 | Self::Launcher(launchers::Request {
                     op: launchers::Operation::Install,
@@ -317,26 +330,32 @@ impl Action {
                 "Update all Flatpak apps and runtimes in this scope.".to_owned()
             }
             (Self::Update(_), false) => "更新此范围内所有 Flatpak 应用及运行库。".to_owned(),
-            (Self::ProtonXzInstall(family, tag), true) => format!(
-                "Download the publisher's stable x86_64 {} ({tag}), verify release SHA-256 and install alongside existing native Steam versions. Nothing is replaced. Restart Steam after installation.",
-                family.label()
+            (Self::ProtonXzInstall(target, family, tag), true) => format!(
+                "Verify the publisher's stable x86_64 {} ({tag}) SHA-256 and install only for {}. Never touch the other Steam directory. Restart the selected Steam client.",
+                family.label(),
+                target.label(en)
             ),
-            (Self::ProtonXzInstall(family, tag), false) => format!(
-                "从发布方下载稳定版 x86_64 {}（{tag}），校验发行 SHA-256，再与原生 Steam 现有版本并装。不覆盖，完成后重启 Steam。",
-                family.label()
+            (Self::ProtonXzInstall(target, family, tag), false) => format!(
+                "核对发行方 x86_64 稳定版 {}（{tag}）的 SHA-256，仅安装到 {}，不写另一套 Steam 目录。完成后重启所选客户端。",
+                family.label(),
+                target.label(en)
             ),
-            (Self::ProtonInstall(tag), true) => format!(
-                "Download official GE-Proton ({tag}), verify SHA-512, and add it to native Steam without overwriting another version. Close and restart Steam to use it."
+            (Self::ProtonInstall(target, tag), true) => format!(
+                "Verify official GE-Proton ({tag}) SHA-512 and install only for {} without overwriting existing versions. Restart the selected Steam client.",
+                target.label(en)
             ),
-            (Self::ProtonInstall(tag), false) => format!(
-                "下载官方 GE-Proton（{tag}），校验 SHA-512 后装入原生 Steam，不覆盖现有版本。安装后重启 Steam。"
+            (Self::ProtonInstall(target, tag), false) => format!(
+                "校验官方 GE-Proton（{tag}）的 SHA-512，仅安装到 {}，不覆盖已有版本。完成后重启所选客户端。",
+                target.label(en)
             ),
-            (Self::ProtonRemove(tag), true) => format!(
-                "Remove Toolbox-managed {tag} only. Quit Steam and check no games use this version."
+            (Self::ProtonRemove(target, tag), true) => format!(
+                "Remove Toolbox-managed {tag} only from {}. Quit Steam and confirm no games use this version.",
+                target.label(en)
             ),
-            (Self::ProtonRemove(tag), false) => {
-                format!("仅卸载由本工具箱安装的 {tag}。请退出 Steam，确认游戏未指定使用该版本。")
-            }
+            (Self::ProtonRemove(target, tag), false) => format!(
+                "只从 {} 卸载工具箱安装的 {tag}。请退出 Steam，并确认没有游戏在使用此版本。",
+                target.label(en)
+            ),
         };
         match scope {
             Some(s) => format!("[{s}] {detail}"),
@@ -360,17 +379,19 @@ impl Action {
             }
             Self::Uninstall(scope, id) => flatpak::uninstall(*scope, id),
             Self::Update(scope) => flatpak::update(*scope),
-            Self::ProtonXzInstall(family, tag) => {
-                return proton::install_xz(*family, tag, cancel)
+            Self::ProtonXzInstall(target, family, tag) => {
+                return proton::install_xz(*target, *family, tag, cancel)
                     .map(Some)
                     .map_err(|e| e.to_string());
             }
-            Self::ProtonInstall(tag) => {
-                return proton::install(tag, cancel)
+            Self::ProtonInstall(target, tag) => {
+                return proton::install(*target, tag, cancel)
                     .map(Some)
                     .map_err(|e| e.to_string());
             }
-            Self::ProtonRemove(tag) => proton::remove(tag).map_err(|e| e.to_string()),
+            Self::ProtonRemove(target, tag) => {
+                proton::remove(*target, tag).map_err(|e| e.to_string())
+            }
             Self::Gaming(request) => return request.execute(),
             Self::Launcher(op) => {
                 return op

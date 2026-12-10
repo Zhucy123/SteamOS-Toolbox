@@ -1002,3 +1002,73 @@ fn proton_vendor_plans_require_family_specific_stable_tags_and_scope() {
     }
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn cli_removal_keeps_same_version_in_other_steam_and_requires_flatpak_installation() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let native = home.path().join(".local/share/Steam");
+    let flat = home
+        .path()
+        .join(".var/app/com.valvesoftware.Steam/data/Steam");
+    let tag = "GE-Proton11-17";
+    let native_version = native.join("compatibilitytools.d").join(tag);
+    let flat_version = flat.join("compatibilitytools.d").join(tag);
+    for (base, version) in [(&native, &native_version), (&flat, &flat_version)] {
+        std::fs::create_dir_all(base.join("steamapps")).unwrap();
+        std::fs::create_dir_all(version).unwrap();
+        std::fs::write(version.join(".steamos-toolbox-managed"), format!("{tag}\n")).unwrap();
+    }
+    let fake = home.path().join("flatpak");
+    std::fs::write(
+        &fake,
+        r#"#!/bin/sh
+[ "$1" = list ] || exit 9
+if [ "$STEAM_PRESENT" = yes ]; then
+  printf 'com.valvesoftware.Steam\tSteam\tstable\tuser\n'
+fi
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |args: &[&str], steam: &str| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .env("STEAM_PRESENT", steam)
+            .output()
+            .unwrap()
+    };
+    let preview = run(&["--action", "ge-remove-flatpak", tag], "no");
+    assert!(preview.status.success());
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("Flatpak Steam"));
+    assert!(
+        !run(&["--action", "ge-remove-flatpak", tag, "--apply"], "no")
+            .status
+            .success()
+    );
+    assert!(native_version.exists() && flat_version.exists());
+    let removed = run(&["--action", "ge-remove-flatpak", tag, "--apply"], "yes");
+    assert!(
+        removed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&removed.stderr)
+    );
+    assert!(native_version.exists() && !flat_version.exists());
+    let native_removed = run(&["--action", "ge-remove", tag, "--apply"], "yes");
+    assert!(
+        native_removed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&native_removed.stderr)
+    );
+    assert!(!native_version.exists());
+    assert!(
+        !run(
+            &["--action", "cachy-install-flatpak", "latest", "--system"],
+            "yes"
+        )
+        .status
+        .success()
+    );
+}
