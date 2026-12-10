@@ -2,7 +2,7 @@ use crate::{
     clover, decky, decky_service, decky_store, device_tools,
     flatpak::{self, Scope},
     gaming, hosts, launchers, lsfg, lsfg_native, maintenance, ntfs, ntfs_persistent, ntfs_session,
-    proton, shortcuts, zram, zram_runtime,
+    proton, shortcuts, watt, zram, zram_runtime,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -27,6 +27,7 @@ pub enum Action {
     HostsDraft,
     Lsfg(lsfg::Request),
     NativeLsfg(lsfg_native::Request),
+    Watt(watt::Request, Option<std::path::PathBuf>),
     NtfsDraft(ntfs::Selection),
     NtfsRollback(ntfs::Rollback),
     NtfsSession(ntfs_session::Request),
@@ -107,6 +108,25 @@ impl Action {
                 if matches!(scope, Scope::User) && target.is_empty() =>
             {
                 device_tools::Calibration::parse(op).map(Self::Calibration)
+            }
+            "watt-install" | "watt-launch" | "watt-remove" | "watt-restore"
+                if matches!(scope, Scope::User) =>
+            {
+                let request = watt::Request::parse(op)?;
+                let file = std::path::Path::new(target);
+                if target.is_empty() {
+                    Ok(Self::Watt(request, None))
+                } else if request == watt::Request::Install
+                    && file.is_absolute()
+                    && file.extension().is_some_and(|ext| ext == "tgz")
+                {
+                    Ok(Self::Watt(request, Some(file.into())))
+                } else {
+                    Err("Only Watt install accepts an optional absolute path to the official .tgz.")
+                }
+            }
+            "watt-install" | "watt-launch" | "watt-remove" | "watt-restore" => {
+                Err("Watt Toolkit is managed only for the current desktop user.")
             }
             "lsfg-native-install" | "lsfg-native-remove" | "lsfg-native-restore"
                 if matches!(scope, Scope::User) && target.is_empty() =>
@@ -236,6 +256,7 @@ impl Action {
             Self::ProtonInstall(_, _)
                 | Self::ProtonXzInstall(_, _, _)
                 | Self::NativeLsfg(lsfg_native::Request::Stage)
+                | Self::Watt(watt::Request::Install, _)
                 | Self::DeckyStore(_)
                 | Self::Launcher(launchers::Request {
                     op: launchers::Operation::Install,
@@ -295,6 +316,15 @@ impl Action {
                 draft.id()
             ),
             (Self::Calibration(op), _) => op.describe(en),
+            (Self::Watt(op, Some(path)), _) => {
+                let label = if en {
+                    "Official archive selected:"
+                } else {
+                    "已选择官方归档："
+                };
+                format!("{} {label} {}", op.describe(en), path.display())
+            }
+            (Self::Watt(op, None), _) => op.describe(en).into(),
             (Self::NativeLsfg(op), _) => op.describe(en),
             (Self::Lsfg(op), _) => op.describe(en),
             (Self::HostsDraft, _) => hosts::describe(en),
@@ -469,6 +499,12 @@ impl Action {
                     .map_err(|e| e.to_string());
             }
             Self::Calibration(op) => return op.launch().map(Some).map_err(|e| e.to_string()),
+            Self::Watt(op, local) => {
+                return op
+                    .execute(local.as_deref(), cancel)
+                    .map(Some)
+                    .map_err(|e| e.to_string());
+            }
             Self::NativeLsfg(op) => return op.execute(cancel).map(Some).map_err(|e| e.to_string()),
             Self::Lsfg(op) => return op.execute().map(Some).map_err(|e| e.to_string()),
             Self::HostsDraft => return hosts::export().map(Some).map_err(|e| e.to_string()),

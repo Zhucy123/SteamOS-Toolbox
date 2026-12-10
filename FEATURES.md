@@ -14,7 +14,7 @@
 | 游戏平台 | 游戏平台页可为当前用户从 Flathub 安装、打开 Heroic 和 Lutris，并打开上游设置指南；Ubisoft Connect、Epic Games、Battle.net 可通过本机 Wine 安装官方启动器，并启动、移出或恢复各自的独立前缀；不代为登录，厂商安装器仍需在 SteamOS 实机验收。 |
 | Flatpak 游戏图形扩展 | 用户版 Flatpak Steam 可安装运行时匹配的 LSFG-VK，撤销仅针对工具箱有记录的同一部署；不代为配置游戏。原生 LSFG-VK 可暂存、移出、恢复固定官方包；不全局启用。 |
 | Decky 与 ToMoon/Freedeck/LSFG-VK/Framegen、小黄鸭 | Decky 常见安装位置和插件清单已迁移；可对已有安装中的普通插件从已校验本地 ZIP 或官方稳定目录安装、更新，也可移出与恢复。支持非 root Decky 用户服务安装、启动、停用和卸载；不含系统级 Decky 安装迁移、自定义商店或需要提权与额外二进制的插件。Decky 可按[项目原始说明](https://github.com/SteamDeckHomebrew/decky-loader)安装；工具箱不会执行第三方安装脚本。 |
-| 网络加速器、Watt Toolkit 证书、远程工具 | 目录含 RustDesk/Remmina；未迁移厂商安装器或系统证书写入。 |
+| 网络加速器、Watt Toolkit 证书、远程工具 | 目录含 RustDesk/Remmina；Watt Toolkit 支持官方 Linux 包的私有安装、启动、移出和恢复。不修改系统证书或代理。 |
 | Clover / 引导修复、共享盘 fstab、NTFS 修复 | 有只读检查。NTFS 共享盘支持 UUID 识别、UDisks 会话只读挂载、受控卸载、只读检查、fstab 私有副本演练及经系统授权的只读持久登记与定向撤销；Clover 可检查常见挂载位置，备份整个 Clover 目录（含驱动和主题）并校验、演练恢复；Clover 安装/引导顺序写入与 NTFS 实际修复未迁移。独立设置支持超时、默认卷、主题草稿；图形和命令行可在已可写的 EFI 上经确认应用单个配置并在同次挂载内撤销。未识别 Windows 引导时隐藏专用操作。 |
 | Swap/ZRAM、设备与扳机校准、Hosts 清理 | Swap/ZRAM 状态可读，ZRAM 可导出保守/均衡草稿；符合条件的既有 ZRAM 单元可在当前会话暂停与恢复。Swap 文件与持久设置尚待迁移。Steam Deck 可打开系统自带的摇杆/扳机校准；Hosts 仅生成精确清理草稿，不写系统文件。 |
 

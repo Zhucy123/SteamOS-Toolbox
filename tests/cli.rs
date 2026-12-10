@@ -1212,3 +1212,29 @@ fn clover_config_apply_and_rollback_preview_without_accessing_efi_or_home() {
     }
     assert!(!home.path().join(".steamos-toolbox-drafts").exists());
 }
+
+#[test]
+fn watt_actions_use_the_current_user_and_do_not_touch_home_on_preview() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .env("HOME", home.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for action in ["watt-install", "watt-launch", "watt-remove", "watt-restore"] {
+        assert!(run(&["--action", action]).status.success());
+        assert!(!run(&["--action", action, "--system"]).status.success());
+        assert!(!run(&["--action", action, "/tmp/foreign"]).status.success());
+    }
+    let plan = run(&["--action", "watt-install", "/tmp/official.tgz"]);
+    assert!(plan.status.success());
+    assert!(String::from_utf8_lossy(&plan.stdout).contains("/tmp/official.tgz"));
+    assert!(
+        !run(&["--action", "watt-launch", "/tmp/official.tgz"])
+            .status
+            .success()
+    );
+    assert!(!home.path().join(".local").exists());
+}

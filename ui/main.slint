@@ -201,6 +201,20 @@ export component Toolbox inherits Window {
                        source.current-index == 3 ? "ustc-mobile" : source.current-index == 4 ? "cernet" : "official"); }
                 }
             }
+            HorizontalLayout {
+                spacing: 8px;
+                watt-action := ComboBox {
+                    horizontal-stretch: 1;
+                    enabled: !root.busy && !root.confirming;
+                    model: root.english ? ["Install Watt Toolkit", "Open Watt Toolkit", "Park Watt Toolkit", "Restore Watt Toolkit"]
+                                         : ["安装 Watt Toolkit", "打开 Watt Toolkit", "移出 Watt Toolkit", "恢复 Watt Toolkit"];
+                }
+                Button {
+                    text: root.english ? "Preview" : "预览";
+                    enabled: !root.busy && !root.confirming;
+                    clicked => { root.preview(74 + watt-action.current-index, false, ""); }
+                }
+            }
             if operation.current-index == 4 || operation.current-index == 5 : HorizontalLayout {
                 spacing: 8px;
                 proton-family := ComboBox {

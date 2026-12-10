@@ -23,6 +23,7 @@ pub mod proton;
 mod safe_fs;
 pub mod shortcuts;
 pub mod system;
+pub mod watt;
 pub mod zram;
 pub mod zram_runtime;
 
