@@ -5,7 +5,7 @@ RUN apt-get update \
     ca-certificates fontconfig fonts-noto-cjk libfontconfig1 libgcc-s1 \
     libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1 libwayland-client0 \
     libx11-6 libxcursor1 libxi6 libxrandr2 libxinerama1 libx11-xcb1 \
-    xvfb xauth xdotool x11-apps imagemagick weston \
+    xvfb xauth xdotool x11-apps imagemagick weston libglib2.0-bin \
  && rm -rf /var/lib/apt/lists/*
 RUN mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
 COPY ci/runtime-smoke.sh /opt/runtime-smoke.sh

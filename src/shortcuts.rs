@@ -1,4 +1,4 @@
-//! Create user-owned launchers from a verified Flatpak ID, never from external Exec text.
+//! User-owned launchers for installed Flatpaks and the running Toolbox binary.
 use crate::flatpak::{self, Scope};
 use std::{
     env, fs,
@@ -91,16 +91,7 @@ fn desktop_directory(home: &Path, config_home: &Path) -> io::Result<PathBuf> {
     parse_desktop(&settings, home)
 }
 
-fn write_shortcut(
-    home: &Path,
-    desktop: &Path,
-    scope: Scope,
-    name: &str,
-    id: &str,
-) -> io::Result<PathBuf> {
-    if !flatpak::valid_app(id) {
-        return Err(io::Error::other("Invalid Flatpak ID."));
-    }
+fn pin_desktop(home: &Path, desktop: &Path) -> io::Result<fs::File> {
     let relative = desktop.strip_prefix(home).map_err(io::Error::other)?;
     let mut current = home.to_path_buf();
     owned_directory(&current)?;
@@ -116,12 +107,48 @@ fn write_shortcut(
             "The Desktop must be a real directory below HOME.",
         ));
     }
+    let dir = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&current)?;
+    let m = dir.metadata()?;
+    if m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o022 != 0 {
+        return Err(io::Error::other("Desktop ownership changed."));
+    }
+    Ok(dir)
+}
+
+fn write_entry(home: &Path, desktop: &Path, filename: &str, entry: &str) -> io::Result<PathBuf> {
+    use std::os::fd::AsRawFd;
+    let dir = pin_desktop(home, desktop)?;
+    let pinned = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+    let mut temporary = tempfile::NamedTempFile::new_in(&pinned)?;
+    temporary.write_all(entry.as_bytes())?;
+    temporary
+        .as_file()
+        .set_permissions(fs::Permissions::from_mode(0o700))?;
+    temporary.as_file().sync_all()?;
+    temporary
+        .persist_noclobber(pinned.join(filename))
+        .map_err(|e| e.error)?;
+    Ok(desktop.join(filename))
+}
+
+fn write_shortcut(
+    home: &Path,
+    desktop: &Path,
+    scope: Scope,
+    name: &str,
+    id: &str,
+) -> io::Result<PathBuf> {
+    if !flatpak::valid_app(id) {
+        return Err(io::Error::other("Invalid Flatpak ID."));
+    }
     let suffix = if matches!(scope, Scope::User) {
         "user"
     } else {
         "system"
     };
-    let destination = current.join(format!("{id}.toolbox-{suffix}.desktop"));
     let sanitized = name
         .trim()
         .chars()
@@ -130,23 +157,18 @@ fn write_shortcut(
         .collect::<String>()
         .replace('\\', "\\\\");
     let label = if sanitized.is_empty() { id } else { &sanitized };
-    let mut temporary = tempfile::NamedTempFile::new_in(&current)?;
-    writeln!(
-        temporary,
-        "[Desktop Entry]\nType=Application\nName={label}\nExec=/usr/bin/flatpak run {} {id}\nIcon={id}\nTerminal=false",
-        scope.flag()
-    )?;
-    temporary
-        .as_file()
-        .set_permissions(fs::Permissions::from_mode(0o700))?;
-    temporary.as_file().sync_all()?;
-    temporary
-        .persist_noclobber(&destination)
-        .map_err(|e| e.error)?;
-    Ok(destination)
+    write_entry(
+        home,
+        desktop,
+        &format!("{id}.toolbox-{suffix}.desktop"),
+        &format!(
+            "[Desktop Entry]\nType=Application\nName={label}\nExec=/usr/bin/flatpak run {} {id}\nIcon={id}\nTerminal=false\n",
+            scope.flag()
+        ),
+    )
 }
 
-pub fn create(scope: Scope, id: &str) -> io::Result<PathBuf> {
+fn user_desktop() -> io::Result<(PathBuf, PathBuf)> {
     if unsafe { libc::geteuid() } == 0 {
         return Err(io::Error::other(
             "Run this action as the desktop user, not root.",
@@ -162,6 +184,58 @@ pub fn create(scope: Scope, id: &str) -> io::Result<PathBuf> {
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| home.join(".config"));
     let desktop = desktop_directory(&home, &config)?;
+    Ok((home, desktop))
+}
+
+fn clover_entry(program: &Path) -> io::Result<String> {
+    let text = program.to_str().filter(|p| {
+        program.is_absolute() && p.len() <= 4096
+            && p.chars().all(|c| c.is_alphanumeric() || "/._-+ ".contains(c))
+    }).ok_or_else(|| io::Error::other(
+        "Move the Toolbox program to a permanent folder without shell or desktop field-code characters.",
+    ))?;
+    Ok(format!(
+        "[Desktop Entry]\nType=Application\nName=Clover Settings\nName[zh_CN]=Clover 引导设置\nExec=\"{text}\" --clover-settings\nIcon=preferences-system\nTerminal=false\n"
+    ))
+}
+
+pub fn create_clover_settings() -> io::Result<PathBuf> {
+    let (home, desktop) = user_desktop()?;
+    let program = env::current_exe()?;
+    let entry = clover_entry(&program)?;
+    if canonical_program(&program).is_err() {
+        return Err(io::Error::other(
+            "The running Toolbox executable could not be verified at a stable path.",
+        ));
+    }
+    write_entry(
+        &home,
+        &desktop,
+        "org.steamos_toolbox.CloverSettings.desktop",
+        &entry,
+    )
+}
+
+fn canonical_program(program: &Path) -> io::Result<()> {
+    let expected = fs::metadata("/proc/self/exe")?;
+    let actual = fs::symlink_metadata(program)?;
+    let uid = unsafe { libc::geteuid() };
+    if !actual.is_file()
+        || (actual.uid() != uid && actual.uid() != 0)
+        || actual.mode() & 0o022 != 0
+        || actual.mode() & 0o111 == 0
+        || (actual.dev(), actual.ino()) != (expected.dev(), expected.ino())
+        || program.canonicalize()? != program
+    {
+        return Err(io::Error::other(
+            "Running executable does not match its on-disk path.",
+        ));
+    }
+    Ok(())
+}
+
+pub fn create(scope: Scope, id: &str) -> io::Result<PathBuf> {
+    let (home, desktop) = user_desktop()?;
     let flatpak::Status::Available(apps) = flatpak::installed_for(Some(scope)) else {
         return Err(io::Error::other(
             "Could not read installed apps for the selected scope.",
@@ -176,6 +250,27 @@ pub fn create(scope: Scope, id: &str) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clover_shortcut_quotes_exactly_one_argument_and_refuses_field_codes() {
+        let valid = clover_entry(Path::new("/home/user/工具箱 Files/steamos-toolbox")).unwrap();
+        assert!(
+            valid
+                .lines()
+                .any(|l| l == "Exec=\"/home/user/工具箱 Files/steamos-toolbox\" --clover-settings")
+        );
+        for path in [
+            "relative",
+            "/tmp/a%f",
+            "/tmp/a$b",
+            "/tmp/a=b",
+            "/tmp/a\\b",
+            "/tmp/a\"b",
+            "/tmp/a\nb",
+        ] {
+            assert!(clover_entry(Path::new(path)).is_err(), "{path:?}");
+        }
+    }
+
     #[test]
     fn xdg_desktop_is_literal_and_confined_to_home() {
         let home = Path::new("/home/user");

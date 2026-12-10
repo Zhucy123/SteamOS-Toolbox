@@ -98,6 +98,36 @@ xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24"   bash -ceu '
     launch clover-settings "^SteamOS Toolbox - Clover Settings$" zh "$1"
   ' bash "$output"
 
+# Exercise the desktop parser rather than running the binary directly. The
+# program and the XDG Desktop both deliberately contain spaces and Chinese.
+mkdir "$HOME/工具箱 Files" "$HOME/我的 桌面"
+printf 'XDG_DESKTOP_DIR="%s/我的 桌面"\n' '$HOME' > "$XDG_CONFIG_HOME/user-dirs.dirs"
+shortcut_binary="$HOME/工具箱 Files/steamos-toolbox"
+cp ./steamos-toolbox "$shortcut_binary"
+shortcut="$HOME/我的 桌面/org.steamos_toolbox.CloverSettings.desktop"
+"$shortcut_binary" --action clover-settings-shortcut
+[[ ! -e "$shortcut" ]]
+if "$shortcut_binary" --action clover-settings-shortcut --system --apply ||
+   "$shortcut_binary" --action clover-settings-shortcut '/tmp/not-an-allowed-target' --apply; then
+  echo "Shortcut accepted an invalid target or system scope" >&2; exit 1
+fi
+[[ ! -e "$shortcut" ]]
+"$shortcut_binary" --action clover-settings-shortcut --apply
+[[ -f "$shortcut" && ! -L "$shortcut" && $(stat -c %a "$shortcut") == 700 ]]
+grep -Fx 'Exec="'"$shortcut_binary"'" --clover-settings' "$shortcut"
+before=$(sha256sum "$shortcut")
+if "$shortcut_binary" --action clover-settings-shortcut --apply; then
+  echo "Existing shortcut was accepted as a new file" >&2; exit 1
+fi
+[[ $(sha256sum "$shortcut") == "$before" ]]
+xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" bash -ceu '
+    gio launch "$1"
+    id=$(timeout 15s xdotool search --sync --onlyvisible --name "^SteamOS Toolbox - Clover Settings$")
+    xwd -silent -id "$(sed -n "1p" <<< "$id")" -out "$2/clover-shortcut-x11.xwd"
+    test -s "$2/clover-shortcut-x11.xwd"
+' bash "$shortcut" "$output"
+echo 'An actual desktop entry launched Clover Settings from a path with spaces and Chinese; existing shortcut bytes were preserved.'
+
 # Before font bundling this crop contained only the separator dot (about 32 lit pixels).
 # Check the subtitle, not the English title or any chrome, to catch missing CJK glyphs.
 convert "$output/steamos-toolbox-x11-zh.xwd" -crop 282x24+24+49 +repage \

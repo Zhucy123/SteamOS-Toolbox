@@ -14,6 +14,7 @@ pub enum Action {
     CatalogInstall(Scope, Vec<String>),
     OnlineInstall(Scope, String),
     Shortcut(Scope, String),
+    CloverSettingsShortcut,
     Uninstall(Scope, Vec<String>),
     Update(Scope),
     ProtonInstall(proton::SteamTarget, String),
@@ -101,6 +102,12 @@ impl Action {
                 } else {
                     Self::Shortcut(scope, target.into())
                 })
+            }
+            "clover-settings-shortcut" if target.is_empty() && matches!(scope, Scope::User) => {
+                Ok(Self::CloverSettingsShortcut)
+            }
+            "clover-settings-shortcut" => {
+                Err("The Clover settings shortcut only supports user scope and takes no target.")
             }
             "catalog-install" => {
                 flatpak::app_ids(target).map(|ids| Self::CatalogInstall(scope, ids))
@@ -438,6 +445,8 @@ impl Action {
             (Self::OnlineInstall(_, id), false) => {
                 format!("重新核对并安装 Flathub 上这个确切的稳定版：{id}。不会替换成其他软件。")
             }
+            (Self::CloverSettingsShortcut, true) => "Create a Desktop shortcut to this Toolbox executable's standalone Clover settings. Keep the Toolbox binary at its current path. No EFI or existing files will be modified.".into(),
+            (Self::CloverSettingsShortcut, false) => "在桌面添加此工具箱的独立 Clover 设置快捷方式。请保留工具箱程序的当前位置。不会改动 EFI 或现有文件。".into(),
             (Self::Shortcut(_, id), true) => format!(
                 "Create a shortcut for {id} on the current user's Desktop. The app must already be installed in the selected scope. Existing files are not overwritten."
             ),
@@ -521,6 +530,11 @@ impl Action {
             Self::OnlineInstall(scope, id) => flatpak::online_install(*scope, id),
             Self::Shortcut(scope, id) => {
                 return shortcuts::create(*scope, id)
+                    .map(|p| Some(p.display().to_string()))
+                    .map_err(|e| e.to_string());
+            }
+            Self::CloverSettingsShortcut => {
+                return shortcuts::create_clover_settings()
                     .map(|p| Some(p.display().to_string()))
                     .map_err(|e| e.to_string());
             }

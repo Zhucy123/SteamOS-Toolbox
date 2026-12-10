@@ -637,6 +637,14 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(46, false, settings-source.text + "|" + (seconds.text == "" ? "-" : seconds.text) + "|" + (default-volume.text == "" ? "-" : default-volume.text) + "|" + (theme.text == "" ? "-" : theme.text)); }
             }
         }
+        if !root.about && root.page == 7 : HorizontalLayout {
+            Button {
+                text: root.english ? "Add Desktop shortcut" : "添加桌面快捷方式";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(91, false, ""); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
         if root.clover-live-available : HorizontalLayout {
             spacing: 8px;
             efi-mount := ComboBox {
