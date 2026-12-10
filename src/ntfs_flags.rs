@@ -195,27 +195,43 @@ pub(crate) fn inspect(file: &File, capacity: u64, uuid: &str) -> io::Result<Flag
     flags_from_layout(file, &header)
 }
 
-/// Recognize exactly an overwritten 0x55AA trailer on a regular image. An
-/// intact redundant record must match every other byte of the first sector.
-pub(crate) fn missing_boot_trailer(file: &File, capacity: u64, uuid: &str) -> io::Result<[u8; 2]> {
-    let offset = capacity.checked_sub(512).ok_or_else(unsupported)?;
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum BootTrailer {
+    Primary,
+    Backup,
+}
+
+/// Recognize precisely a zeroed boot trailer. The intact counterpart must
+/// match the other 510 bytes, and the alternate must be at the actual end
+/// of the regular partition image (not a position guessed from bad bytes).
+pub(crate) fn missing_boot_trailer(
+    file: &File,
+    capacity: u64,
+    uuid: &str,
+    selected: BootTrailer,
+) -> io::Result<u64> {
+    let backup_at = capacity.checked_sub(512).ok_or_else(unsupported)?;
     let mut primary = [0; 512];
     file.read_exact_at(&mut primary, 0)?;
     let mut redundant = [0; 512];
-    file.read_exact_at(&mut redundant, offset)?;
-    let header = boot(&redundant, capacity)?;
-    if header.declared_bytes != offset
+    file.read_exact_at(&mut redundant, backup_at)?;
+    let (damaged, intact, start) = match selected {
+        BootTrailer::Primary => (&primary, &redundant, 0),
+        BootTrailer::Backup => (&redundant, &primary, backup_at),
+    };
+    let header = boot(intact, capacity)?;
+    if header.declared_bytes != backup_at
         || header.serial == 0
         || format!("{:016X}", header.serial) != uuid
-        || primary[..510] != redundant[..510]
-        || primary[510..] != [0, 0]
+        || damaged[..510] != intact[..510]
+        || damaged[510..] != [0, 0]
         || flags_from_layout(file, &header)? != Flags(0)
     {
         return Err(io::Error::other(
-            "Only an all-zero primary trailer, an otherwise exact backup, matching NTFS UUID, and unchanged clean volume flags are eligible.",
+            "Repair requires a zeroed trailer on the selected sector, an exact intact counterpart, matching NTFS UUID, and unchanged clean volume flags.",
         ));
     }
-    Ok([0x55, 0xaa])
+    Ok(start + 510)
 }
 
 fn flags_from_layout(file: &File, header: &Boot) -> io::Result<Flags> {

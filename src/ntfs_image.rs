@@ -15,10 +15,11 @@ const CAP: u64 = 2 * 1024 * 1024 * 1024;
 pub struct Request {
     volume: ntfs::Selection,
     input: PathBuf,
+    selected: ntfs_flags::BootTrailer,
 }
 
 impl Request {
-    pub fn parse(target: &str) -> Result<Self, &'static str> {
+    pub fn parse(target: &str, backup: bool) -> Result<Self, &'static str> {
         let (uuid, p) = target
             .split_once('|')
             .ok_or("Use NTFS-UUID|/absolute/image.img.")?;
@@ -39,14 +40,28 @@ impl Request {
         Ok(Self {
             volume: ntfs::Selection::parse(uuid)?,
             input: p,
+            selected: if backup {
+                ntfs_flags::BootTrailer::Backup
+            } else {
+                ntfs_flags::BootTrailer::Primary
+            },
         })
     }
 
     pub fn describe(&self, en: bool) -> &'static str {
-        if en {
-            "Rehearse restoring only the missing NTFS boot-sector trailer on a new private regular-file copy. Does not verify hibernation, repair Windows files, mount, or write the source or any device."
-        } else {
-            "仅在新的私有普通文件副本中演练恢复 NTFS 主引导扇区末尾两字节。不判断 Windows 休眠、不修复文件、不挂载、不写源文件或设备。"
+        match (self.selected, en) {
+            (ntfs_flags::BootTrailer::Primary, true) => {
+                "Rehearse restoring only the missing primary NTFS boot-sector trailer on a new private regular-file copy. Does not verify hibernation, repair Windows files, mount, or write the source or any device."
+            }
+            (ntfs_flags::BootTrailer::Backup, true) => {
+                "Rehearse restoring only the missing backup NTFS boot-sector trailer on a new private regular-file copy. Does not verify hibernation, repair Windows files, mount, or write the source or any device."
+            }
+            (ntfs_flags::BootTrailer::Primary, false) => {
+                "仅在新的私有普通文件副本中演练恢复 NTFS 主引导扇区末尾两字节。不判断 Windows 休眠、不修复文件、不挂载、不写源文件或设备。"
+            }
+            (ntfs_flags::BootTrailer::Backup, false) => {
+                "仅在新的私有普通文件副本中演练恢复 NTFS 备份引导扇区末尾两字节。不判断 Windows 休眠、不修复文件、不挂载、不写源文件或设备。"
+            }
         }
     }
 
@@ -77,7 +92,8 @@ impl Request {
             ));
         }
         let uuid = self.volume.uuid();
-        let trailer = ntfs_flags::missing_boot_trailer(&source, size, uuid)?;
+        let at = ntfs_flags::missing_boot_trailer(&source, size, uuid, self.selected)?;
+        let trailer = [0x55, 0xaa];
         let root = ntfs::draft_root(home, uid)?;
         let stage = tempfile::Builder::new()
             .prefix(".ntfs-boot-rehearsal-")
@@ -91,12 +107,12 @@ impl Request {
             .mode(0o600)
             .open(&path)?;
         let before = copy_and_hash(&mut source, Some(&mut copy), size)?;
-        if ntfs_flags::missing_boot_trailer(&copy, size, uuid)? != trailer {
+        if ntfs_flags::missing_boot_trailer(&copy, size, uuid, self.selected)? != at {
             return Err(io::Error::other(
                 "The copied image no longer matches the recognized input.",
             ));
         }
-        copy.write_all_at(&trailer, 510)?;
+        copy.write_all_at(&trailer, at)?;
         copy.sync_all()?;
         ntfs_flags::inspect(&copy, size, uuid)?;
         copy.rewind()?;
@@ -104,13 +120,18 @@ impl Request {
         let mut expected = Sha512::new();
         let mut prospective = source.try_clone()?;
         prospective.rewind()?;
-        let mut first = [0; 512];
-        prospective.read_exact(&mut first)?;
-        first[510..].copy_from_slice(&trailer);
-        expected.update(first);
-        let remaining = io::copy(&mut (&mut prospective).take(size - 512 + 1), &mut expected)?;
+        let prefix = io::copy(&mut (&mut prospective).take(at), &mut expected)?;
+        let mut original_trailer = [0; 2];
+        prospective.read_exact(&mut original_trailer)?;
+        expected.update(trailer);
+        let remaining = io::copy(
+            &mut (&mut prospective).take(size - at - 2 + 1),
+            &mut expected,
+        )?;
         prospective.rewind()?;
-        if remaining != size - 512
+        if prefix != at
+            || original_trailer != [0, 0]
+            || remaining != size - at - 2
             || format!("{:x}", expected.finalize()) != after
             || copy_and_hash(&mut prospective, None, size)? != before
         {
@@ -124,7 +145,8 @@ impl Request {
             bytes: u64,
             source_sha512: &'a str,
             output_sha512: &'a str,
-            changed_offsets: [u16; 2],
+            changed_offsets: [u64; 2],
+            boot_sector: &'static str,
             hibernation_checked: bool,
         }
         let receipt = Receipt {
@@ -132,7 +154,11 @@ impl Request {
             bytes: size,
             source_sha512: &before,
             output_sha512: &after,
-            changed_offsets: [510, 511],
+            changed_offsets: [at, at + 1],
+            boot_sector: match self.selected {
+                ntfs_flags::BootTrailer::Primary => "primary",
+                ntfs_flags::BootTrailer::Backup => "backup",
+            },
             hibernation_checked: false,
         };
         ntfs::new_file(

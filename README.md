@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.78`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.79`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -120,6 +120,8 @@ ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不
 ### NTFS 镜像引导扇区演练
 
 如果有已知非休眠、可丢弃的 NTFS 分区镜像，可以预览 `./steamos-toolbox --action ntfs-image-boot-rehearse 'NTFS-UUID|/绝对路径/image.img'`。必须提供该分区的真实十六进制 UUID。确认后加 `--apply`，仅当 512 字节主扇区的结尾恰好清零、其他字节与完整备份扇区一致且两份卷标志均为零时，才在私有目录生成只修改这两个字节的新镜像和 SHA-512 记录。仅支持不超过 2 GiB 的分区普通文件，不接受整盘或块设备，不会改源文件或挂载。工具不会确认 Windows 是否休眠、不能修复文件或替代 chkdsk，也不能用来判断是否能安全写入磁盘。镜像含有分区内的数据，不要分享。
+
+如果清零的是分区镜像最后一个 512 字节扇区的引导签名，而主引导扇区完整，则改用 `--action ntfs-image-backup-boot-rehearse 'NTFS-UUID|/绝对路径/image.img'`。只当两个扇区其余 510 字节相同、分区边界和 UUID 均吻合、两份卷状态为零时，才允许加 `--apply` 在私有副本恢复最后两字节。两个签名都缺失、选错扇区或其他内容不同都会拒绝。它仍不能判断休眠或修复实际分区。
 
 ### 恢复缺失的 Clover 目录
 
@@ -263,8 +265,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.78
-archive=steamos-toolbox-0.2.0-beta.78-linux-x86_64.tar.gz
+version=0.2.0-beta.79
+archive=steamos-toolbox-0.2.0-beta.79-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```
