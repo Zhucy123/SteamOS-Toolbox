@@ -164,12 +164,12 @@ impl Action {
             "ntfs-register-ro" | "ntfs-unregister" => Err(
                 "Use the normal desktop user; UDisks requests system authorization for the exact change.",
             ),
-            "ntfs-mount-ro" | "ntfs-unmount" | "ntfs-check" | "ntfs-flags"
+            "ntfs-mount-ro" | "ntfs-unmount" | "ntfs-check" | "ntfs-flags" | "ntfs-hibernation"
                 if matches!(scope, Scope::User) =>
             {
                 ntfs_session::Request::parse(op, target).map(Self::NtfsSession)
             }
-            "ntfs-mount-ro" | "ntfs-unmount" | "ntfs-check" | "ntfs-flags" => {
+            "ntfs-mount-ro" | "ntfs-unmount" | "ntfs-check" | "ntfs-flags" | "ntfs-hibernation" => {
                 Err("NTFS session actions do not support --system.")
             }
             "ntfs-draft" if matches!(scope, Scope::User) => {

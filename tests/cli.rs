@@ -1474,3 +1474,36 @@ fn lossless_steam_handoff_uses_only_the_fixed_app_and_never_mutates_libraries() 
     );
     assert!(!directory.join(".local").exists());
 }
+
+#[test]
+fn ntfs_hibernation_requires_uuid_and_does_not_mount_on_preview() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .output()
+            .unwrap()
+    };
+    let preview = run(&["--action", "ntfs-hibernation", "0123456789ABCDEF"]);
+    assert!(preview.status.success());
+    let text = String::from_utf8_lossy(&preview.stdout);
+    assert!(text.contains("read-only NTFS mount") && text.contains("No changes made."));
+    assert!(
+        !run(&["--action", "ntfs-hibernation", "/dev/sda1"])
+            .status
+            .success()
+    );
+    assert!(
+        !run(&[
+            "--action",
+            "ntfs-hibernation",
+            "0123456789ABCDEF",
+            "--system"
+        ])
+        .status
+        .success()
+    );
+    assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
+}

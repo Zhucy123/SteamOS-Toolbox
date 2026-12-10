@@ -1,5 +1,5 @@
 //! User-session NTFS operations through UDisks2, never sudo or fs repair.
-use crate::{ntfs, ntfs_flags};
+use crate::{ntfs, ntfs_flags, ntfs_hiber};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -31,6 +31,7 @@ enum Operation {
     Unmount,
     Check,
     Flags,
+    Hibernation,
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +48,7 @@ impl Request {
             "ntfs-unmount" => Operation::Unmount,
             "ntfs-check" => Operation::Check,
             "ntfs-flags" => Operation::Flags,
+            "ntfs-hibernation" => Operation::Hibernation,
             _ => return Err("Invalid NTFS session action."),
         };
         Ok(Self { op, uuid })
@@ -71,6 +73,12 @@ impl Request {
             }
             (Operation::Flags, false) => {
                 "只读取此未挂载 NTFS 分区的状态信息，系统可能要求授权。不检查 Windows 状态，不挂载、不修复、不写入分区。"
+            }
+            (Operation::Hibernation, true) => {
+                "Read only the hibernation marker of this Toolbox-authenticated read-only NTFS mount. Does not mount, write, remove the hibernation file or establish write safety."
+            }
+            (Operation::Hibernation, false) => {
+                "只在本工具箱创建的只读 NTFS 挂载中检查 Windows 休眠标记。不挂载、不写入、不删除文件，也不确认能否写入。"
             }
             (Operation::Check, true) => {
                 "Ask UDisks for a read-only consistency check of this unmounted NTFS volume. Does not repair errors or mount the partition."
@@ -100,7 +108,7 @@ impl Request {
         private_dir(&state, uid)?;
         let _lock = lock(&state.join(format!("{}.lock", self.uuid)), uid)?;
         let volume = ntfs::exact_volume(&self.uuid)?;
-        if self.op != Operation::Unmount && volume.mounted() {
+        if !matches!(self.op, Operation::Unmount | Operation::Hibernation) && volume.mounted() {
             return Err(io::Error::other("This NTFS partition is already mounted."));
         }
         if self.op == Operation::Mount {
@@ -182,6 +190,26 @@ impl Request {
                 } else {
                     receipt.mountpoint
                 })
+            }
+            Operation::Hibernation => {
+                let receipt = read_receipt(ledger)?.ok_or_else(|| {
+                    io::Error::other("First mount this NTFS partition read-only with Toolbox.")
+                })?;
+                if receipt.uuid != self.uuid
+                    || points.as_slice() != [receipt.mountpoint.as_str()]
+                    || api.identity(&receipt.mountpoint)? != receipt.id
+                {
+                    return Err(io::Error::other(
+                        "Mount no longer matches the Toolbox receipt.",
+                    ));
+                }
+                let marker = api.hibernation(&receipt.mountpoint, &receipt.id)?;
+                if api.mount_points()?.as_slice() != [receipt.mountpoint.as_str()]
+                    || api.identity(&receipt.mountpoint)? != receipt.id
+                {
+                    return Err(io::Error::other("Mount changed during the check."));
+                }
+                Ok(format!("{}: {}", self.uuid, marker.report()))
             }
             Operation::Flags => {
                 if !points.is_empty() {
@@ -291,6 +319,7 @@ pub(crate) trait Backend {
     fn unmount(&self) -> io::Result<()>;
     fn check(&self) -> io::Result<bool>;
     fn flags(&self) -> io::Result<ntfs_flags::Flags>;
+    fn hibernation(&self, point: &str, identity: &Identity) -> io::Result<ntfs_hiber::Marker>;
 }
 
 pub(crate) type Dict<'a> = HashMap<&'a str, Value<'a>>;
@@ -454,6 +483,11 @@ impl Backend for Udisks {
             .ok_or_else(|| io::Error::other("UDisks returned no unmount confirmation."))
     }
 
+    fn hibernation(&self, point: &str, identity: &Identity) -> io::Result<ntfs_hiber::Marker> {
+        self.verify_block(false)?;
+        ntfs_hiber::inspect(Path::new(point), identity.mount_id)
+    }
+
     fn flags(&self) -> io::Result<ntfs_flags::Flags> {
         self.verify_block(true)?;
         if !self.mount_points()?.is_empty() {
@@ -606,6 +640,10 @@ mod tests {
             self.point.replace(None);
             Ok(())
         }
+        fn hibernation(&self, _: &str, _: &Identity) -> io::Result<ntfs_hiber::Marker> {
+            self.calls.borrow_mut().push("hibernation");
+            Ok(ntfs_hiber::Marker::Found)
+        }
         fn flags(&self) -> io::Result<ntfs_flags::Flags> {
             self.calls.borrow_mut().push("flags");
             Err(io::Error::other("No test disk"))
@@ -614,6 +652,26 @@ mod tests {
             self.calls.borrow_mut().push("check");
             Ok(self.consistent.get())
         }
+    }
+
+    #[test]
+    fn hibernation_requires_a_current_receipt_and_only_reads_the_marker() {
+        let base = tempfile::tempdir().unwrap();
+        let ledger = base.path().join("volume.json");
+        let fake = Fake::default();
+        let request = Request::parse("ntfs-hibernation", UUID).unwrap();
+        assert!(request.apply(&fake, &ledger).is_err());
+        assert!(fake.calls.borrow().is_empty());
+        fake.mount_id.set(5);
+        Request::parse("ntfs-mount-ro", UUID)
+            .unwrap()
+            .apply(&fake, &ledger)
+            .unwrap();
+        let output = request.apply(&fake, &ledger).unwrap();
+        assert!(output.contains("Windows hibernation marker found"));
+        fake.mount_id.set(8);
+        assert!(request.apply(&fake, &ledger).is_err());
+        assert_eq!(*fake.calls.borrow(), vec!["mount", "hibernation"]);
     }
 
     #[test]

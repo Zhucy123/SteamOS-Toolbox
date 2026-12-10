@@ -512,13 +512,13 @@ export component Toolbox inherits Window {
             }
             ntfs-operation := ComboBox {
                 enabled: !root.busy && !root.confirming;
-                model: root.english ? ["Mount read-only", "Unmount", "Check without repair", "Persistent mount draft", "Rollback copy", "Register read-only automount", "Remove Toolbox automount", "Read NTFS flags"]
-                                    : ["临时只读挂载", "卸载本工具挂载", "只读检查，不修复", "持久挂载草稿", "恢复副本", "登记只读自动挂载", "撤销工具箱自动挂载", "检查 NTFS 状态"];
+                model: root.english ? ["Mount read-only", "Unmount", "Check without repair", "Persistent mount draft", "Rollback copy", "Register read-only automount", "Remove Toolbox automount", "Read NTFS flags", "Read hibernation marker"]
+                                    : ["临时只读挂载", "卸载本工具挂载", "只读检查，不修复", "持久挂载草稿", "恢复副本", "登记只读自动挂载", "撤销工具箱自动挂载", "检查 NTFS 状态", "检查休眠标记"];
             }
             Button {
                 text: root.english ? "Preview NTFS action" : "预览 NTFS 操作";
                 enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(ntfs-operation.current-index < 3 ? 47 + ntfs-operation.current-index : ntfs-operation.current-index < 5 ? 9 + ntfs-operation.current-index : ntfs-operation.current-index < 7 ? 45 + ntfs-operation.current-index : 78, false, ntfs-input.text); }
+                clicked => { root.preview(ntfs-operation.current-index < 3 ? 47 + ntfs-operation.current-index : ntfs-operation.current-index < 5 ? 9 + ntfs-operation.current-index : ntfs-operation.current-index < 7 ? 45 + ntfs-operation.current-index : ntfs-operation.current-index == 7 ? 78 : 87, false, ntfs-input.text); }
             }
         }
         if !root.about && (root.page == 4 || root.page == 7) : HorizontalLayout {

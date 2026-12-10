@@ -18,6 +18,7 @@ pub mod lsfg_native;
 pub mod maintenance;
 pub mod ntfs;
 mod ntfs_flags;
+mod ntfs_hiber;
 pub mod ntfs_persistent;
 pub mod ntfs_session;
 pub mod preferences;

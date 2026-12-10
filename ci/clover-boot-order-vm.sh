@@ -133,8 +133,8 @@ vars=/usr/share/OVMF/OVMF_VARS_4M.fd
 test -r "$code" && test -r "$vars"
 cp "$vars" "$work/vars.fd"
 vm_log="$RUNNER_TEMP/clover-order-vm.log"
-timeout 150 qemu-system-x86_64 -machine q35,accel=tcg,smm=on -m 768 -smp 2 \
-  -global driver=cfi.pflash01,property=secure,value=on   -nodefaults -no-reboot -display none -serial stdio -nic none   -drive "if=pflash,format=raw,readonly=on,file=$code"   -drive "if=pflash,format=raw,file=$work/vars.fd"   -drive "if=virtio,format=raw,file=$image,readonly=on"   -kernel "$work/kernel" -initrd "$work/guest.cpio.gz"   -append 'console=ttyS0 rdinit=/init panic=1' >"$vm_log" 2>&1 || {
+timeout 150 qemu-system-x86_64 -machine q35,smm=on -accel tcg,thread=single -m 768 -smp 1 \
+  -global driver=cfi.pflash01,property=secure,value=on   -nodefaults -no-reboot -display none -serial stdio -nic none   -drive "if=pflash,format=raw,readonly=on,file=$code"   -drive "if=pflash,format=raw,file=$work/vars.fd"   -drive "if=virtio,format=raw,file=$image,readonly=on"   -kernel "$work/kernel" -initrd "$work/guest.cpio.gz"   -append 'console=ttyS0 rdinit=/init panic=1 apparmor=0' >"$vm_log" 2>&1 || {
     tail -120 "$vm_log" >&2
     exit 1
   }
