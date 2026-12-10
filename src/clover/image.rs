@@ -12,17 +12,21 @@ use std::{
 
 const IMAGE: &str = "ESP.img";
 const NOTE: &str = "image-v1.json";
-const MAX: u64 = 2 * 1024 * 1024 * 1024;
+pub(super) const MAX: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub enum Image {
     Import(PathBuf),
+    Capture(super::image_device::Selection),
     Verify(String),
     Rehearse(String),
 }
 
 impl Image {
     pub(super) fn parse(op: &str, target: &str) -> Result<Self, &'static str> {
+        if op == "esp-image-capture" {
+            return super::image_device::Selection::parse(target).map(Self::Capture);
+        }
         if op == "esp-image-import" {
             let path = PathBuf::from(target);
             if !path.is_absolute() || target.chars().any(char::is_control) {
@@ -45,7 +49,16 @@ impl Image {
     }
 
     pub(super) fn describe(&self, en: bool) -> String {
+        if let Self::Capture(target) = self {
+            let rule = if en {
+                "Request read-only access to the exact unmounted GPT ESP and write a private raw image only. Authorization may be required. Raw images can contain deleted data."
+            } else {
+                "申请只读访问指定的未挂载 GPT EFI 分区，只保存私有镜像。系统可能需要授权，原始镜像可能含已删除的数据。"
+            };
+            return format!("{rule}\n{}", target.describe());
+        }
         let (zh, english) = match self {
+            Self::Capture(_) => unreachable!(),
             Self::Import(_) => (
                 "将已另行取得的 FAT32 分区镜像导入新的私有备份。只接收普通文件，不读取块设备。",
                 "Import a previously captured FAT32 partition image as a new private backup. Only accepts a regular file, never a device.",
@@ -65,10 +78,11 @@ impl Image {
     pub(super) fn run(&self, home: &Path, uid: u32) -> io::Result<PathBuf> {
         let root = drafts(home, uid)?;
         match self {
+            Self::Capture(target) => target.capture(&root),
             Self::Import(path) => {
                 let input = regular(path, uid, false)?;
                 let note = inspect(&input)?;
-                copy(input, &note, &root, ".esp-image-")
+                copy(input, &note, &root, ".esp-image-", None, |_| Ok(()))
             }
             Self::Verify(id) | Self::Rehearse(id) => {
                 let folder = root.join(id);
@@ -86,7 +100,14 @@ impl Image {
                 if matches!(self, Self::Verify(_)) {
                     Ok(folder)
                 } else {
-                    copy(input, &expected, &root, ".esp-image-rehearsal-")
+                    copy(
+                        input,
+                        &expected,
+                        &root,
+                        ".esp-image-rehearsal-",
+                        None,
+                        |_| Ok(()),
+                    )
                 }
             }
         }
@@ -194,8 +215,14 @@ fn geometry(f: &File, capacity: u64) -> io::Result<Geometry> {
     })
 }
 
-fn inspect(mut file: &File) -> io::Result<Receipt> {
-    let bytes = file.metadata()?.len();
+fn inspect(file: &File) -> io::Result<Receipt> {
+    inspect_sized(file, file.metadata()?.len())
+}
+
+fn inspect_sized(mut file: &File, bytes: u64) -> io::Result<Receipt> {
+    if !(512..=MAX).contains(&bytes) {
+        return Err(bad("ESP image length is outside the supported bounds."));
+    }
     let fat32 = geometry(file, bytes)?;
     file.rewind()?;
     let mut hash = Sha512::new();
@@ -209,7 +236,31 @@ fn inspect(mut file: &File) -> io::Result<Receipt> {
     })
 }
 
-fn copy(mut input: File, expected: &Receipt, root: &Path, prefix: &str) -> io::Result<PathBuf> {
+pub(super) fn capture_device(
+    input: File,
+    size: u64,
+    root: &Path,
+    fat: &str,
+    source: &super::image_device::Selection,
+    recheck: impl Fn(&File) -> io::Result<()>,
+) -> io::Result<PathBuf> {
+    let evidence = inspect_sized(&input, size)?;
+    if evidence.fat32.volume_id != fat.replace('-', "") {
+        return Err(bad(
+            "The on-disk FAT32 volume identifier does not match the selection.",
+        ));
+    }
+    copy(input, &evidence, root, ".esp-image-", Some(source), recheck)
+}
+
+fn copy(
+    mut input: File,
+    expected: &Receipt,
+    root: &Path,
+    prefix: &str,
+    source: Option<&super::image_device::Selection>,
+    recheck: impl Fn(&File) -> io::Result<()>,
+) -> io::Result<PathBuf> {
     let temp = tempfile::Builder::new()
         .prefix(prefix)
         .permissions(fs::Permissions::from_mode(0o700))
@@ -226,7 +277,12 @@ fn copy(mut input: File, expected: &Receipt, root: &Path, prefix: &str) -> io::R
     }
     image.flush()?;
     image.sync_all()?;
-    if inspect(&image)? != *expected || inspect(&input)? != *expected {
+    let second = if source.is_some() {
+        inspect_sized(&input, expected.bytes)?
+    } else {
+        inspect(&input)?
+    };
+    if inspect(&image)? != *expected || second != *expected {
         return Err(bad("ESP image changed while copying or verifying."));
     }
     file(
@@ -234,6 +290,14 @@ fn copy(mut input: File, expected: &Receipt, root: &Path, prefix: &str) -> io::R
         NOTE,
         &serde_json::to_vec(expected).map_err(io::Error::other)?,
     )?;
+    if let Some(source) = source {
+        file(
+            temp.path(),
+            "source-v1.json",
+            &serde_json::to_vec(source).map_err(io::Error::other)?,
+        )?;
+    }
+    recheck(&input)?;
     snapshot::open_dir(temp.path())?.sync_all()?;
     snapshot::publish(temp, root)
 }

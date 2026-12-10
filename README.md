@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.60`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.61`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -217,8 +217,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.60
-archive=steamos-toolbox-0.2.0-beta.60-linux-x86_64.tar.gz
+version=0.2.0-beta.61
+archive=steamos-toolbox-0.2.0-beta.61-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```
@@ -232,4 +232,6 @@ sha256=<压缩包的 SHA-256>
 
 ### 原始 ESP 镜像演练
 
-对另行取得的 FAT32 EFI **分区镜像文件**（不是整盘镜像），用 `--action esp-image-import /绝对路径/esp.img --apply` 保存到工具箱私有目录。工具核对主、备引导扇区的几何和精确大小（最多 2 GiB），并记录整个镜像的 SHA-512。随后 `--action esp-image-verify esp-image-ID --apply` 复核，或 `--action esp-image-rehearse esp-image-ID --apply` 还原成新的普通镜像文件。摘要用于发现改动，不证明镜像来源、文件系统无错误或能启动。工具不从实际磁盘采集镜像、不写入分区、不挂载和不改固件。
+对另行取得的 FAT32 EFI **分区镜像文件**（不是整盘镜像），用 `--action esp-image-import /绝对路径/esp.img --apply` 保存到工具箱私有目录。工具核对主、备引导扇区的几何和精确大小（最多 2 GiB），并记录整个镜像的 SHA-512。随后 `--action esp-image-verify esp-image-ID --apply` 复核，或 `--action esp-image-rehearse esp-image-ID --apply` 还原成新的普通镜像文件。摘要用于发现改动，不证明镜像来源、文件系统无错误或能启动。工具不写入分区、不挂载和不改固件。
+
+也可用 `--action esp-image-capture 'GPT-PARTUUID|FAT-UUID' --apply` 通过 UDisks 从一个明确的未挂载 GPT EFI 分区采集原始镜像。仅给予只读访问，并核对分区类型、系统录入和实际卷标识；如果当前已挂载，不会替你卸载。普通文件和实际块设备操作都把数据保存在当前用户的私有目录。原始镜像可能含删除文件残留，不应公开分享。该操作尚待 SteamOS 实机授权流程验收。

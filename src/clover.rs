@@ -1,6 +1,7 @@
 //! Snapshot Clover from a standard mounted VFAT path, never writing boot state.
 pub mod firmware;
 mod image;
+mod image_device;
 mod install;
 mod live;
 mod release;
@@ -455,9 +456,8 @@ impl Request {
             | "clover-install-rollback"
             | "clover-loader-update"
             | "clover-loader-rollback" => install::Operation::parse(op, target).map(Self::Install),
-            "esp-image-import" | "esp-image-verify" | "esp-image-rehearse" => {
-                image::Image::parse(op, target).map(Self::Image)
-            }
+            "esp-image-capture" | "esp-image-import" | "esp-image-verify"
+            | "esp-image-rehearse" => image::Image::parse(op, target).map(Self::Image),
             "clover-backup" => Self::standard(target).map(Self::Backup),
             "clover-release-stage" | "clover-release-verify" | "clover-release-rehearse" => {
                 release::Release::parse(op, target).map(Self::Release)

@@ -1240,6 +1240,33 @@ fn watt_actions_use_the_current_user_and_do_not_touch_home_on_preview() {
 }
 
 #[test]
+fn esp_raw_capture_is_an_explicit_identity_checked_preview() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .env("HOME", home.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let id = "7ae05710-01b7-41e5-acab-e0bdd04174a7|1357-2468";
+    let preview = run(&["--action", "esp-image-capture", id]);
+    assert!(preview.status.success());
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("No changes made."));
+    assert!(
+        !run(&["--action", "esp-image-capture", "/dev/sda", "--apply"])
+            .status
+            .success()
+    );
+    assert!(
+        !run(&["--action", "esp-image-capture", id, "--system"])
+            .status
+            .success()
+    );
+    assert!(!home.path().join(".steamos-toolbox-drafts").exists());
+}
+
+#[test]
 fn whole_esp_actions_preview_without_reading_or_writing_efi() {
     let tmp = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| {
