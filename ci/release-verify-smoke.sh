@@ -21,7 +21,6 @@ set -- $(sha256sum "$archive")
 printf 'SteamOS Toolbox release manifest v1\ntarget=linux-x86_64\nversion=%s\narchive=%s\nsize=%s\nsha256=%s\n' \
   "$version" "$name" "$(stat -c %s "$archive")" "$1" > "$work/manifest"
 openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$work/manifest" -out "$work/signature"
-rm -- "$work/private.pem"
 "$binary" --verify-release "$archive" "$work/manifest" "$work/signature" --public-key "$key" | grep -F "Verified SteamOS Toolbox $version"
 staged="$work/staged"
 "$binary" --stage-release "$archive" "$work/manifest" "$work/signature" --public-key "$key" --to "$staged"
@@ -48,3 +47,34 @@ if "$binary" --stage-release "$work/$name" "$work/manifest" "$work/signature" --
 fi
 [[ ! -e "$work/bad-stage" ]]
 echo 'Signed package binaries staged without aliases, existing destination and corrupt inputs refused.'
+
+
+# A second signed fixture differs by one byte in the desktop program. Never run
+# either selected copy; this checks atomic selection and rollback by exact bytes.
+next_version=99.0.0-beta.1
+next_pkg="steamos-toolbox-$next_version-linux-x86_64"
+next="$work/$next_pkg.tar.gz"
+mkdir -m 700 "$work/selection" "$work/$next_pkg"
+tar -xOf "$archive" "${name%.tar.gz}/steamos-toolbox" > "$work/$next_pkg/steamos-toolbox"
+tar -xOf "$archive" "${name%.tar.gz}/steamos-toolbox-admin" > "$work/$next_pkg/steamos-toolbox-admin"
+printf '\n' >> "$work/$next_pkg/steamos-toolbox"
+tar --format=ustar -C "$work" -czf "$next" "$next_pkg"
+set -- $(sha256sum "$next")
+printf 'SteamOS Toolbox release manifest v1\ntarget=linux-x86_64\nversion=%s\narchive=%s\nsize=%s\nsha256=%s\n' \
+  "$next_version" "$next_pkg.tar.gz" "$(stat -c %s "$next")" "$1" > "$work/manifest-next"
+openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$work/manifest-next" -out "$work/signature-next"
+rm -- "$work/private.pem"
+selection="$work/selection/selected-steamos-toolbox"
+"$binary" --select-release "$archive" "$work/manifest" "$work/signature" --public-key "$key" --to "$work/selection"
+cmp "$selection" "$staged/steamos-toolbox"
+if "$binary" --select-release "$next" "$work/manifest-next" "$work/signature-next" --public-key "$key" --to "$work/selection" --replace "$next" "$work/manifest-next" "$work/signature-next"; then
+  echo 'Selection without the matching current release succeeded' >&2
+  exit 1
+fi
+cmp "$selection" "$staged/steamos-toolbox"
+"$binary" --select-release "$next" "$work/manifest-next" "$work/signature-next" --public-key "$key" --to "$work/selection" --replace "$archive" "$work/manifest" "$work/signature"
+cmp "$selection" "$work/$next_pkg/steamos-toolbox"
+"$binary" --select-release "$archive" "$work/manifest" "$work/signature" --public-key "$key" --to "$work/selection" --replace "$next" "$work/manifest-next" "$work/signature-next"
+cmp "$selection" "$staged/steamos-toolbox"
+[[ $(find "$work/selection" -mindepth 1 -maxdepth 1 | wc -l) == 1 && $(stat -c %a "$selection") == 500 ]]
+echo 'Verified desktop selection and exact rollback succeeded; mismatched current release refused; no administrator executable selected.'

@@ -241,6 +241,98 @@ pub fn stage(
     Ok(verified)
 }
 
+/// Inputs to select a release under the same explicitly trusted key.
+pub struct SignedRelease<'a> {
+    pub archive: &'a Path,
+    pub manifest: &'a Path,
+    pub signature: &'a Path,
+}
+
+impl SignedRelease<'_> {
+    fn unpack(&self, key: &str, dir: &Path) -> io::Result<Verified> {
+        let mut snapshot = tempfile::tempfile_in(dir)?;
+        let result = verify_inner(
+            self.archive,
+            self.manifest,
+            self.signature,
+            key,
+            Some(&mut snapshot),
+        )?;
+        snapshot.rewind()?;
+        extract_binaries(snapshot, &result.version, dir)?;
+        Ok(result)
+    }
+}
+
+/// Select only the desktop executable. Replacing it requires a fresh
+/// publisher-signed copy of the package that is currently selected.
+pub fn select(
+    incoming: SignedRelease<'_>,
+    current: Option<SignedRelease<'_>>,
+    key: &str,
+    directory: &Path,
+) -> io::Result<Verified> {
+    use std::os::{fd::AsRawFd, unix::fs::MetadataExt};
+    const DESKTOP: &str = "steamos-toolbox";
+    const SELECTED: &str = "selected-steamos-toolbox";
+    let uid = unsafe { libc::geteuid() };
+    if uid == 0 || !directory.is_absolute() || directory.canonicalize()? != directory {
+        return Err(invalid(
+            "Select a release as a regular user in an absolute canonical private directory.",
+        ));
+    }
+    let pinned = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(directory)?;
+    let meta = pinned.metadata()?;
+    if meta.uid() != uid || meta.mode() & 0o7777 != 0o700 {
+        return Err(invalid(
+            "Selection directory must be owned by you, with permissions 0700.",
+        ));
+    }
+    if unsafe { libc::flock(pinned.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(io::Error::other(
+            "Could not exclusively lock the selection directory.",
+        ));
+    }
+    let pinned_path = std::path::PathBuf::from(format!("/proc/self/fd/{}", pinned.as_raw_fd()));
+    let selection = pinned_path.join(SELECTED);
+    let staged = tempfile::tempdir_in(&pinned_path)?;
+    let result = incoming.unpack(key, staged.path())?;
+    let incoming_file = staged.path().join(DESKTOP);
+    match current {
+        None => crate::safe_fs::rename_new(&incoming_file, &selection)?,
+        Some(current) => {
+            let current_staged = tempfile::tempdir_in(&pinned_path)?;
+            current.unpack(key, current_staged.path())?;
+            let dig = |path: &Path| -> io::Result<[u8; 32]> {
+                const LIMIT: u64 = 64 * 1024 * 1024;
+                let file = regular(path, LIMIT)?;
+                let meta = file.metadata()?;
+                if meta.uid() != uid || meta.mode() & 0o7777 != 0o500 || meta.nlink() != 1 {
+                    return Err(invalid(
+                        "Selected desktop has unexpected permissions or links.",
+                    ));
+                }
+                let mut hash = Sha256::new();
+                if io::copy(&mut file.take(LIMIT + 1), &mut hash)? > LIMIT {
+                    return Err(invalid("Selected desktop exceeded its size limit."));
+                }
+                Ok(hash.finalize().into())
+            };
+            if dig(&selection)? != dig(&current_staged.path().join(DESKTOP))? {
+                return Err(invalid(
+                    "Selected desktop does not match the verified current package; it was not replaced.",
+                ));
+            }
+            std::fs::rename(&incoming_file, &selection)?;
+        }
+    }
+    pinned.sync_all()?;
+    Ok(result)
+}
+
 fn extract_binaries(snapshot: impl Read, version: &str, output: &Path) -> io::Result<()> {
     use std::collections::HashSet;
     const BAD: &str = "Signed archive is not in the supported Toolbox release layout.";
