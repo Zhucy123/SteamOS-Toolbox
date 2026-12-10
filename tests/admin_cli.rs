@@ -99,3 +99,22 @@ fn initial_zram_previews_fixed_profiles_without_reading_live_devices() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("Only an administrator"));
     }
 }
+
+#[test]
+fn dedicated_btrfs_swap_previews_and_rejects_extra_arguments() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_steamos-toolbox-admin"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["swap", "prepare-btrfs", "1g"]);
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("single-device Btrfs volume"));
+    assert!(!run(&["swap", "prepare-btrfs", "3g"]).status.success());
+    assert!(
+        !run(&["swap", "prepare-btrfs", "1g", "/tmp/other"])
+            .status
+            .success()
+    );
+}

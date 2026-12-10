@@ -1,4 +1,4 @@
-//! Prepare and register one managed ext4 swap file. Never starts or stops swap.
+//! Prepare and register one managed ext4 or dedicated Btrfs swap file. Never starts or stops swap.
 use crate::safe_fs;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -21,9 +21,27 @@ const LABEL: &str = "STOS_TOOLBOX";
 const GIB: u64 = 1024 * 1024 * 1024;
 const UNIT_TEXT: &str = "# Managed by SteamOS Toolbox\n[Unit]\nDescription=SteamOS Toolbox disk swap\nConditionPathExists=/var/lib/steamos_toolbox/ready/swapfile\n\n[Swap]\nWhat=/var/lib/steamos_toolbox/ready/swapfile\nPriority=10\n\n[Install]\nWantedBy=swap.target\n";
 
+const BTRFS_UNIT_TEXT: &str = "# Managed by SteamOS Toolbox\n[Unit]\nDescription=SteamOS Toolbox disk swap\nRequiresMountsFor=/var/lib/steamos_toolbox\nConditionPathIsMountPoint=/var/lib/steamos_toolbox\nConditionPathExists=/var/lib/steamos_toolbox/ready/swapfile\n\n[Swap]\nWhat=/var/lib/steamos_toolbox/ready/swapfile\nPriority=10\n\n[Install]\nWantedBy=swap.target\n";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    Ext4,
+    Btrfs,
+}
+
+impl Layout {
+    fn unit(self) -> &'static str {
+        match self {
+            Self::Ext4 => UNIT_TEXT,
+            Self::Btrfs => BTRFS_UNIT_TEXT,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Operation {
     Prepare(u64),
+    PrepareBtrfs(u64),
     Arm,
     Rollback,
 }
@@ -33,14 +51,19 @@ impl Operation {
         match args {
             [op, n] if op == "prepare" && n == "1g" => Ok(Self::Prepare(GIB)),
             [op, n] if op == "prepare" && n == "2g" => Ok(Self::Prepare(2 * GIB)),
+            [op, n] if op == "prepare-btrfs" && n == "1g" => Ok(Self::PrepareBtrfs(GIB)),
+            [op, n] if op == "prepare-btrfs" && n == "2g" => Ok(Self::PrepareBtrfs(2 * GIB)),
             [op] if op == "arm" => Ok(Self::Arm),
             [op] if op == "rollback" => Ok(Self::Rollback),
-            _ => Err("Use prepare 1g|2g, arm, or rollback. No custom paths are accepted."),
+            _ => Err(
+                "Use prepare or prepare-btrfs with 1g|2g, arm, or rollback. No custom paths are accepted.",
+            ),
         }
     }
     pub fn describe(self) -> String {
         match self {
             Self::Prepare(n) => format!("Prepare a private, fully allocated {} GiB swap file in /{DATA}/ready, only on writable ext4 with sufficient reserved free space. No swap is activated and no system unit is registered.", n / GIB),
+            Self::PrepareBtrfs(n) => format!("Prepare a {} GiB swap file only on an empty, dedicated, single-device Btrfs volume mounted at /{DATA}. Requires btrfs-progs 6.1 or later and leaves existing mounts, profiles, and active swap unchanged.", n / GIB),
             Self::Arm => format!("Register the prepared and verified swap file as {UNIT} for a future boot. No daemon reload, swapon, fstab edit, or reboot."),
             Self::Rollback => "Remove only the exact Toolbox boot registration. Keep the swap file and existing services; running swap is not stopped and no reboot is requested.".into(),
         }
@@ -72,15 +95,44 @@ impl Operation {
                 let directory = data(root, uid, true)?;
                 let locked = lock(&directory)?;
                 require_ext4(&locked, Some(size))?;
-                prepare(&directory, uid, size, &find_mkswap()?)
+                prepare(&directory, uid, size, &find_mkswap()?, None)
+            }
+            Self::PrepareBtrfs(size) => {
+                if ![GIB, 2 * GIB].contains(&size) {
+                    return Err(invalid());
+                }
+                let directory = data(root, uid, false)?;
+                let locked = lock(&directory)?;
+                let btrfs = find_btrfs()?;
+                require_btrfs(&locked, &directory, Some(size), &btrfs)?;
+                prepare(&directory, uid, size, &find_mkswap()?, Some(&btrfs))
             }
             Self::Arm => {
                 let directory = data(root, uid, false)?;
                 let locked = lock(&directory)?;
-                require_ext4(&locked, None)?;
-                validate_ready(&directory, uid, true)?;
+                let (id, mounts) = mount_scope(&locked)?;
+                let layout = match fs_name(&mounts, id) {
+                    Some("ext4") => {
+                        require_ext4(&locked, None)?;
+                        validate_ready(&directory, uid, true)?;
+                        Layout::Ext4
+                    }
+                    Some("btrfs") => {
+                        let btrfs = find_btrfs()?;
+                        require_btrfs(&locked, &directory, None, &btrfs)?;
+                        validate_ready(&directory, uid, true)?;
+                        ready_on_same_mount(&directory, id, uid)?;
+                        verify_btrfs_file(&btrfs, &directory.join("ready/swapfile"))?;
+                        Layout::Btrfs
+                    }
+                    _ => {
+                        return Err(io::Error::other(
+                            "Expected a writable ext4 volume or the supported dedicated Btrfs mount.",
+                        ));
+                    }
+                };
                 guard_others(root, uid)?;
-                register(root, uid)
+                register(root, uid, layout)
             }
             Self::Rollback => rollback(root, uid),
         }
@@ -144,24 +196,33 @@ fn fs_name(info: &str, mount_id: u64) -> Option<&str> {
     None
 }
 
-fn require_ext4(dir: &File, bytes: Option<u64>) -> io::Result<()> {
+fn mount_scope(dir: &File) -> io::Result<(u64, String)> {
     let fdinfo = fs::read_to_string(format!("/proc/self/fdinfo/{}", dir.as_raw_fd()))?;
     let id = fdinfo
         .lines()
         .find_map(|s| s.strip_prefix("mnt_id:")?.trim().parse().ok())
         .ok_or_else(invalid)?;
-    if fs_name(&fs::read_to_string("/proc/self/mountinfo")?, id) != Some("ext4") {
+    Ok((id, fs::read_to_string("/proc/self/mountinfo")?))
+}
+
+fn require_ext4(dir: &File, bytes: Option<u64>) -> io::Result<()> {
+    let (id, mounts) = mount_scope(dir)?;
+    if fs_name(&mounts, id) != Some("ext4") {
         return Err(io::Error::other(
-            "This version supports only ext4 for a managed disk swap file.",
+            "Use prepare only on ext4; dedicated Btrfs uses prepare-btrfs.",
         ));
     }
+    require_writable(dir, bytes)
+}
+
+fn require_writable(dir: &File, bytes: Option<u64>) -> io::Result<()> {
     let mut buf = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     if unsafe { libc::fstatvfs(dir.as_raw_fd(), buf.as_mut_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
     }
     let stat = unsafe { buf.assume_init() };
     if stat.f_flag & libc::ST_RDONLY != 0 {
-        return Err(io::Error::other("The ext4 volume is read-only."));
+        return Err(io::Error::other("The swap volume is read-only."));
     }
     if let Some(bytes) = bytes {
         let unit = u128::from(stat.f_frsize.max(1));
@@ -171,6 +232,122 @@ fn require_ext4(dir: &File, bytes: Option<u64>) -> io::Result<()> {
                 "Not enough free space to leave at least 1 GiB or 5% of the filesystem unused.",
             ));
         }
+    }
+    Ok(())
+}
+
+fn dedicated_line(mounts: &str, id: u64, directory: &Path) -> bool {
+    mounts.lines().any(|line| {
+        let Some((left, right)) = line.split_once(" - ") else {
+            return false;
+        };
+        let mut fields = left.split_ascii_whitespace();
+        fields.next().and_then(|s| s.parse::<u64>().ok()) == Some(id)
+            && fields.nth(2) == Some("/")
+            && fields.next().is_some_and(|s| Path::new(s) == directory)
+            && right.split_ascii_whitespace().next() == Some("btrfs")
+    })
+}
+
+fn find_btrfs() -> io::Result<PathBuf> {
+    for candidate in ["/usr/bin/btrfs", "/usr/sbin/btrfs"] {
+        let path = Path::new(candidate);
+        let Ok(path) = path.canonicalize() else {
+            continue;
+        };
+        let m = fs::symlink_metadata(&path)?;
+        if [Path::new("/usr/bin/btrfs"), Path::new("/usr/sbin/btrfs")].contains(&path.as_path())
+            && m.is_file()
+            && m.uid() == 0
+            && m.mode() & 0o022 == 0
+            && m.mode() & 0o111 != 0
+        {
+            protected_dir(path.parent().ok_or_else(invalid)?, 0, 0o022)?;
+            return Ok(path);
+        }
+    }
+    Err(io::Error::other(
+        "A system btrfs-progs 6.1+ installation is required; Toolbox does not install it.",
+    ))
+}
+
+fn btrfs_output(tool: &Path, arguments: &[&str], target: &Path) -> io::Result<String> {
+    let output = Command::new(tool)
+        .env_clear()
+        .env("LC_ALL", "C")
+        .args(arguments)
+        .arg(target)
+        .stdin(Stdio::null())
+        .output()?;
+    if !output.status.success() || output.stdout.len() > 16_384 {
+        return Err(io::Error::other(
+            "Btrfs could not verify or create the swap file; check btrfs-progs and volume constraints.",
+        ));
+    }
+    String::from_utf8(output.stdout).map_err(io::Error::other)
+}
+
+fn single_device(text: &str) -> bool {
+    let mut counts = text
+        .lines()
+        .filter_map(|l| l.trim_start().strip_prefix("Total devices "));
+    counts
+        .next()
+        .and_then(|s| s.split_ascii_whitespace().next())
+        == Some("1")
+        && counts.next().is_none()
+}
+
+fn require_btrfs(dir: &File, directory: &Path, bytes: Option<u64>, tool: &Path) -> io::Result<()> {
+    let (id, mounts) = mount_scope(dir)?;
+    if !dedicated_line(&mounts, id, directory)
+        || btrfs_output(tool, &["inspect-internal", "rootid"], directory)?.trim() != "5"
+        || !single_device(&btrfs_output(
+            tool,
+            &["filesystem", "show", "--raw"],
+            directory,
+        )?)
+    {
+        return Err(io::Error::other(
+            "Use a separately mounted, single-device Btrfs top-level volume, not a shared system subvolume.",
+        ));
+    }
+    let mut entries = fs::read_dir(directory)?;
+    let fits = if bytes.is_some() {
+        entries.next().is_none()
+    } else {
+        entries
+            .next()
+            .transpose()?
+            .is_some_and(|e| e.file_name() == "ready")
+            && entries.next().is_none()
+    };
+    if !fits {
+        return Err(io::Error::other(
+            "The dedicated Btrfs mount contains unexpected data; nothing was adopted.",
+        ));
+    }
+    require_writable(dir, bytes)
+}
+
+fn ready_on_same_mount(directory: &Path, id: u64, uid: u32) -> io::Result<()> {
+    for entry in ["ready", "ready/swapfile", "ready/receipt-v1.json"] {
+        let f = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(directory.join(entry))?;
+        let meta = f.metadata()?;
+        if mount_scope(&f)?.0 != id || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+fn verify_btrfs_file(tool: &Path, file: &Path) -> io::Result<()> {
+    let offset = btrfs_output(tool, &["inspect-internal", "map-swapfile", "-r"], file)?;
+    if offset.trim().parse::<u64>().is_err() {
+        return Err(invalid());
     }
     Ok(())
 }
@@ -198,12 +375,15 @@ fn owned_file(path: &Path, uid: u32, mode: u32) -> io::Result<File> {
     Ok(f)
 }
 
-fn exact_unit(path: &Path, uid: u32) -> io::Result<()> {
+fn exact_unit(path: &Path, uid: u32, layout: Option<Layout>) -> io::Result<()> {
     let f = owned_file(path, uid, 0o644)?;
     let mut content = Vec::new();
-    f.take(UNIT_TEXT.len() as u64 + 1)
+    f.take(UNIT_TEXT.len().max(BTRFS_UNIT_TEXT.len()) as u64 + 1)
         .read_to_end(&mut content)?;
-    if content != UNIT_TEXT.as_bytes() {
+    if match layout {
+        Some(layout) => content != layout.unit().as_bytes(),
+        None => content != UNIT_TEXT.as_bytes() && content != BTRFS_UNIT_TEXT.as_bytes(),
+    } {
         return Err(invalid());
     }
     Ok(())
@@ -277,7 +457,13 @@ fn inspect_file(mut swap: File) -> io::Result<Receipt> {
     })
 }
 
-fn prepare(directory: &Path, uid: u32, size: u64, mkswap: &Path) -> io::Result<()> {
+fn prepare(
+    directory: &Path,
+    uid: u32,
+    size: u64,
+    mkswap: &Path,
+    btrfs: Option<&Path>,
+) -> io::Result<()> {
     let ready = directory.join("ready");
     absent(&ready)?;
     let work = tempfile::Builder::new()
@@ -285,22 +471,28 @@ fn prepare(directory: &Path, uid: u32, size: u64, mkswap: &Path) -> io::Result<(
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(directory)?;
     let swap = work.path().join("swapfile");
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&swap)?;
-    file.set_permissions(fs::Permissions::from_mode(0o600))?;
-    // Write every block instead of using truncate() or fallocate(); no sparse/COW files.
-    let chunk = vec![0; 1024 * 1024];
-    let mut left = size;
-    while left != 0 {
-        let n = left.min(chunk.len() as u64);
-        file.write_all(&chunk[..n as usize])?;
-        left -= n;
+    if let Some(btrfs) = btrfs {
+        let size = format!("{}G", size / GIB);
+        btrfs_output(btrfs, &["filesystem", "mkswapfile", "--size", &size], &swap)?;
+        owned_file(&swap, uid, 0o600)?.sync_all()?;
+    } else {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&swap)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        // Write every block instead of using truncate() or fallocate(); no sparse/COW files.
+        let chunk = vec![0; 1024 * 1024];
+        let mut left = size;
+        while left != 0 {
+            let n = left.min(chunk.len() as u64);
+            file.write_all(&chunk[..n as usize])?;
+            left -= n;
+        }
+        file.sync_all()?;
+        drop(file);
     }
-    file.sync_all()?;
-    drop(file);
     if !Command::new(mkswap)
         .env_clear()
         .env("LC_ALL", "C")
@@ -314,6 +506,9 @@ fn prepare(directory: &Path, uid: u32, size: u64, mkswap: &Path) -> io::Result<(
         return Err(io::Error::other(
             "mkswap could not initialize the new private file.",
         ));
+    }
+    if let Some(btrfs) = btrfs {
+        verify_btrfs_file(btrfs, &swap)?;
     }
     let swap = owned_file(&swap, uid, 0o600)?;
     swap.sync_all()?;
@@ -379,7 +574,7 @@ fn guard_others(root: &Path, uid: u32) -> io::Result<()> {
     Ok(())
 }
 
-fn register(root: &Path, uid: u32) -> io::Result<()> {
+fn register(root: &Path, uid: u32, layout: Layout) -> io::Result<()> {
     let sys = root.join(SYS);
     let _lock = lock_system(&sys, uid)?;
     let wants = sys.join("swap.target.wants");
@@ -390,7 +585,7 @@ fn register(root: &Path, uid: u32) -> io::Result<()> {
     match fs::symlink_metadata(&unit) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let mut f = tempfile::NamedTempFile::new_in(&sys)?;
-            f.write_all(UNIT_TEXT.as_bytes())?;
+            f.write_all(layout.unit().as_bytes())?;
             f.as_file()
                 .set_permissions(fs::Permissions::from_mode(0o644))?;
             f.as_file().sync_all()?;
@@ -398,7 +593,7 @@ fn register(root: &Path, uid: u32) -> io::Result<()> {
             File::open(&sys)?.sync_all()?;
         }
         Err(e) => return Err(e),
-        Ok(_) => exact_unit(&unit, uid)?,
+        Ok(_) => exact_unit(&unit, uid, Some(layout))?,
     }
     symlink(LINK_TARGET, &link)?; // atomic create, never replaces an existing symlink
     File::open(wants)?.sync_all()?;
@@ -413,7 +608,7 @@ fn lock_system(path: &Path, uid: u32) -> io::Result<File> {
 fn rollback(root: &Path, uid: u32) -> io::Result<()> {
     let sys = root.join(SYS);
     let _lock = lock_system(&sys, uid)?;
-    exact_unit(&sys.join(UNIT), uid)?;
+    exact_unit(&sys.join(UNIT), uid, None)?;
     let wants = sys.join("swap.target.wants");
     protected_dir(&wants, uid, 0o022)?;
     let link = wants.join(UNIT);
@@ -431,6 +626,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn btrfs_scope_requires_an_exact_top_level_mount_and_one_device() {
+        let path = Path::new("/var/lib/steamos_toolbox");
+        let line = "7 1 7:0 / /var/lib/steamos_toolbox rw - btrfs /dev/loop0 rw";
+        assert!(dedicated_line(line, 7, path));
+        assert!(!dedicated_line(line, 8, path));
+        assert!(!dedicated_line(
+            &line.replace(" / /var", " /@home /var"),
+            7,
+            path
+        ));
+        assert!(!dedicated_line(&line.replace("btrfs", "ext4"), 7, path));
+        assert!(single_device(
+            "Label: none  uuid: example\n	Total devices 1 FS bytes used 32\n"
+        ));
+        assert!(!single_device("Total devices 1\nTotal devices 1\n"));
+        assert!(!single_device("Total devices 2\n"));
+        assert!(
+            Layout::Btrfs
+                .unit()
+                .contains("ConditionPathIsMountPoint=/var/lib/steamos_toolbox")
+        );
+        assert!(!Layout::Ext4.unit().contains("ConditionPathIsMountPoint"));
+    }
+
+    #[test]
     fn registering_and_undoing_leaves_other_state_and_never_adopts_foreign_unit() {
         let root = tempfile::tempdir().unwrap();
         let conf = root.path().join(SYS);
@@ -438,17 +658,17 @@ mod tests {
         let id = unsafe { libc::geteuid() };
         let unit = conf.join(UNIT);
         fs::write(&unit, "foreign").unwrap();
-        assert!(register(root.path(), id).is_err());
+        assert!(register(root.path(), id, Layout::Ext4).is_err());
         assert_eq!(fs::read_to_string(&unit).unwrap(), "foreign");
         fs::remove_file(&unit).unwrap();
         let link = conf.join("swap.target.wants").join(UNIT);
-        register(root.path(), id).unwrap();
+        register(root.path(), id, Layout::Ext4).unwrap();
         assert_eq!(fs::read_link(&link).unwrap(), Path::new(LINK_TARGET));
-        assert!(register(root.path(), id).is_err());
+        assert!(register(root.path(), id, Layout::Ext4).is_err());
         rollback(root.path(), id).unwrap();
         assert!(!link.is_symlink());
         assert!(unit.is_file());
-        register(root.path(), id).unwrap();
+        register(root.path(), id, Layout::Ext4).unwrap();
         fs::remove_file(&link).unwrap();
         symlink("../other.swap", &link).unwrap();
         assert!(rollback(root.path(), id).is_err());
@@ -482,10 +702,10 @@ mod tests {
             .map(Path::new)
             .find(|p| p.is_file())
             .expect("install util-linux for this opt-in test");
-        prepare(path.path(), id, bytes, mkswap).unwrap();
+        prepare(path.path(), id, bytes, mkswap, None).unwrap();
         validate_ready(path.path(), id, false).unwrap();
         assert!(validate_ready(path.path(), id, true).is_err());
-        assert!(prepare(path.path(), id, bytes, mkswap).is_err());
+        assert!(prepare(path.path(), id, bytes, mkswap, None).is_err());
         let file = path.path().join("ready/swapfile");
         let mut altered = fs::OpenOptions::new().write(true).open(file).unwrap();
         // Alter only an unused byte in the header, leaving label, UUID and magic intact.
