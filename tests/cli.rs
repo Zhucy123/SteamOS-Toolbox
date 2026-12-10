@@ -1267,3 +1267,35 @@ fn whole_esp_actions_preview_without_reading_or_writing_efi() {
     }
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn clover_release_previews_without_reading_an_archive() {
+    let bin = env!("CARGO_BIN_EXE_steamos-toolbox");
+    let run = |args: &[&str]| Command::new(bin).args(args).output().unwrap();
+    let preview = run(&[
+        "--action",
+        "clover-release-stage",
+        "/not-existing/CLOVERX64.efi.zip",
+    ]);
+    assert!(preview.status.success());
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("No changes made."));
+    assert!(
+        !run(&[
+            "--action",
+            "clover-release-stage",
+            "../CLOVERX64.efi.zip",
+            "--apply"
+        ])
+        .status
+        .success()
+    );
+    assert!(
+        !run(&[
+            "--action",
+            "clover-release-verify",
+            "clover-release-../outside"
+        ])
+        .status
+        .success()
+    );
+}

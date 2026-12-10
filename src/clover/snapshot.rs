@@ -322,7 +322,7 @@ pub(super) fn backup(mount: &Path, home: &Path, uid: u32) -> io::Result<PathBuf>
     backup_pinned(&clover, home, uid)
 }
 
-fn publish(stage: tempfile::TempDir, root: &Path) -> io::Result<PathBuf> {
+pub(super) fn publish(stage: tempfile::TempDir, root: &Path) -> io::Result<PathBuf> {
     let name = stage
         .path()
         .file_name()

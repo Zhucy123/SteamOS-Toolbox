@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.36`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.37`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 ## 运行
 
@@ -157,3 +157,9 @@ cargo build --locked --release
 - `--action clover-esp-verify '/efi|esp-files-备份编号' --apply` 只读确认挂载目标的文件、目录及字节与备份一致，不接受额外文件。图形界面也支持这三个操作。
 
 这是文件级备份，限制 4096 项、单文件 64 MiB、总量 256 MiB；超限、无法读取或校验不一致时不生成部分备份。不包含分区表、扇区、卷 ID、时间戳或 UEFI 启动变量，不会把文件写回 EFI，也不保证可引导。
+
+### Clover 官方引导文件准备
+
+从 [Clover 官方 5176 发布页](https://github.com/CloverHackyColor/CloverBootloader/releases/tag/5176) 下载 `CLOVERX64.efi.zip`。用图形界面的 Clover 准备项，或运行 `steamos-toolbox --action clover-release-stage /完整路径/CLOVERX64.efi.zip --apply`。工具校验 ZIP 与其中唯一的 x86-64 UEFI 引导文件，将其保存到私有 `clover-release-…` 目录；`--action clover-release-verify clover-release-编号 --apply` 可重新校验。
+
+不会运行引导文件、部署其他驱动或脚本、写入 EFI、修改 Secure Boot 或调整启动顺序。暂存成功不代表 Clover 已安装，也不代表实际设备可以引导。

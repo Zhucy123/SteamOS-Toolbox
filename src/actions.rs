@@ -184,6 +184,8 @@ impl Action {
             | "clover-esp-backup"
             | "clover-esp-rehearse"
             | "clover-esp-verify"
+            | "clover-release-stage"
+            | "clover-release-verify"
             | "clover-settings-draft"
             | "clover-settings-apply"
             | "clover-settings-rollback"
@@ -196,6 +198,8 @@ impl Action {
             | "clover-esp-backup"
             | "clover-esp-rehearse"
             | "clover-esp-verify"
+            | "clover-release-stage"
+            | "clover-release-verify"
             | "clover-settings-draft"
             | "clover-settings-apply"
             | "clover-settings-rollback" => {

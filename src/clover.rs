@@ -1,5 +1,6 @@
 //! Snapshot Clover from a standard mounted VFAT path, never writing boot state.
 mod live;
+mod release;
 mod snapshot;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
@@ -425,6 +426,7 @@ pub enum Request {
     EspVerify(&'static str, String),
     Settings(Settings),
     Live(live::Change),
+    Release(release::Release),
 }
 
 impl Request {
@@ -445,6 +447,9 @@ impl Request {
     pub fn parse(op: &str, target: &str) -> Result<Self, &'static str> {
         match op {
             "clover-backup" => Self::standard(target).map(Self::Backup),
+            "clover-release-stage" | "clover-release-verify" => {
+                release::Release::parse(op, target).map(Self::Release)
+            }
             "clover-esp-backup" => Self::standard(target).map(Self::EspBackup),
             "clover-esp-rehearse" => Self::esp_id(target).map(Self::EspRehearse),
             "clover-esp-verify" => {
@@ -482,6 +487,7 @@ impl Request {
             (Self::EspVerify(m, id), false) => {
                 format!("校验 {m} 的全部文件和目录是否与 {id} 一致。不写入 EFI 或修改启动设置。")
             }
+            (Self::Release(release), en) => release.describe(en),
             (Self::Live(change), en) => change.describe(en),
             (Self::Settings(config), true) => format!(
                 "Export a private Clover XML settings draft and verified original. Timeout: {:?}, default volume: {:?}, theme: {:?}. Unspecified values are unchanged. Does not modify EFI or the next boot.",
@@ -526,6 +532,7 @@ impl Request {
             }
             Self::Settings(settings) => settings.export(&home, uid),
             Self::Live(change) => change.run(&home, uid),
+            Self::Release(release) => release.run(&home, uid),
             Self::Rehearse(id) => rehearse_copy(&drafts(&home, uid)?.join(id), &home, uid),
         }
     }

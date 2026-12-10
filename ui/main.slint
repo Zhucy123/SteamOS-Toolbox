@@ -514,12 +514,12 @@ export component Toolbox inherits Window {
             esp-input := LineEdit {
                 horizontal-stretch: 1;
                 enabled: !root.busy && !root.confirming;
-                placeholder-text: root.english ? "/esp / esp-files- ID / /esp|ID" : "/esp 或 esp-files- 目录名，校验用 /esp|目录名";
+                placeholder-text: root.english ? "EFI path, backup ID, or release ZIP path" : "EFI 路径、备份目录名或 ZIP 路径";
             }
             esp-operation := ComboBox {
                 enabled: !root.busy && !root.confirming;
-                model: root.english ? ["Whole EFI backup", "Rehearse files", "Verify mounted EFI"]
-                                    : ["完整 EFI 备份", "文件恢复演练", "校验 EFI 文件"];
+                model: root.english ? ["Whole EFI backup", "Rehearse files", "Verify mounted EFI", "Stage official Clover ZIP", "Verify staged Clover"]
+                                    : ["完整 EFI 备份", "文件恢复演练", "校验 EFI 文件", "保存 Clover 引导文件", "校验 Clover 文件"];
             }
             Button {
                 text: root.english ? "Preview EFI action" : "预览 EFI 操作";
