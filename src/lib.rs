@@ -12,6 +12,7 @@ pub mod gaming;
 pub mod launchers;
 pub mod maintenance;
 pub mod ntfs;
+pub mod ntfs_persistent;
 pub mod ntfs_session;
 pub mod preferences;
 pub mod proton;

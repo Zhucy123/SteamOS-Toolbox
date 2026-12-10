@@ -98,7 +98,7 @@ impl Request {
         if self.op == Operation::Mount {
             ntfs::ensure_no_fstab_entry(&volume)?;
         }
-        let client = Udisks::resolve(&volume)?;
+        let client = Udisks::resolve(&volume, false)?;
         self.apply(&client, &state.join(format!("{}.json", self.uuid)))
     }
 
@@ -189,7 +189,7 @@ impl Request {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Identity {
+pub(crate) struct Identity {
     mount_id: u64,
     device: u64,
 }
@@ -215,7 +215,7 @@ fn private_dir(path: &Path, uid: u32) -> io::Result<()> {
     Ok(())
 }
 
-fn lock(path: &Path, uid: u32) -> io::Result<fs::File> {
+pub(crate) fn lock(path: &Path, uid: u32) -> io::Result<fs::File> {
     let file = fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -268,7 +268,7 @@ fn write_receipt(path: &Path, receipt: &Receipt) -> io::Result<()> {
     Ok(())
 }
 
-trait Backend {
+pub(crate) trait Backend {
     fn mount_points(&self) -> io::Result<Vec<String>>;
     fn mount_ro(&self) -> io::Result<String>;
     fn identity(&self, point: &str) -> io::Result<Identity>;
@@ -276,8 +276,8 @@ trait Backend {
     fn check(&self) -> io::Result<bool>;
 }
 
-type Dict<'a> = HashMap<&'a str, Value<'a>>;
-struct Udisks {
+pub(crate) type Dict<'a> = HashMap<&'a str, Value<'a>>;
+pub(crate) struct Udisks {
     conn: Connection,
     object: OwnedObjectPath,
     device: u64,
@@ -286,7 +286,7 @@ struct Udisks {
 }
 
 impl Udisks {
-    fn resolve(volume: &ntfs::Volume) -> io::Result<Self> {
+    pub(crate) fn resolve(volume: &ntfs::Volume, persistent: bool) -> io::Result<Self> {
         let path = PathBuf::from("/dev").join(volume.name());
         let file = fs::symlink_metadata(&path)?;
         if !file.file_type().is_block_device()
@@ -336,11 +336,11 @@ impl Udisks {
             path,
             uuid: volume.uuid().to_owned(),
         };
-        selected.verify_block()?;
+        selected.verify_block(persistent)?;
         Ok(selected)
     }
 
-    fn proxy(&self, interface: &str) -> io::Result<Proxy<'_>> {
+    pub(crate) fn proxy(&self, interface: &str) -> io::Result<Proxy<'_>> {
         zbus::blocking::proxy::Builder::<Proxy<'_>>::new(&self.conn)
             .destination(SERVICE)
             .map_err(io::Error::other)?
@@ -353,7 +353,7 @@ impl Udisks {
             .map_err(io::Error::other)
     }
 
-    fn verify_block(&self) -> io::Result<()> {
+    pub(crate) fn verify_block(&self, persistent: bool) -> io::Result<()> {
         let block = self.proxy("org.freedesktop.UDisks2.Block")?;
         let uuid: String = block.get_property("IdUUID").map_err(io::Error::other)?;
         let kind: String = block.get_property("IdType").map_err(io::Error::other)?;
@@ -371,7 +371,7 @@ impl Udisks {
             || dev != self.device
             || !stat.file_type().is_block_device()
             || stat.rdev() != dev
-            || config.iter().any(|(source, _)| source == "fstab")
+            || (!persistent && config.iter().any(|(source, _)| source == "fstab"))
         {
             return Err(io::Error::other(
                 "The UDisks identity changed, or the device is managed by fstab.",
@@ -401,7 +401,7 @@ impl Backend for Udisks {
     }
 
     fn mount_ro(&self) -> io::Result<String> {
-        self.verify_block()?;
+        self.verify_block(false)?;
         if !self.mount_points()?.is_empty() {
             return Err(io::Error::other("Device already mounted."));
         }
@@ -416,7 +416,7 @@ impl Backend for Udisks {
     }
 
     fn identity(&self, point: &str) -> io::Result<Identity> {
-        self.verify_block()?;
+        self.verify_block(false)?;
         let info = fs::read("/proc/self/mountinfo")?;
         let mount_id = verify_mountinfo(&info, point, &self.path)?;
         Ok(Identity {
@@ -426,7 +426,7 @@ impl Backend for Udisks {
     }
 
     fn unmount(&self) -> io::Result<()> {
-        self.verify_block()?;
+        self.verify_block(false)?;
         self.fs()?
             .call_with_flags(
                 "Unmount",
@@ -438,7 +438,7 @@ impl Backend for Udisks {
     }
 
     fn check(&self) -> io::Result<bool> {
-        self.verify_block()?;
+        self.verify_block(false)?;
         if !self.mount_points()?.is_empty() {
             return Err(io::Error::other("Device already mounted."));
         }

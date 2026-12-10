@@ -881,3 +881,33 @@ fn ntfs_live_operations_preview_without_contacting_udisks_or_changing_system() {
     }
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn ntfs_persistent_actions_require_exact_uuid_and_explicit_system_authorization() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .output()
+            .unwrap()
+    };
+    for op in ["ntfs-register-ro", "ntfs-unregister"] {
+        let output = run(&["--action", op, "0123456789ABCDEF"]);
+        assert!(output.status.success());
+        let plan = String::from_utf8(output.stdout).unwrap().to_lowercase();
+        assert!(plan.contains("system authorization") && plan.contains("no changes made"));
+        assert!(
+            !run(&["--action", op, "UUID=0123456789ABCDEF"])
+                .status
+                .success()
+        );
+        assert!(
+            !run(&["--action", op, "0123456789ABCDEF", "--system", "--apply"])
+                .status
+                .success()
+        );
+    }
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+}

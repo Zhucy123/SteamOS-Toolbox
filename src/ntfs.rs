@@ -11,8 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const CAP: u64 = 1024 * 1024;
-const FSTAB: &str = "/etc/fstab";
+pub(crate) const CAP: u64 = 1024 * 1024;
+pub(crate) const FSTAB: &str = "/etc/fstab";
 const DRAFTS: &str = ".steamos-toolbox-drafts";
 
 #[derive(Debug, Deserialize)]
@@ -175,7 +175,7 @@ pub(crate) fn ensure_no_fstab_entry(volume: &Volume) -> io::Result<()> {
     .map(drop)
 }
 
-fn mount_point(tag: &str) -> String {
+pub(crate) fn mount_point(tag: &str) -> String {
     format!("/mnt/steamos-ntfs-{}", tag.to_ascii_lowercase())
 }
 
@@ -261,7 +261,7 @@ fn proposed(
     Ok(next)
 }
 
-fn read_plain(path: &Path, cap: u64) -> io::Result<Vec<u8>> {
+pub(crate) fn read_plain(path: &Path, cap: u64) -> io::Result<Vec<u8>> {
     let f = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
@@ -278,7 +278,7 @@ fn read_plain(path: &Path, cap: u64) -> io::Result<Vec<u8>> {
     Ok(result)
 }
 
-fn owned_dir(path: &Path, owner: u32, mask: u32) -> io::Result<()> {
+pub(crate) fn owned_dir(path: &Path, owner: u32, mask: u32) -> io::Result<()> {
     let m = fs::symlink_metadata(path)?;
     if !m.is_dir() || m.uid() != owner || m.mode() & mask != 0 {
         return Err(io::Error::other(
@@ -288,7 +288,7 @@ fn owned_dir(path: &Path, owner: u32, mask: u32) -> io::Result<()> {
     Ok(())
 }
 
-fn user_home() -> io::Result<PathBuf> {
+pub(crate) fn user_home() -> io::Result<PathBuf> {
     env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -296,7 +296,7 @@ fn user_home() -> io::Result<PathBuf> {
         .canonicalize()
 }
 
-fn draft_root(home: &Path, owner: u32) -> io::Result<PathBuf> {
+pub(crate) fn draft_root(home: &Path, owner: u32) -> io::Result<PathBuf> {
     owned_dir(home, owner, 0o022)?;
     let root = home.join(DRAFTS);
     match fs::DirBuilder::new().mode(0o700).create(&root) {
@@ -318,7 +318,7 @@ fn fingerprint(data: &[u8]) -> String {
     format!("{:x}", Sha512::digest(data))
 }
 
-fn new_file(dir: &Path, name: &str, content: &[u8]) -> io::Result<()> {
+pub(crate) fn new_file(dir: &Path, name: &str, content: &[u8]) -> io::Result<()> {
     let mut f = tempfile::NamedTempFile::new_in(dir)?;
     f.write_all(content)?;
     f.as_file().sync_all()?;

@@ -1,7 +1,7 @@
 use crate::{
     clover, decky, decky_service, decky_store,
     flatpak::{self, Scope},
-    gaming, launchers, maintenance, ntfs, ntfs_session, proton, shortcuts, zram,
+    gaming, launchers, maintenance, ntfs, ntfs_persistent, ntfs_session, proton, shortcuts, zram,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -23,6 +23,7 @@ pub enum Action {
     NtfsDraft(ntfs::Selection),
     NtfsRollback(ntfs::Rollback),
     NtfsSession(ntfs_session::Request),
+    NtfsPersistent(ntfs_persistent::Request),
     Clover(clover::Request),
     Decky(decky::Request),
     DeckyStore(decky_store::Request),
@@ -63,6 +64,12 @@ impl Action {
                 zram::Profile::parse(target).map(Self::ZramDraft)
             }
             "zram-export" => Err("ZRAM draft export only writes to the current user's home."),
+            "ntfs-register-ro" | "ntfs-unregister" if matches!(scope, Scope::User) => {
+                ntfs_persistent::Request::parse(op, target).map(Self::NtfsPersistent)
+            }
+            "ntfs-register-ro" | "ntfs-unregister" => Err(
+                "Use the normal desktop user; UDisks requests system authorization for the exact change.",
+            ),
             "ntfs-mount-ro" | "ntfs-unmount" | "ntfs-check" if matches!(scope, Scope::User) => {
                 ntfs_session::Request::parse(op, target).map(Self::NtfsSession)
             }
@@ -185,6 +192,7 @@ impl Action {
             (Self::DeckyService(op), _) => op.describe(en),
             (Self::Launcher(op), _) => op.describe(en),
             (Self::DeckyStore(request), _) => request.describe(en),
+            (Self::NtfsPersistent(op), _) => op.describe(en),
             (Self::NtfsSession(op), _) => op.describe(en),
             (Self::NtfsDraft(selection), true) => format!(
                 "Validate the unmounted NTFS UUID and export a private backup and candidate of fstab under your home. Do not mount or modify the system.\n\n{}",
@@ -331,6 +339,9 @@ impl Action {
                     .execute()
                     .map(|p| Some(p.display().to_string()))
                     .map_err(|e| e.to_string());
+            }
+            Self::NtfsPersistent(request) => {
+                return request.execute().map(Some).map_err(|e| e.to_string());
             }
             Self::NtfsSession(request) => {
                 return request.execute().map(Some).map_err(|e| e.to_string());
