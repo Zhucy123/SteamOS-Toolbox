@@ -55,7 +55,7 @@ mkdir -p /esp/EFI/SteamOS
 printf 'disposable first-install fixture\n' > /esp/EFI/SteamOS/steam.efi
 # Simulate udev in this private namespace; the loop VFAT and two mounts
 # are real, but the GPT ID is a fixture rather than actual firmware state.
-device=$(findmnt -n -o MAJ:MIN --mountpoint /esp)
+device=$(python3 -c 'import os; n = os.stat("/esp").st_dev; print(f"{os.major(n)}:{os.minor(n)}")')
 [[ "$device" =~ ^[0-9]+:[0-9]+$ ]] || die 'unable to determine fixture image device number'
 # Some runner images have no udev state. Overlay /run in this mount
 # namespace rather than creating a directory in the runner's live /run.
