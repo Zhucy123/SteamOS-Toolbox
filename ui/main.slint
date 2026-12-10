@@ -42,7 +42,8 @@ export component Toolbox inherits Window {
     in property <[string]> themes-zh;
     in property <[string]> themes-en;
     in-out property <int> theme-index;
-    callback save-preferences(bool, int);
+    in-out property <int> language-index: 0;
+    callback save-preferences(int, int);
     property <bool> about: false;
     in-out property <int> page: 0;
     in-out property <bool> busy: false;
@@ -97,7 +98,7 @@ export component Toolbox inherits Window {
                 accessible-label: "Appearance";
                 model: root.themes-en;
                 current-index: root.theme-index;
-                selected(_) => { root.theme-index = self.current-index; root.save-preferences(true, root.theme-index); }
+                selected(_) => { root.theme-index = self.current-index; root.save-preferences(root.language-index, root.theme-index); }
             }
             if !root.english : ComboBox {
                 width: 195px;
@@ -105,11 +106,18 @@ export component Toolbox inherits Window {
                 accessible-label: "主题";
                 model: root.themes-zh;
                 current-index: root.theme-index;
-                selected(_) => { root.theme-index = self.current-index; root.save-preferences(false, root.theme-index); }
+                selected(_) => { root.theme-index = self.current-index; root.save-preferences(root.language-index, root.theme-index); }
             }
-            Button {
-                text: root.english ? "简体中文" : "English";
-                clicked => { root.english = !root.english; root.save-preferences(root.english, root.theme-index); }
+            ComboBox {
+                width: 142px;
+                horizontal-stretch: 0;
+                accessible-label: root.english ? "Language" : "语言";
+                model: root.english ? ["简体中文", "English", "System"] : ["简体中文", "English", "跟随系统"];
+                current-index: root.language-index;
+                selected(_) => {
+                    root.language-index = self.current-index;
+                    root.save-preferences(root.language-index, root.theme-index);
+                }
             }
         }
         if !root.about && !root.clover-only : HorizontalLayout {

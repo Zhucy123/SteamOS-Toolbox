@@ -157,7 +157,7 @@ xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" bash -ceu '
     printf "language=zh\nappearance=dark\n" > "$settings"
     start "$1"
     pixel 101720
-    xdotool mousemove --window "$window" "$((width - 165))" 51 click 1
+    xdotool mousemove --window "$window" "$((width - 250))" 51 click 1
     sleep 0.2
     while read -r id color; do
       xdotool key --clearmodifiers Down
@@ -183,6 +183,8 @@ THEMES
     saved metro
     pixel 132a23
     xdotool mousemove --window "$window" "$((width - 55))" 51 click 1
+    sleep 0.2
+    xdotool key --clearmodifiers Down Return
     for _ in {1..40}; do
       grep -Fxq "language=en" "$settings" && break
       sleep 0.1
@@ -191,13 +193,24 @@ THEMES
     saved metro
     pixel 132a23
     # After switching languages the picker must still be positioned on metro.
-    xdotool mousemove --window "$window" "$((width - 165))" 51 click 1
+    xdotool mousemove --window "$window" "$((width - 250))" 51 click 1
     sleep 0.2
     xdotool key --clearmodifiers Up Return
     saved settings
     pixel f1f2f9
+    xdotool mousemove --window "$window" "$((width - 55))" 51 click 1
+    sleep 0.2
+    xdotool key --clearmodifiers Down Return
+    for _ in {1..40}; do
+      grep -Fxq "language=system" "$settings" && break
+      sleep 0.1
+    done
+    grep -Fxq "language=system" "$settings"
+    saved settings
+    pixel f1f2f9
     stop
     rm -- "$capture"
+    echo "X11 desktop saved theme and System language without resetting either setting."
   ' bash "$output"
 
 # Prefer the native Wayland backend, with no DISPLAY from which to fall back to X11.

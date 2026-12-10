@@ -1833,3 +1833,44 @@ esac
         ]
     );
 }
+
+#[test]
+fn legacy_preferences_import_is_explicit_and_does_not_replace_new_settings() {
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let xdg = dir.path().join("separate-xdg");
+    let old = home.join(".config/steamdeck_toolbox/config.json");
+    let new = xdg.join("steamos-toolbox/preferences");
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    let original = br#"{"language":"system","theme":"comic","unknown":"private"}"#;
+    fs::write(&old, original).unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(["--import-legacy-preferences"])
+            .args(args)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &xdg)
+            .output()
+            .unwrap()
+    };
+    let preview = invoke(&[]);
+    assert!(preview.status.success());
+    let stdout = String::from_utf8(preview.stdout).unwrap();
+    assert!(stdout.contains("language=system") && stdout.contains("appearance=comic"));
+    assert!(!stdout.contains("private") && !xdg.exists());
+    assert!(invoke(&["--apply"]).status.success());
+    assert_eq!(
+        fs::read_to_string(&new).unwrap(),
+        "language=system\nappearance=comic\n"
+    );
+    fs::write(&new, "language=en\nappearance=light\n").unwrap();
+    assert!(!invoke(&["--apply"]).status.success());
+    assert_eq!(
+        fs::read_to_string(&new).unwrap(),
+        "language=en\nappearance=light\n"
+    );
+    assert_eq!(fs::read(&old).unwrap(), original);
+}
