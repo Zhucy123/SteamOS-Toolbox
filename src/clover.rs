@@ -453,6 +453,7 @@ impl Request {
     pub fn parse(op: &str, target: &str) -> Result<Self, &'static str> {
         match op {
             "clover-install-new"
+            | "clover-restore-missing"
             | "clover-install-rollback"
             | "clover-loader-update"
             | "clover-loader-rollback" => install::Operation::parse(op, target).map(Self::Install),

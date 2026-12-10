@@ -1379,6 +1379,32 @@ fn clover_install_and_rollback_preview_without_changing_boot_state() {
 }
 
 #[test]
+fn clover_restore_missing_requires_an_explicit_mount_and_two_backup_ids() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |target: &str, opts: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(["--action", "clover-restore-missing", target])
+            .args(opts)
+            .env("HOME", home.path())
+            .output()
+            .unwrap()
+    };
+    let target = "/esp|clover-Va123|esp-files-Va456";
+    let result = run(target, &[]);
+    assert!(result.status.success());
+    assert!(String::from_utf8_lossy(&result.stdout).contains("No overwrite"));
+    assert!(!run(target, &["--system", "--apply"]).status.success());
+    for malformed in [
+        "/tmp|clover-Va123|esp-files-Va456",
+        "/esp|../clover-Va123|esp-files-Va456",
+        "/esp|clover-Va123",
+    ] {
+        assert!(!run(malformed, &[]).status.success());
+    }
+    assert!(!home.path().join(".steamos-toolbox-drafts").exists());
+}
+
+#[test]
 fn clover_inspection_reports_firmware_order_read_only_without_creating_state() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("unused-home");

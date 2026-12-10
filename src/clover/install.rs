@@ -29,6 +29,11 @@ pub enum Operation {
         release: String,
         backup: String,
     },
+    RestoreMissing {
+        mount: &'static str,
+        clover: String,
+        baseline: String,
+    },
     Update {
         mount: &'static str,
         release: String,
@@ -61,6 +66,11 @@ impl Operation {
                 release: local_id(release, "clover-release-")?,
                 backup: local_id(backup, "esp-files-")?,
             }),
+            ("clover-restore-missing", [mount, clover, baseline]) => Ok(Self::RestoreMissing {
+                mount: Request::standard(mount)?,
+                clover: local_id(clover, "clover-")?,
+                baseline: local_id(baseline, "esp-files-")?,
+            }),
             ("clover-loader-update", [mount, release, backup]) => Ok(Self::Update {
                 mount: Request::standard(mount)?,
                 release: local_id(release, "clover-release-")?,
@@ -87,6 +97,12 @@ impl Operation {
             (Self::Install { mount, .. }, false) => format!(
                 "在 {mount} 新建 EFI/CLOVER，仅写入已校验的引导文件和配置。需要完整备份、可写分区及关闭安全启动。不会覆盖已有文件或修改启动顺序。"
             ),
+            (Self::RestoreMissing { mount, .. }, true) => format!(
+                "Restore the full directory from your own trusted Clover backup into missing EFI/CLOVER at {mount}. Requires a current whole-ESP backup and Secure Boot off. No overwrite, raw disk write, or firmware changes."
+            ),
+            (Self::RestoreMissing { mount, .. }, false) => format!(
+                "将你自己的可信 Clover 完整备份恢复到 {mount} 尚不存在的 EFI/CLOVER。需要当前 EFI 分区完整备份且安全启动关闭。不覆盖、不写磁盘扇区、不改固件。"
+            ),
             (Self::Update { mount, .. }, true) => format!(
                 "Replace only the exact official Clover 5175 x86-64 loader with the verified 5176 loader at {mount}. Requires a matching whole-ESP backup and Secure Boot off. No other files, firmware settings, or boot order change."
             ),
@@ -112,6 +128,7 @@ impl Operation {
     pub(super) fn run(&self, home: &Path, uid: u32) -> io::Result<PathBuf> {
         let mount = match self {
             Self::Install { mount, .. }
+            | Self::RestoreMissing { mount, .. }
             | Self::Update { mount, .. }
             | Self::UndoUpdate { mount, .. }
             | Self::Rollback { mount, .. } => Path::new(mount),
@@ -135,6 +152,12 @@ impl Operation {
             } => {
                 secure_boot_off()?;
                 install(mount, &esp, &efi, &root, uid, release, backup, identity)
+            }
+            Self::RestoreMissing {
+                clover, baseline, ..
+            } => {
+                secure_boot_off()?;
+                restore_missing(&efi, &root, uid, clover, baseline, identity)
             }
             Self::Update {
                 release, backup, ..
@@ -332,6 +355,78 @@ fn install(
         ))
     })?;
     Ok(note)
+}
+
+/// File-level restore into an absent Clover directory. The private rehearsal is
+/// complete and verified before the volume is touched; the final rename never
+/// replaces an existing directory even if one appears after the checks.
+fn restore_missing(
+    efi: &File,
+    root: &Path,
+    uid: u32,
+    backup: &str,
+    baseline: &str,
+    binding: Identity,
+) -> io::Result<PathBuf> {
+    let efi_path = snapshot::fd_path(efi);
+    let dest = efi_path.join("CLOVER");
+    match fs::symlink_metadata(&dest) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+        Ok(_) => {
+            return Err(io::Error::other(
+                "EFI/CLOVER already exists and will not be overwritten.",
+            ));
+        }
+    }
+    let private_copy = tempfile::Builder::new()
+        .prefix(".clover-restore-input-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(root)?;
+    let payload = private_copy.path().join("CLOVER");
+    fs::create_dir(&payload)?;
+    let source = root.join(backup);
+    let manifest = snapshot::stage_clover(&source, &payload, uid)?;
+    let loader = snapshot::bounded(&snapshot::open_dir(&payload)?, LOADER.as_ref(), LOADER_CAP)?;
+    if !release::official_loader(&loader) && !release::previous_official_loader(&loader) {
+        return Err(io::Error::other(
+            "The backup loader is not an exact supported official Clover x86-64 binary.",
+        ));
+    }
+
+    let mounted_esp = snapshot::esp_root(&binding.mount)?;
+    let stable = firmware::stable_esp(&mounted_esp)?;
+    snapshot::esp_verify(&binding.mount, &root.join(baseline), uid)?;
+    let check_mount = || -> io::Result<()> {
+        let mounted = snapshot::esp_root(&binding.mount)?;
+        if identity(&binding.mount, &mounted)? == binding
+            && firmware::stable_esp(&mounted)? == stable
+            && same_efi(&binding.mount, efi)?
+        {
+            Ok(())
+        } else {
+            Err(invalid())
+        }
+    };
+    check_mount()?;
+    let work = tempfile::Builder::new()
+        .prefix(".toolbox-clover-restore-")
+        .tempdir_in(&efi_path)?;
+    // Revalidate the entire private backup while copying and verify the result.
+    // Ensure its loader is still exactly the one already approved above.
+    if snapshot::stage_clover(&source, work.path(), uid)? != manifest {
+        return Err(invalid());
+    }
+    let staged = snapshot::open_dir(work.path())?;
+    if snapshot::bounded(&staged, LOADER.as_ref(), LOADER_CAP)? != loader {
+        return Err(invalid());
+    }
+    check_mount()?;
+    crate::safe_fs::rename_new(work.path(), &dest)?;
+    efi.sync_all().map_err(|error| io::Error::other(format!(
+        "Clover directory was restored but sync failed: {error}. Keep both backups; do not reboot until the volume is checked."
+    )))?;
+    Ok(binding.mount.join("EFI/CLOVER"))
 }
 
 fn same_efi(mount: &Path, pinned: &File) -> io::Result<bool> {
@@ -673,6 +768,28 @@ mod tests {
         undo_loader(&efi, &note, uid, current()).unwrap();
         assert_eq!(fs::read(&loader_path).unwrap(), older);
         snapshot::esp_verify(mount, &old_backup, uid).unwrap();
+
+        // Restore a complete file-level backup into a genuinely missing EFI/CLOVER.
+        let save = snapshot::backup(mount, &home, uid).unwrap();
+        let save_id = save.file_name().unwrap().to_str().unwrap();
+        let restored = || restore_missing(&efi, &data, uid, save_id, backup_id, current());
+        assert!(restored().is_err()); // Never overwrite a present directory.
+        fs::remove_dir_all(&installed).unwrap(); // Disposable isolated image.
+        fs::write(mount.join("unexpected"), b"changed current volume").unwrap();
+        assert!(restored().is_err());
+        assert!(!installed.exists());
+        fs::remove_file(mount.join("unexpected")).unwrap();
+        let driver = save.join("CLOVER/drivers/ignored.efi");
+        fs::write(&driver, b"tampered snapshot").unwrap();
+        assert!(restored().is_err());
+        assert!(!installed.exists());
+        fs::write(&driver, b"fixture driver").unwrap();
+        assert_eq!(restored().unwrap(), installed);
+        snapshot::esp_verify(mount, &old_backup, uid).unwrap();
+        assert!(restored().is_err());
+        eprintln!(
+            "Restored the entire missing Clover directory on real VFAT; existing directory, changed ESP, and tampered backup were refused."
+        );
         eprintln!(
             "Official Clover 5175 to 5176 single-loader replacement and exact rollback passed on VFAT; other files unchanged."
         );

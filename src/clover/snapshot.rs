@@ -717,6 +717,30 @@ fn copy_verified(
     publish(stage, &root)
 }
 
+/// Copy a bounded local Clover snapshot into an existing empty staging directory.
+pub(super) fn stage_clover(folder: &Path, staging: &Path, uid: u32) -> io::Result<String> {
+    private(folder, uid, 0o077)?;
+    let backup = open_dir(folder)?;
+    let manifest = expected(&backup, Scope::Clover)?;
+    let source = named_dir(&backup, PAYLOAD)?;
+    // Never copy from a manifest whose payload disagrees with it.
+    if walk(&source, None, Scope::Clover)? != manifest {
+        return Err(invalid());
+    }
+    let target = open_dir(staging)?;
+    let pinned = fd_path(&target);
+    if fs::read_dir(&pinned)?.next().is_some()
+        || walk(&source, Some(&pinned), Scope::Clover)? != manifest
+        || walk(&target, None, Scope::Clover)? != manifest
+        || walk(&source, None, Scope::Clover)? != manifest
+    {
+        return Err(invalid());
+    }
+    target.sync_all()?;
+    let bytes = serde_json::to_vec(&manifest).map_err(io::Error::other)?;
+    Ok(format!("{:x}", Sha512::digest(&bytes)))
+}
+
 pub(super) fn config(folder: &Path) -> io::Result<Vec<u8>> {
     let handle = open_dir(folder)?;
     let expected = expected(&handle, Scope::Clover)?;
@@ -751,6 +775,27 @@ mod tests {
         fs::create_dir_all(root.path().join("drivers/UEFI")).unwrap();
         fs::write(root.path().join("drivers/UEFI/Example.efi"), b"abc").unwrap();
         root
+    }
+
+    #[test]
+    fn staged_clover_restore_matches_manifest_and_refuses_bad_input() {
+        let original = fixture();
+        let home = tempfile::tempdir().unwrap();
+        let uid = unsafe { libc::geteuid() };
+        let backup = backup_pinned(&open_dir(original.path()).unwrap(), home.path(), uid).unwrap();
+        let staging = tempfile::tempdir().unwrap();
+        let digest = stage_clover(&backup, staging.path(), uid).unwrap();
+        assert_eq!(digest.len(), 128);
+        assert_eq!(
+            fs::read(staging.path().join("drivers/UEFI/Example.efi")).unwrap(),
+            b"abc"
+        );
+        assert!(staging.path().join("themes/Empty").is_dir());
+        assert!(stage_clover(&backup, staging.path(), uid).is_err());
+        let fresh = tempfile::tempdir().unwrap();
+        fs::write(backup.join("CLOVER/drivers/UEFI/Example.efi"), b"xyz").unwrap();
+        assert!(stage_clover(&backup, fresh.path(), uid).is_err());
+        assert_eq!(fs::read_dir(fresh.path()).unwrap().count(), 0);
     }
 
     #[test]

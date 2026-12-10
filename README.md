@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.64`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.65`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -110,6 +110,10 @@ ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不
 磁盘 Swap 文件分两步：`steamos-toolbox-admin swap prepare 1g`（或 `2g`）和 `steamos-toolbox-admin swap arm`，均先预览，实际执行需管理员身份及 `--apply`。仅支持已可写的 ext4：完整写入分配空间并核验交换文件标记，至少保留 1 GiB 或 5% 文件系统空间，取较大值。第二步才登记单独的 systemd 交换单元，供下次启动使用，不改 fstab，不立即启用或重启。`swap rollback --apply` 仅移除工具箱的启动登记，保留数据和同一次启动已启用的交换区；之后仍可登记。普通 prepare 不接受 Btrfs，不会自动更改卷设置。不要把 Swap 文件复制或共享，内容可能含有内存数据。
 
 专用 Btrfs：`steamos-toolbox-admin swap prepare-btrfs 1g`（或 `2g`）需要预先把单设备、空的 Btrfs 顶层卷单独挂载到 `/var/lib/steamos_toolbox`（挂载根目录需由 root 拥有且权限为 0700）。需要系统自带 btrfs-progs 6.1 或更新版本。工具不分区、不格式化、不挂载；使用官方换页文件创建和映射检查，保留空间，之后仍要单独使用 `swap arm`，启动机器前应确保该卷能持久挂载。不要在共享系统卷或带其他数据的 Btrfs 卷使用交换文件；活跃交换文件会影响 Btrfs 的 scrub、balance 和快照。工具不启用休眠，也不会在当前会话启用交换。
+
+### 恢复缺失的 Clover 目录
+
+如果当前 EFI 分区仍有其他有效引导目录，但 `EFI/CLOVER` 已丢失，可以用自己的 `clover-…` 文件备份恢复。先用 `--action clover-esp-backup /esp --apply` 保存当前分区内容，再预览 `--action clover-restore-missing '/esp|clover-ID|esp-files-ID'`。用实际挂载点和两个备份 ID 替换示例。确认选对分区后才加 `--apply`。目标必须是已可写、有明确 GPT 和 FAT 标识的 EFI 分区，安全启动处于关闭，且当前分区匹配刚备份的文件树。只接受带已核验官方 5175 或 5176 引导器的本机可信备份；目录里的其他自定义驱动和配置按备份校验，不是官方认证。已有目录（包括空目录）不会被覆盖。操作不修改其他引导目录、NVRAM 或启动顺序，也不写入原始磁盘镜像。保留两份备份；该入口没有自动撤销，不建议拿正在使用的 EFI 分区做试验。
 
 ### CryoByte 风格内存参数
 
@@ -223,8 +227,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.64
-archive=steamos-toolbox-0.2.0-beta.64-linux-x86_64.tar.gz
+version=0.2.0-beta.65
+archive=steamos-toolbox-0.2.0-beta.65-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```
