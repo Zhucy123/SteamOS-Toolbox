@@ -6,6 +6,7 @@ pub mod clover;
 pub mod cryo_memory;
 pub mod decky;
 pub mod decky_service;
+pub mod decky_status;
 pub mod decky_store;
 pub mod device_tools;
 pub mod dualboot;

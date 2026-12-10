@@ -53,6 +53,11 @@ unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET LD_PRELOAD LD_LIBRARY_PATH
 ./steamos-toolbox --version | tee "$output/version.txt"
 ./clover-settings --inspect clover --en > "$output/clover-cli.txt"
 grep -q 'Clover boot settings' "$output/clover-cli.txt"
+./steamos-toolbox --inspect decky-services --en > "$output/decky-status.txt"
+grep -Fxq 'System plugin_loader.service: unavailable' "$output/decky-status.txt"
+grep -Fxq 'User plugin_loader.service: unavailable' "$output/decky-status.txt"
+grep -Fxq 'User steamos-toolbox-decky.service: unavailable' "$output/decky-status.txt"
+grep -Fxq 'Some states are unavailable; coexistence cannot be ruled out.' "$output/decky-status.txt"
 [[ "$mode" != verify-only ]] || exit 0
 
 ldd ./steamos-toolbox > "$output/linked-libraries.txt"

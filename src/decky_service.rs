@@ -588,7 +588,15 @@ fn control(action: &str) -> io::Result<()> {
 }
 
 fn systemctl(user: bool, args: &[&str]) -> io::Result<(bool, String)> {
-    let mut child = Command::new("systemctl")
+    systemctl_at("systemctl", user, args)
+}
+
+pub(crate) fn systemctl_at(
+    executable: &str,
+    user: bool,
+    args: &[&str],
+) -> io::Result<(bool, String)> {
+    let mut child = Command::new(executable)
         .arg(if user { "--user" } else { "--system" })
         .args(args)
         .env("LC_ALL", "C")
