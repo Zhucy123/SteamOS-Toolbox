@@ -1,8 +1,8 @@
 use std::sync::atomic::AtomicBool;
 use std::{env, fmt::Write as _, process::ExitCode};
 use steamdeck_toolbox::{
-    actions::Action, advanced, cache, catalog, clover, flatpak, gaming, ntfs, proton, size, system,
-    zram,
+    actions::Action, advanced, cache, catalog, clover, decky_store, flatpak, gaming, ntfs, proton,
+    size, system, zram,
 };
 
 #[derive(Clone, Copy)]
@@ -13,6 +13,7 @@ enum View {
     Manage,
     Advanced,
     Gaming,
+    DeckyStore,
 }
 
 impl View {
@@ -24,6 +25,7 @@ impl View {
             3 => Self::Manage,
             4 => Self::Advanced,
             5 => Self::Gaming,
+            6 => Self::DeckyStore,
             _ => Self::System,
         }
     }
@@ -134,6 +136,34 @@ fn report(view: View) -> Report {
             flatpak::Status::Failed => out.line(
                 "无法读取 Flatpak 清单，请检查 Flatpak 是否正常。",
                 "Could not read the Flatpak inventory. Check your Flatpak installation.",
+            ),
+        },
+        View::DeckyStore => match decky_store::catalogue() {
+            Ok(plugins) => {
+                out.line(
+                    "官方商店可识别版本 · 格式 ID@版本#你的插件目录名",
+                    "Official store releases · use ID@VERSION#YOUR-FOLDER",
+                );
+                for p in plugins {
+                    if p.requires_root() {
+                        continue;
+                    }
+                    let versions = p
+                        .versions
+                        .iter()
+                        .filter(|v| v.downloadable())
+                        .take(4)
+                        .map(|v| v.name.as_str())
+                        .collect::<Vec<_>>();
+                    if !versions.is_empty() {
+                        let row = format!("#{} · {} · {}", p.id, p.name, versions.join(", "));
+                        out.line(&row, &row);
+                    }
+                }
+            }
+            Err(e) => out.line(
+                format!("无法读取官方插件目录：{e}"),
+                format!("Official catalogue unavailable: {e}"),
             ),
         },
         View::Gaming => {
@@ -483,6 +513,8 @@ fn gui() -> Result<(), slint::PlatformError> {
             18 => "decky-plugin-update",
             19 => "decky-plugin-remove",
             20 => "decky-plugin-restore",
+            21 => "decky-store-install",
+            22 => "decky-store-update",
             _ => return,
         };
         let scope = if system {
@@ -624,7 +656,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming [--en]\n--action flathub|flathub-mirror|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback|clover-backup|clover-rehearse|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store [--en]\n--action flathub|flathub-mirror|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback|clover-backup|clover-rehearse|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--action") => return action_cli(&args[1..]),
@@ -636,6 +668,7 @@ fn main() -> ExitCode {
                 "manage" => View::Manage,
                 "advanced" => View::Advanced,
                 "gaming" => View::Gaming,
+                "decky-store" => View::DeckyStore,
                 _ => {
                     eprintln!("Expected system, flatpak, caches, manage, advanced or gaming.");
                     return ExitCode::from(2);

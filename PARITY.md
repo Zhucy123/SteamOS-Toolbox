@@ -7,7 +7,7 @@
 | 软件库 | 按用户或系统列出、安装、批量卸载及更新；官方 Flathub 添加；四种镜像切换和官方源恢复 | 旧版多候选 ID 回退与个别应用安装特例；补齐图形批量选择和隐藏已装项 |
 | Steam 缓存 | 多库识别、占用统计；按 App ID 备份、恢复着色器 | 清理着色器备份并真正释放空间；对 compatdata 提供单独的存档提示、备份/恢复和确认清理 |
 | GE-Proton | 原生 Steam 安装、发现、移除工具箱安装的版本；上游下载校验 | 旧版备用下载镜像、其他发行版（如原代码提供）、外部安装来源的安全管理 |
-| Decky 与插件 | 已装插件清单；对普通完整 ZIP 做本地校验、安装、更新、移出与恢复 | Decky 安装与卸载；ToMoon、Freedeck、LSFG-VK、Framegen 安装/更新/卸载；Lossless Scaling |
+| Decky 与插件 | 已装插件清单；对普通完整 ZIP 做本地校验、安装、更新、移出与恢复；官方稳定目录的精确版本下载和校验 | Decky 安装与卸载；ToMoon、Freedeck、LSFG-VK、Framegen 安装/更新/卸载；Lossless Scaling |
 | 第三方平台 | 安装或启动 Heroic/Lutris，引导进入上游 | Epic 官方启动器、Ubisoft Connect、Battle.net 的真实安装与卸载（不复用旧版预制个人前缀） |
 | 网络/远程 | RustDesk、Remmina 的 Flatpak 路线 | UU、迅游、奇游、Watt Toolkit（含证书操作与回滚）、AnyDesk、ToDesk、AskLink，含相应卸载 |
 | Clover / EFI | 标准挂载只读诊断；两个关键文件备份与恢复演练 | 安装/重装；引导配置与主题、超时、默认项；UEFI 顺序修复；完整备份和实际恢复 |

@@ -33,9 +33,10 @@ pub struct Request {
     folder: String,
     archive: Option<PathBuf>,
     sha: Option<String>,
+    expected_manifest: Option<String>,
 }
 
-fn folder_name(s: &str) -> bool {
+pub(crate) fn folder_name(s: &str) -> bool {
     (1..=120).contains(&s.len())
         && !s.ends_with(' ')
         && s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
@@ -79,7 +80,28 @@ impl Request {
             folder: folder.into(),
             archive,
             sha,
+            expected_manifest: None,
         })
+    }
+
+    pub(crate) fn install_from_store(
+        folder: &str,
+        file: PathBuf,
+        sha: String,
+        expected_name: &str,
+        update: bool,
+    ) -> io::Result<Self> {
+        let mut request = Self::parse(
+            if update {
+                "decky-plugin-update"
+            } else {
+                "decky-plugin-install"
+            },
+            &format!("{folder}@{}#{sha}", file.display()),
+        )
+        .map_err(io::Error::other)?;
+        request.expected_manifest = Some(expected_name.into());
+        Ok(request)
     }
 
     pub fn describe(&self, en: bool) -> String {
@@ -190,6 +212,15 @@ impl Request {
                 fs::set_permissions(stage.path(), fs::Permissions::from_mode(0o700))?;
                 let src = unpack(zip, hash, stage.path())?;
                 let imported = name_in(&src)?;
+                if self
+                    .expected_manifest
+                    .as_ref()
+                    .is_some_and(|name| name != &imported)
+                {
+                    return Err(io::Error::other(
+                        "Package manifest name does not match the official catalogue.",
+                    ));
+                }
                 reject_remote_dependencies(&src)?;
                 if matches!(self.op, Operation::Install) {
                     safe_fs::rename_new(&src, &active)?;
@@ -241,6 +272,23 @@ fn real_plugin(path: &Path, uid: u32) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+pub(crate) fn check_installation_ready() -> io::Result<()> {
+    let uid = unsafe { libc::geteuid() };
+    if uid == 0 {
+        return Err(io::Error::other("Run the Toolbox as a regular user."));
+    }
+    let home = env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| io::Error::other("Absolute HOME is required."))?
+        .canonicalize()?;
+    let homebrew = home.join("homebrew");
+    for p in [home, homebrew.clone(), homebrew.join("plugins")] {
+        real_owned(&p, uid, 0o022)?;
+    }
+    require_inactive()
 }
 
 fn require_inactive() -> io::Result<()> {
@@ -573,6 +621,16 @@ mod tests {
         let uid = unsafe { libc::geteuid() };
         fs::create_dir_all(home.join("homebrew/plugins")).unwrap();
         let (p, good) = archive(home, "ordinary.zip", "1", "[]", "");
+        let mismatch = Request::install_from_store(
+            "Sample",
+            p.clone(),
+            good.clone(),
+            "Wrong manifest name",
+            false,
+        )
+        .unwrap();
+        assert!(mismatch.execute_in(home, uid).is_err());
+        assert!(!home.join("homebrew/plugins/Sample").exists());
         let bad_hash = Request::parse(
             "decky-plugin-install",
             &format!("Sample@{}#{}", p.display(), "0".repeat(64)),

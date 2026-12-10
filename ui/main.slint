@@ -180,6 +180,38 @@ export component Toolbox inherits Window {
                 }
             }
         }
+        if !root.about && (root.page == 5 || root.page == 6) : HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: root.english ? "Official Decky catalogue (online)" : "官方 Decky 目录（联网）";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.load(6); }
+            }
+            if root.page == 6 : Button {
+                text: root.english ? "Back to gaming" : "返回游戏平台";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.load(5); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        if !root.about && root.page == 6 : HorizontalLayout {
+            spacing: 8px;
+            store-target := LineEdit {
+                horizontal-stretch: 1;
+                enabled: !root.busy && !root.confirming;
+                placeholder-text: "ID@VERSION#FOLDER";
+            }
+            Button {
+                text: root.english ? "Preview install" : "预览安装";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(21, false, store-target.text); }
+            }
+            Button {
+                text: root.english ? "Preview update" : "预览更新";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(22, false, store-target.text); }
+            }
+        }
         if !root.about && root.page == 5 : HorizontalLayout {
             spacing: 8px;
             platform := ComboBox {
@@ -271,7 +303,7 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(15, false, clover-input.text); }
             }
         }
-        if !root.about && (root.page == 3 || root.page == 4 || root.page == 5) : VerticalLayout {
+        if !root.about && (root.page == 3 || root.page == 4 || root.page == 5 || root.page == 6) : VerticalLayout {
             spacing: 7px;
             if root.notice-en != "" : TextEdit {
                 read-only: true;

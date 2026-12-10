@@ -1,5 +1,5 @@
 use crate::{
-    clover, decky,
+    clover, decky, decky_store,
     flatpak::{self, Scope},
     gaming,
     maintenance::ShaderTarget,
@@ -23,6 +23,7 @@ pub enum Action {
     NtfsRollback(ntfs::Rollback),
     Clover(clover::Request),
     Decky(decky::Request),
+    DeckyStore(decky_store::Request),
 }
 
 impl Action {
@@ -75,6 +76,12 @@ impl Action {
             | "decky-plugin-restore" => {
                 Err("Decky plugin operations only use a user-owned installation.")
             }
+            "decky-store-install" | "decky-store-update" if matches!(scope, Scope::User) => {
+                decky_store::Request::parse(op, target).map(Self::DeckyStore)
+            }
+            "decky-store-install" | "decky-store-update" => {
+                Err("Only user-owned Decky installations are supported.")
+            }
             "shader-backup" | "shader-restore" => {
                 ShaderTarget::parse(target).map(|t| Self::ShaderMove(t, op == "shader-restore"))
             }
@@ -83,7 +90,7 @@ impl Action {
     }
 
     pub fn can_cancel(&self) -> bool {
-        matches!(self, Self::ProtonInstall(_))
+        matches!(self, Self::ProtonInstall(_) | Self::DeckyStore(_))
     }
 
     pub fn plan(&self, en: bool) -> String {
@@ -112,6 +119,7 @@ impl Action {
             ),
             (Self::Clover(request), _) => request.describe(en),
             (Self::Decky(request), _) => request.describe(en),
+            (Self::DeckyStore(request), _) => request.describe(en),
             (Self::NtfsDraft(selection), true) => format!(
                 "Validate the unmounted NTFS UUID and export a private backup and candidate of fstab under your home. Do not mount or modify the system.\n\n{}",
                 selection.preview_line()
@@ -214,6 +222,12 @@ impl Action {
             }
             Self::ProtonRemove(tag) => proton::remove(tag).map_err(|e| e.to_string()),
             Self::Gaming(request) => return request.execute(),
+            Self::DeckyStore(request) => {
+                return request
+                    .execute(cancel)
+                    .map(|p| Some(p.display().to_string()))
+                    .map_err(|e| e.to_string());
+            }
             Self::Decky(request) => {
                 return request
                     .execute()

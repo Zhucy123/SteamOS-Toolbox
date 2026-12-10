@@ -393,3 +393,26 @@ fn decky_requires_confirmation_and_stopped_service() {
         );
     }
 }
+
+#[test]
+fn decky_store_preview_is_explicit_and_pinned_to_a_version() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |arg: &str, opts: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"));
+        c.args(["--action", "decky-store-install", arg])
+            .args(opts)
+            .env("HOME", home.path())
+            .env("PATH", home.path());
+        c.output().unwrap()
+    };
+    let preview = run("55@1.2.3#Sample", &[]);
+    assert!(preview.status.success());
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("#55, version 1.2.3"));
+    assert!(!home.path().join("homebrew").exists());
+    assert!(!run("55@1.2.3#../elsewhere", &["--apply"]).status.success());
+    assert!(
+        !run("55@1.2.3#Sample", &["--system", "--apply"])
+            .status
+            .success()
+    );
+}
