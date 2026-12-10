@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.55`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.56`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -165,7 +165,7 @@ cargo build --locked --release
 
 ### 检查 NTFS 卷状态
 
-在“高级”的 Windows 互通区选择“检查 NTFS 状态”，或用 `steamos-toolbox --action ntfs-flags <16位UUID> --apply` 检查选定的未挂载分区。系统可能要求授权；工具只获取只读盘描述符，核对卷序号及两份 NTFS 元数据后报告脏标志，不挂载、不修复、不写入分区，也不需要额外安装 ntfs-3g。当前只验证 512 字节逻辑扇区的 NTFS 3.1；其他布局或两份记录不一致时不给出判断。脏标志未设置并不代表 Windows 未休眠或可安全写入。
+在“高级”的 Windows 互通区选择“检查 NTFS 状态”，或用 `steamos-toolbox --action ntfs-flags <16位UUID> --apply` 检查选定的未挂载分区。系统可能要求授权；工具只获取只读盘描述符，核对卷序号、分区末尾的备用引导扇区和两份卷记录后报告脏标志，不挂载、不修复、不写入分区，也不需要额外安装 ntfs-3g。当前只验证 512 字节逻辑扇区的 NTFS 3.1；遇到分区边界不匹配、备用引导扇区损坏或主/备信息不一致时，不给出判断。脏标志未设置并不代表 Windows 未休眠或可安全写入。若报告不一致或脏标志，先备份可读数据，再回到 Windows 确认正确卷后按 [Microsoft 的 CHKDSK 说明](https://learn.microsoft.com/windows-server/administration/windows-commands/chkdsk) 检查；本工具不执行或模拟 Windows 修复。
 
 在工具箱本次会话已为该 UUID 临时只读挂载后，可选择“检查休眠标记”，或运行 `steamos-toolbox --action ntfs-hibernation <16位UUID>` 查看预览，再加 `--apply` 执行只读检查。它只读取同一已验证挂载根下 `hiberfil.sys` 的前四个字节，报告已识别的 `hibr` / `HIBR`。没有标记或未识别不等于可写；不检查或清除其他休眠数据、不修复，仍应先在 Windows 正常完全关机。
 
@@ -217,8 +217,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.55
-archive=steamos-toolbox-0.2.0-beta.55-linux-x86_64.tar.gz
+version=0.2.0-beta.56
+archive=steamos-toolbox-0.2.0-beta.56-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```

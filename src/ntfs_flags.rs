@@ -13,7 +13,7 @@ impl Flags {
             "NTFS dirty bit is not set."
         };
         format!(
-            "{reason} Volume flags: 0x{:04x}. Windows hibernation and write safety were not checked. Nothing was mounted or repaired.",
+            "{reason} Primary and backup boot geometry and the two volume flag copies agree. Volume flags: 0x{:04x}. Windows hibernation and write safety were not checked. Nothing was mounted or repaired.",
             self.0
         )
     }
@@ -32,7 +32,10 @@ fn array<const N: usize>(buf: &[u8], at: usize) -> io::Result<[u8; N]> {
         .ok_or_else(unsupported)
 }
 
+#[derive(Debug, PartialEq, Eq)]
 struct Boot {
+    declared_bytes: u64,
+    cluster: u64,
     mft: u64,
     mirror: u64,
     record: usize,
@@ -80,6 +83,8 @@ fn boot(buf: &[u8], capacity: u64) -> io::Result<Boot> {
         return Err(unsupported());
     }
     Ok(Boot {
+        declared_bytes: total,
+        cluster,
         mft,
         mirror,
         record: record as usize,
@@ -171,6 +176,22 @@ pub(crate) fn inspect(file: &File, capacity: u64, uuid: &str) -> io::Result<Flag
             "The on-disk NTFS serial does not match the selected UUID.",
         ));
     }
+    // NTFS 3.1 normally stores the redundant boot record in the sector
+    // excluded from the NTFS count, at the very end of the partition.
+    // Never guess at a resized partition or look through unallocated space.
+    // Reference: Tuxera NTFS-3G include/ntfs-3g/layout.h, NTFS_BOOT_SECTOR.
+    if header.declared_bytes.checked_add(512) != Some(capacity) {
+        return Err(io::Error::other(
+            "NTFS size does not locate the backup boot sector at the partition boundary. Nothing was repaired.",
+        ));
+    }
+    let mut alternate = [0; 512];
+    file.read_exact_at(&mut alternate, header.declared_bytes)?;
+    if boot(&alternate, capacity).ok().as_ref() != Some(&header) {
+        return Err(io::Error::other(
+            "Primary and backup NTFS boot geometry disagree or the backup is unreadable. Nothing was repaired.",
+        ));
+    }
     let mut b = vec![0; header.record];
     file.read_exact_at(&mut b, header.mft)?;
     let primary = volume(b)?;
@@ -253,6 +274,34 @@ mod tests {
         assert_eq!(original.0 & 1, 0);
         assert!(inspect(&ro, bytes, "0102030405060708").is_err());
         assert!(inspect(&ro, 1024, &uuid).is_err());
+        let mut backup = [0; 512];
+        ro.read_exact_at(&mut backup, h.declared_bytes).unwrap();
+        assert_eq!(boot(&backup, bytes).unwrap(), h);
+        for changed_field in [13, 72, 510] {
+            let mut different = backup;
+            different[changed_field] ^= 1;
+            creator.write_all_at(&different, h.declared_bytes).unwrap();
+            assert!(
+                inspect(&ro, bytes, &uuid)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("backup")
+            );
+            let mut after = [0; 512];
+            ro.read_exact_at(&mut after, h.declared_bytes).unwrap();
+            assert_eq!(after, different, "the inspection must not fix anything");
+            creator.write_all_at(&backup, h.declared_bytes).unwrap();
+        }
+        assert!(
+            inspect(&ro, bytes + 512, &uuid)
+                .unwrap_err()
+                .to_string()
+                .contains("boundary")
+        );
+        assert_eq!(inspect(&ro, bytes, &uuid).unwrap(), original);
+        eprintln!(
+            "Primary and backup NTFS boot geometry verified; damaged backup and shifted boundary rejected without repair."
+        );
         let m = flag_offset(&ro, h.mft, h.record);
         let n = flag_offset(&ro, h.mirror, h.record);
         let changed = (original.0 | 1).to_le_bytes();
