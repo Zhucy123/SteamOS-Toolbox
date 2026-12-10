@@ -420,18 +420,39 @@ impl Settings {
 pub enum Request {
     Backup(&'static str),
     Rehearse(String),
+    EspBackup(&'static str),
+    EspRehearse(String),
+    EspVerify(&'static str, String),
     Settings(Settings),
     Live(live::Change),
 }
 
 impl Request {
+    fn standard(mount: &str) -> Result<&'static str, &'static str> {
+        STANDARD
+            .into_iter()
+            .find(|&p| p == mount)
+            .ok_or("Use a standard mounted path: /esp, /efi, /boot/efi or /boot.")
+    }
+
+    fn esp_id(id: &str) -> Result<String, &'static str> {
+        id.strip_prefix("esp-files-")
+            .filter(|s| (5..=24).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric()))
+            .map(|_| id.to_owned())
+            .ok_or("Enter the local esp-files- backup folder name, not a path.")
+    }
+
     pub fn parse(op: &str, target: &str) -> Result<Self, &'static str> {
         match op {
-            "clover-backup" => STANDARD
-                .into_iter()
-                .find(|&p| p == target)
-                .map(Self::Backup)
-                .ok_or("Use a standard mounted path: /esp, /efi, /boot/efi or /boot."),
+            "clover-backup" => Self::standard(target).map(Self::Backup),
+            "clover-esp-backup" => Self::standard(target).map(Self::EspBackup),
+            "clover-esp-rehearse" => Self::esp_id(target).map(Self::EspRehearse),
+            "clover-esp-verify" => {
+                let (mount, id) = target
+                    .split_once('|')
+                    .ok_or("Use /esp|esp-files-BACKUPID.")?;
+                Ok(Self::EspVerify(Self::standard(mount)?, Self::esp_id(id)?))
+            }
             "clover-rehearse" => backup_id(target).map(Self::Rehearse),
             "clover-settings-apply" | "clover-settings-rollback" => {
                 live::Change::parse(target, op.ends_with("-rollback")).map(Self::Live)
@@ -443,6 +464,24 @@ impl Request {
 
     pub fn describe(&self, en: bool) -> String {
         match (self, en) {
+            (Self::EspBackup(m), true) => format!(
+                "Read and back up all accessible files and empty directories from the verified VFAT root {m}. The entire file tree must verify. Does not write EFI, back up raw sectors, or save firmware settings."
+            ),
+            (Self::EspBackup(m), false) => format!(
+                "从 {m} 备份 EFI 分区中的所有文件和空目录，并校验全部内容。不写入 EFI，不备份固件设置。"
+            ),
+            (Self::EspRehearse(id), true) => format!(
+                "Verify {id} and reconstruct the whole ESP file tree in a new private folder. Does not write into a mounted ESP."
+            ),
+            (Self::EspRehearse(id), false) => {
+                format!("校验 {id} 并恢复所有文件到新的私有演练目录。不写入 EFI。")
+            }
+            (Self::EspVerify(m, id), true) => format!(
+                "Compare all files and directories at {m} with the saved tree in {id}. Reports differences without writing or changing boot configuration."
+            ),
+            (Self::EspVerify(m, id), false) => {
+                format!("校验 {m} 的全部文件和目录是否与 {id} 一致。不写入 EFI 或修改启动设置。")
+            }
             (Self::Live(change), en) => change.describe(en),
             (Self::Settings(config), true) => format!(
                 "Export a private Clover XML settings draft and verified original. Timeout: {:?}, default volume: {:?}, theme: {:?}. Unspecified values are unchanged. Does not modify EFI or the next boot.",
@@ -473,6 +512,17 @@ impl Request {
             Self::Backup(m) => {
                 let path = accepted_mount(&fs::read_to_string(MOUNTINFO)?, m)?;
                 snapshot::backup(&path, &home, uid)
+            }
+            Self::EspBackup(m) => {
+                let path = accepted_mount(&fs::read_to_string(MOUNTINFO)?, m)?;
+                snapshot::esp_backup(&path, &home, uid)
+            }
+            Self::EspRehearse(id) => {
+                snapshot::esp_rehearse(&drafts(&home, uid)?.join(id), &home, uid)
+            }
+            Self::EspVerify(m, id) => {
+                let path = accepted_mount(&fs::read_to_string(MOUNTINFO)?, m)?;
+                snapshot::esp_verify(&path, &drafts(&home, uid)?.join(id), uid)
             }
             Self::Settings(settings) => settings.export(&home, uid),
             Self::Live(change) => change.run(&home, uid),

@@ -181,6 +181,9 @@ impl Action {
             "ntfs-draft" | "ntfs-rollback" => Err("NTFS drafting only works on user-owned copies."),
             "clover-backup"
             | "clover-rehearse"
+            | "clover-esp-backup"
+            | "clover-esp-rehearse"
+            | "clover-esp-verify"
             | "clover-settings-draft"
             | "clover-settings-apply"
             | "clover-settings-rollback"
@@ -190,6 +193,9 @@ impl Action {
             }
             "clover-backup"
             | "clover-rehearse"
+            | "clover-esp-backup"
+            | "clover-esp-rehearse"
+            | "clover-esp-verify"
             | "clover-settings-draft"
             | "clover-settings-apply"
             | "clover-settings-rollback" => {

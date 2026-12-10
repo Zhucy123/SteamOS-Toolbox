@@ -1238,3 +1238,32 @@ fn watt_actions_use_the_current_user_and_do_not_touch_home_on_preview() {
     );
     assert!(!home.path().join(".local").exists());
 }
+
+#[test]
+fn whole_esp_actions_preview_without_reading_or_writing_efi() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", tmp.path())
+            .output()
+            .unwrap()
+    };
+    for (op, target) in [
+        ("clover-esp-backup", "/esp"),
+        ("clover-esp-rehearse", "esp-files-AbCdEf"),
+        ("clover-esp-verify", "/efi|esp-files-AbCdEf"),
+    ] {
+        let out = run(&["--action", op, target]);
+        assert!(out.status.success());
+        assert!(String::from_utf8_lossy(&out.stdout).contains("No changes made."));
+    }
+    for (op, target) in [
+        ("clover-esp-backup", "/tmp/efi"),
+        ("clover-esp-rehearse", "esp-files-../../tmp"),
+        ("clover-esp-verify", "/esp|clover-AbCdEf"),
+    ] {
+        assert!(!run(&["--action", op, target, "--apply"]).status.success());
+    }
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+}

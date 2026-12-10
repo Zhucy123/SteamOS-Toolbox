@@ -1,4 +1,4 @@
-//! Bounded, read-only snapshot of EFI/CLOVER, not a partition image.
+//! Bounded, read-only file snapshots of EFI/CLOVER or a mounted ESP.
 use super::{KEY_FILES, child, drafts, file, private};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
@@ -24,6 +24,29 @@ const MAX_BYTES: u64 = 256 * 1024 * 1024;
 const MANIFEST_LIMIT: u64 = 8 * 1024 * 1024;
 pub(super) const MANIFEST: &str = "snapshot-v1.json";
 const PAYLOAD: &str = "CLOVER";
+const ESP_PAYLOAD: &str = "ESP";
+const ESP_MANIFEST: &str = "esp-files-v1.json";
+
+#[derive(Clone, Copy)]
+enum Scope {
+    Clover,
+    Esp,
+}
+
+impl Scope {
+    fn payload(self) -> &'static str {
+        match self {
+            Self::Clover => PAYLOAD,
+            Self::Esp => ESP_PAYLOAD,
+        }
+    }
+    fn manifest(self) -> &'static str {
+        match self {
+            Self::Clover => MANIFEST,
+            Self::Esp => ESP_MANIFEST,
+        }
+    }
+}
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -243,30 +266,52 @@ impl Walk {
     }
 }
 
-fn walk(source: &File, output: Option<&Path>) -> io::Result<Vec<Entry>> {
+fn walk(source: &File, output: Option<&Path>, scope: Scope) -> io::Result<Vec<Entry>> {
     let mut walk = Walk::default();
     walk.scan(source, output, "", 0)?;
-    for (name, limit) in KEY_FILES {
-        if !walk.entries.iter().any(|e| {
-            e.path.eq_ignore_ascii_case(name)
-                && e.file
-                    .as_ref()
-                    .is_some_and(|f| f.size > 0 && f.size <= limit)
-        }) {
-            return Err(invalid());
+    match scope {
+        Scope::Clover => {
+            for (name, limit) in KEY_FILES {
+                if !walk.entries.iter().any(|e| {
+                    e.path.eq_ignore_ascii_case(name)
+                        && e.file
+                            .as_ref()
+                            .is_some_and(|f| f.size > 0 && f.size <= limit)
+                }) {
+                    return Err(invalid());
+                }
+            }
+        }
+        Scope::Esp => {
+            let efi = walk
+                .entries
+                .iter()
+                .any(|e| e.file.is_none() && e.path.eq_ignore_ascii_case("EFI"));
+            let has_loader = walk.entries.iter().any(|e| {
+                e.path.split_once('/').is_some_and(|(first, rest)| {
+                    first.eq_ignore_ascii_case("EFI")
+                        && rest.len() > 4
+                        && rest.as_bytes()[rest.len() - 4..].eq_ignore_ascii_case(b".efi")
+                }) && e.file.as_ref().is_some_and(|f| f.size > 0)
+            });
+            if !efi || !has_loader {
+                return Err(io::Error::other(
+                    "No populated EFI loader directory was found on the VFAT volume.",
+                ));
+            }
         }
     }
     Ok(walk.entries)
 }
 
-fn make_folder(root: &Path, prefix: &str) -> io::Result<tempfile::TempDir> {
+fn make_folder(root: &Path, prefix: &str, scope: Scope) -> io::Result<tempfile::TempDir> {
     let dir = tempfile::Builder::new()
         .prefix(&format!(".{prefix}"))
         .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
         .tempdir_in(root)?;
     fs::DirBuilder::new()
         .mode(0o700)
-        .create(dir.path().join(PAYLOAD))?;
+        .create(dir.path().join(scope.payload()))?;
     Ok(dir)
 }
 
@@ -292,22 +337,74 @@ fn publish(stage: tempfile::TempDir, root: &Path) -> io::Result<PathBuf> {
 }
 
 fn backup_pinned(clover: &File, home: &Path, uid: u32) -> io::Result<PathBuf> {
+    save(clover, home, uid, Scope::Clover, "clover-")
+}
+
+fn mount_matches(text: &str, id: u64, mount: &Path) -> bool {
+    text.lines().any(|line| {
+        let Some((left, right)) = line.split_once(" - ") else {
+            return false;
+        };
+        let mut fields = left.split_ascii_whitespace();
+        fields.next().and_then(|x| x.parse::<u64>().ok()) == Some(id)
+            && fields.nth(2) == Some("/")
+            && fields.next().is_some_and(|p| Path::new(p) == mount)
+            && right.split_ascii_whitespace().next() == Some("vfat")
+    })
+}
+
+fn esp_root(mount: &Path) -> io::Result<File> {
+    let root = open_dir(mount)?;
+    confirm_vfat(&root)?;
+    let info = fs::read_to_string(format!("/proc/self/fdinfo/{}", root.as_raw_fd()))?;
+    let id = info
+        .lines()
+        .find_map(|l| l.strip_prefix("mnt_id:")?.trim().parse().ok())
+        .ok_or_else(invalid)?;
+    if !mount_matches(&fs::read_to_string(super::MOUNTINFO)?, id, mount) {
+        return Err(io::Error::other(
+            "Expected the exact root of a mounted VFAT volume, not a subdirectory or switched mount.",
+        ));
+    }
+    Ok(root)
+}
+
+pub(super) fn esp_backup(mount: &Path, home: &Path, uid: u32) -> io::Result<PathBuf> {
+    let source = esp_root(mount)?;
+    if source.metadata()?.dev() == fs::metadata(home)?.dev() {
+        return Err(io::Error::other(
+            "ESP backups must be saved outside the source volume.",
+        ));
+    }
     let root = drafts(home, uid)?;
-    let stage = make_folder(&root, "clover-")?;
-    let payload = stage.path().join(PAYLOAD);
-    let entries = walk(clover, Some(&payload))?;
+    if source.metadata()?.dev() == fs::metadata(&root)?.dev() {
+        return Err(io::Error::other(
+            "ESP backups must be saved outside the source volume.",
+        ));
+    }
+    save_at(&source, &root, Scope::Esp, "esp-files-")
+}
+
+fn save(source: &File, home: &Path, uid: u32, scope: Scope, prefix: &str) -> io::Result<PathBuf> {
+    save_at(source, &drafts(home, uid)?, scope, prefix)
+}
+
+fn save_at(source: &File, root: &Path, scope: Scope, prefix: &str) -> io::Result<PathBuf> {
+    let stage = make_folder(root, prefix, scope)?;
+    let payload = stage.path().join(scope.payload());
+    let entries = walk(source, Some(&payload), scope)?;
     let handle = open_dir(&payload)?;
-    if walk(clover, None)? != entries || walk(&handle, None)? != entries {
+    if walk(source, None, scope)? != entries || walk(&handle, None, scope)? != entries {
         return Err(invalid());
     }
     file(
         stage.path(),
-        MANIFEST,
+        scope.manifest(),
         &serde_json::to_vec(&entries).map_err(io::Error::other)?,
     )?;
     handle.sync_all()?;
     open_dir(stage.path())?.sync_all()?;
-    publish(stage, &root)
+    publish(stage, root)
 }
 
 pub(super) fn bounded(dir: &File, name: &OsStr, cap: u64) -> io::Result<Vec<u8>> {
@@ -324,8 +421,8 @@ pub(super) fn bounded(dir: &File, name: &OsStr, cap: u64) -> io::Result<Vec<u8>>
     Ok(data)
 }
 
-fn expected(dir: &File) -> io::Result<Vec<Entry>> {
-    let data = bounded(dir, OsStr::new(MANIFEST), MANIFEST_LIMIT)?;
+fn expected(dir: &File, scope: Scope) -> io::Result<Vec<Entry>> {
+    let data = bounded(dir, OsStr::new(scope.manifest()), MANIFEST_LIMIT)?;
     let expected: Vec<Entry> = serde_json::from_slice(&data).map_err(io::Error::other)?;
     if expected.len() > MAX_ENTRIES {
         return Err(invalid());
@@ -334,14 +431,49 @@ fn expected(dir: &File) -> io::Result<Vec<Entry>> {
 }
 
 pub(super) fn rehearse(folder: &Path, home: &Path, uid: u32) -> io::Result<PathBuf> {
+    copy_verified(folder, home, uid, Scope::Clover, "clover-rehearsal-")
+}
+
+pub(super) fn esp_rehearse(folder: &Path, home: &Path, uid: u32) -> io::Result<PathBuf> {
+    copy_verified(folder, home, uid, Scope::Esp, "esp-rehearsal-")
+}
+
+pub(super) fn esp_verify(mount: &Path, folder: &Path, uid: u32) -> io::Result<PathBuf> {
+    private(folder, uid, 0o077)?;
+    let target = esp_root(mount)?;
+    let handle = open_dir(folder)?;
+    let expected = expected(&handle, Scope::Esp)?;
+    let payload = named_dir(&handle, ESP_PAYLOAD)?;
+    verify_esp(&target, &payload, &expected)?;
+    Ok(mount.to_path_buf())
+}
+
+fn verify_esp(target: &File, payload: &File, expected: &[Entry]) -> io::Result<()> {
+    if walk(payload, None, Scope::Esp)? != expected || walk(target, None, Scope::Esp)? != expected {
+        return Err(io::Error::other(
+            "ESP file tree or SHA-512 manifest mismatch; nothing was written.",
+        ));
+    }
+    Ok(())
+}
+
+fn copy_verified(
+    folder: &Path,
+    home: &Path,
+    uid: u32,
+    scope: Scope,
+    prefix: &str,
+) -> io::Result<PathBuf> {
     private(folder, uid, 0o077)?;
     let handle = open_dir(folder)?;
-    let expected = expected(&handle)?;
+    let expected = expected(&handle, scope)?;
     let root = drafts(home, uid)?;
-    let original = named_dir(&handle, PAYLOAD)?;
-    let stage = make_folder(&root, "clover-rehearsal-")?;
-    let payload = stage.path().join(PAYLOAD);
-    if walk(&original, Some(&payload))? != expected || walk(&open_dir(&payload)?, None)? != expected
+    let original = named_dir(&handle, scope.payload())?;
+    let stage = make_folder(&root, prefix, scope)?;
+    let payload = stage.path().join(scope.payload());
+    if walk(&original, Some(&payload), scope)? != expected
+        || walk(&open_dir(&payload)?, None, scope)? != expected
+        || walk(&original, None, scope)? != expected
     {
         return Err(invalid());
     }
@@ -352,7 +484,7 @@ pub(super) fn rehearse(folder: &Path, home: &Path, uid: u32) -> io::Result<PathB
 
 pub(super) fn config(folder: &Path) -> io::Result<Vec<u8>> {
     let handle = open_dir(folder)?;
-    let expected = expected(&handle)?;
+    let expected = expected(&handle, Scope::Clover)?;
     let original = named_dir(&handle, PAYLOAD)?;
     let path = child(&fd_path(&original), KEY_FILES[1].0)?;
     let config = bounded(
@@ -361,7 +493,7 @@ pub(super) fn config(folder: &Path) -> io::Result<Vec<u8>> {
         KEY_FILES[1].1,
     )?;
     let digest = format!("{:x}", Sha512::digest(&config));
-    if walk(&original, None)? != expected
+    if walk(&original, None, Scope::Clover)? != expected
         || !expected.iter().any(|e| {
             e.path.eq_ignore_ascii_case(KEY_FILES[1].0)
                 && e.file.as_ref().is_some_and(|f| f.sha512 == digest)
@@ -441,5 +573,52 @@ mod tests {
                 .count(),
             0
         );
+    }
+    #[test]
+    fn full_esp_rehearses_all_vendors_and_refuses_modified_or_extra_entries() {
+        let source = tempfile::tempdir().unwrap();
+        for dir in [
+            "EFI/BOOT",
+            "EFI/SteamOS",
+            "EFI/Microsoft/Boot",
+            "other/empty",
+        ] {
+            fs::create_dir_all(source.path().join(dir)).unwrap();
+        }
+        for name in [
+            "EFI/BOOT/BOOTX64.EFI",
+            "EFI/SteamOS/steam.efi",
+            "EFI/Microsoft/Boot/bootmgfw.efi",
+            "readme.txt",
+        ] {
+            fs::write(source.path().join(name), name).unwrap();
+        }
+        let home = tempfile::tempdir().unwrap();
+        let uid = unsafe { libc::geteuid() };
+        let pinned = open_dir(source.path()).unwrap();
+        let backup = save(&pinned, home.path(), uid, Scope::Esp, "esp-files-").unwrap();
+        assert!(backup.join(ESP_MANIFEST).is_file());
+        assert!(rehearse(&backup, home.path(), uid).is_err());
+        let result = esp_rehearse(&backup, home.path(), uid)
+            .unwrap()
+            .join(ESP_PAYLOAD);
+        let target = open_dir(&result).unwrap();
+        let manifest = expected(&open_dir(&backup).unwrap(), Scope::Esp).unwrap();
+        let payload = open_dir(&backup.join(ESP_PAYLOAD)).unwrap();
+        assert!(result.join("other/empty").is_dir());
+        assert!(verify_esp(&target, &payload, &manifest).is_ok());
+        fs::write(result.join("extra.efi"), b"not in backup").unwrap();
+        assert!(verify_esp(&target, &payload, &manifest).is_err());
+        fs::write(backup.join("ESP/EFI/SteamOS/steam.efi"), b"tampered").unwrap();
+        assert!(esp_rehearse(&backup, home.path(), uid).is_err());
+    }
+
+    #[test]
+    fn only_the_pinned_exact_vfat_root_matches_for_an_esp() {
+        let fixture =
+            "12 2 7:0 / /esp ro - vfat /dev/loop3 ro\n13 2 7:0 /EFI /efi rw - vfat /dev/loop3 rw\n";
+        assert!(mount_matches(fixture, 12, Path::new("/esp")));
+        assert!(!mount_matches(fixture, 13, Path::new("/efi")));
+        assert!(!mount_matches(fixture, 13, Path::new("/esp")));
     }
 }
