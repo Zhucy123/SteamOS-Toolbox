@@ -59,6 +59,33 @@ fn report(view: View) -> Report {
         View::System => {
             let info = system::inspect();
             out.field("操作系统", "Operating system", info.os);
+            out.field("发行版 ID", "Distribution ID", info.os_id);
+            out.field("系统版本", "OS version", info.version);
+            let (os_zh, os_en) = match info.host_os {
+                system::HostOs::SteamOs => (
+                    "SteamOS（按设备能力启用功能）",
+                    "SteamOS (features depend on device capabilities)",
+                ),
+                system::HostOs::OtherLinux => (
+                    "其他 Linux（非主要验收目标）",
+                    "Other Linux (not a primary acceptance target)",
+                ),
+                system::HostOs::Unknown => ("无法确认发行版", "Distribution unknown"),
+            };
+            out.line(
+                format!("适配目标：{os_zh}"),
+                format!("Compatibility: {os_en}"),
+            );
+            out.field("厂商", "Vendor", info.vendor);
+            let (hw_zh, hw_en) = match info.family {
+                system::DeviceFamily::SteamDeck => ("Steam Deck", "Steam Deck"),
+                system::DeviceFamily::Other => ("非 Steam Deck 设备", "Non-Steam Deck device"),
+                system::DeviceFamily::Unknown => ("无法确认设备系列", "Device family unknown"),
+            };
+            out.line(
+                format!("设备系列：{hw_zh}"),
+                format!("Device family: {hw_en}"),
+            );
             out.field("硬件", "Device", info.device);
             out.field("内核", "Kernel", info.kernel);
             out.field("总内存", "Installed memory", info.memory.map(size));

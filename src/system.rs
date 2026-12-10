@@ -1,8 +1,27 @@
 use std::{env, fs};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostOs {
+    SteamOs,
+    OtherLinux,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceFamily {
+    SteamDeck,
+    Other,
+    Unknown,
+}
+
 #[derive(Debug)]
 pub struct System {
     pub os: Option<String>,
+    pub os_id: Option<String>,
+    pub version: Option<String>,
+    pub host_os: HostOs,
+    pub vendor: Option<String>,
+    pub family: DeviceFamily,
     pub kernel: Option<String>,
     pub device: Option<String>,
     pub memory: Option<u64>,
@@ -42,14 +61,42 @@ fn root_readonly(mountinfo: &str) -> Option<bool> {
         })
 }
 
+fn classify_os(id: Option<&str>) -> HostOs {
+    match id.filter(|id| !id.is_empty()) {
+        Some("steamos") => HostOs::SteamOs,
+        Some(_) => HostOs::OtherLinux,
+        None => HostOs::Unknown,
+    }
+}
+
+fn classify_device(vendor: Option<&str>, product: Option<&str>) -> DeviceFamily {
+    match (vendor, product) {
+        (Some(vendor), Some(product))
+            if vendor.eq_ignore_ascii_case("Valve")
+                && ["Jupiter", "Galileo", "Steam Deck"]
+                    .iter()
+                    .any(|p| product.eq_ignore_ascii_case(p)) =>
+        {
+            DeviceFamily::SteamDeck
+        }
+        (Some(_), Some(_)) => DeviceFamily::Other,
+        _ => DeviceFamily::Unknown,
+    }
+}
+
 pub fn inspect() -> System {
-    let os = fs::read_to_string("/etc/os-release")
+    let release = fs::read_to_string("/etc/os-release")
         .or_else(|_| fs::read_to_string("/usr/lib/os-release"))
-        .ok()
-        .and_then(|text| property(&text, "PRETTY_NAME").or_else(|| property(&text, "NAME")));
+        .unwrap_or_default();
+    let os = property(&release, "PRETTY_NAME").or_else(|| property(&release, "NAME"));
+    let os_id = property(&release, "ID");
+    let version = property(&release, "VERSION_ID");
+    let host_os = classify_os(os_id.as_deref());
     let kernel =
         read_trimmed("/proc/sys/kernel/osrelease").map(|v| format!("{} · {v}", env::consts::ARCH));
     let device = read_trimmed("/sys/class/dmi/id/product_name");
+    let vendor = read_trimmed("/sys/class/dmi/id/sys_vendor");
+    let family = classify_device(vendor.as_deref(), device.as_deref());
     let memory = fs::read_to_string("/proc/meminfo").ok().and_then(|text| {
         text.lines()
             .find_map(|line| line.strip_prefix("MemTotal:"))
@@ -66,6 +113,11 @@ pub fn inspect() -> System {
         .and_then(|m| root_readonly(&m));
     System {
         os,
+        os_id,
+        version,
+        host_os,
+        vendor,
+        family,
         kernel,
         device,
         memory,
@@ -76,6 +128,35 @@ pub fn inspect() -> System {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn steamos_identity_is_independent_of_hardware_family() {
+        let handheld = r#"ID=steamos
+VERSION_ID=3.8
+PRETTY_NAME="SteamOS""#;
+        let id = property(handheld, "ID");
+        assert_eq!(classify_os(id.as_deref()), HostOs::SteamOs);
+        assert_eq!(
+            classify_device(Some("Valve"), Some("Galileo")),
+            DeviceFamily::SteamDeck
+        );
+        assert_eq!(
+            classify_device(Some("LENOVO"), Some("Legion Go S")),
+            DeviceFamily::Other
+        );
+        assert_eq!(
+            classify_device(Some("Generic"), Some("Jupiter")),
+            DeviceFamily::Other
+        );
+        assert_eq!(
+            classify_device(None, Some("Galileo")),
+            DeviceFamily::Unknown
+        );
+        // A fork, compatible desktop OS, or machine model alone is not SteamOS.
+        let fork = property("ID=bazzite\nID_LIKE=steamos", "ID");
+        assert_eq!(classify_os(fork.as_deref()), HostOs::OtherLinux);
+        assert_eq!(classify_os(None), HostOs::Unknown);
+    }
+
     #[test]
     fn read_only_is_mount_option_not_substring() {
         assert_eq!(

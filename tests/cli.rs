@@ -6,7 +6,7 @@ use std::{
 };
 
 fn run(args: &[&str], home: &PathBuf) -> String {
-    let result = Command::new(env!("CARGO_BIN_EXE_steamdeck-toolbox"))
+    let result = Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
         .args(args)
         .env("HOME", home)
         .env("PATH", home)
@@ -37,7 +37,10 @@ fn desktop_binary_also_supports_read_only_inspection_without_flatpak() {
     let _cleanup = Cleanup(home.clone());
     fs::write(cache.join("sample"), [0u8; 2048]).unwrap();
 
-    assert!(run(&["--inspect", "system", "--en"], &home).contains("Operating system:"));
+    let system = run(&["--inspect", "system", "--en"], &home);
+    assert!(system.contains("Operating system:"));
+    assert!(system.contains("Compatibility:"));
+    assert!(system.contains("Device family:"));
     assert!(run(&["--inspect", "flatpak", "--en"], &home).contains("Flatpak is not installed"));
     let report = run(&["--inspect", "caches", "--en"], &home);
     assert!(report.contains("Shader cache: 2.0 KiB"), "{report}");
@@ -57,7 +60,7 @@ fn flatpak_plan_does_not_execute_and_apply_uses_exact_scope() {
     .unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let run_action = |extra: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_steamdeck-toolbox"))
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
             .args(["--action", "uninstall", "org.mozilla.firefox", "--system"])
             .args(extra)
             .env("PATH", home.path())
@@ -92,7 +95,7 @@ fn gaming_platform_actions_use_fixed_arguments_and_never_use_system_scope() {
     .unwrap();
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
     let invoke = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_steamdeck-toolbox"))
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
             .args(args)
             .env("PATH", home.path())
             .env("HOME", home.path())
@@ -145,7 +148,7 @@ fn zram_export_previews_and_cannot_overwrite_user_data() {
         .path()
         .join(".steamos-toolbox-drafts/zram-balanced.conf");
     let call = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_steamdeck-toolbox"))
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
             .args(args)
             .env("HOME", home.path())
             .output()
@@ -192,7 +195,7 @@ printf '%s\n' '{"blockdevices":[{"name":"sdb1","type":"part","fstype":"ntfs","uu
 "#).unwrap();
     fs::set_permissions(&lsblk, fs::Permissions::from_mode(0o755)).unwrap();
     let call = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_steamdeck-toolbox"))
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
             .args(args)
             .env("HOME", home.path())
             .env("PATH", home.path())
@@ -243,7 +246,7 @@ fn clover_rehearses_only_verified_private_files() {
     .unwrap();
     fs::set_permissions(&b, fs::Permissions::from_mode(0o700)).unwrap();
     let invoke = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_steamdeck-toolbox"))
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
             .args(args)
             .env("HOME", home.path())
             .output()
@@ -310,7 +313,7 @@ esac
 "#).unwrap();
     fs::set_permissions(&app, fs::Permissions::from_mode(0o755)).unwrap();
     let run = |key: &str, apply: bool| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_steamdeck-toolbox"));
+        let mut c = Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"));
         c.args(["--action", "flathub-mirror", key])
             .env("HOME", home.path())
             .env("PATH", home.path());

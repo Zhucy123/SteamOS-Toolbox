@@ -25,7 +25,7 @@ jobs:
         run: |
           export HOME="$(mktemp -d)"
           xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" bash -ceu '
-            target/release/steamdeck-toolbox >"$HOME/gui.log" 2>&1 &
+            target/release/steamos-toolbox >"$HOME/gui.log" 2>&1 &
             app=$!
             cleanup() { kill "$app" 2>/dev/null || true; cat "$HOME/gui.log"; }
             trap cleanup EXIT
@@ -34,14 +34,16 @@ jobs:
           '
       - name: Package beta
         run: |
-          pkg=steamos-toolbox-0.2.0-beta.6-linux-x86_64
+          pkg=steamos-toolbox-0.2.0-beta.7-linux-x86_64
           mkdir -p "dist/$pkg"
-          install -m 755 target/release/steamdeck-toolbox "dist/$pkg/"
-          cp README.md ROADMAP.md FEATURES.md PARITY.md TEST-PLAN.md LICENSE "dist/$pkg/"
+          install -m 755 target/release/steamos-toolbox "dist/$pkg/"
+          ln -s steamos-toolbox "dist/$pkg/steamdeck-toolbox"
+          "dist/$pkg/steamdeck-toolbox" --version
+          cp README.md ROADMAP.md FEATURES.md PARITY.md COMPATIBILITY.md TEST-PLAN.md LICENSE "dist/$pkg/"
           cp -r licenses "dist/$pkg/"
           tar -C dist -czf "dist/$pkg.tar.gz" "$pkg"
           (cd dist && sha256sum "$pkg.tar.gz" > "$pkg.tar.gz.sha256")
       - uses: actions/upload-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.6-linux-x86_64
+          name: steamos-toolbox-0.2.0-beta.7-linux-x86_64
           path: dist/*.tar.gz*

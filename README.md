@@ -1,57 +1,57 @@
 # SteamOS Toolbox
 
-SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.6 是整合测试版，不是旧版的完整替代。** 原 Python 仓库不受影响。
+面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-## 启动
+当前版本是 `0.2.0-beta.7`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
-解压 Ubuntu 22.04 构建的 Linux x86_64 压缩包。在 Steam Deck 桌面模式双击 `steamdeck-toolbox`，或在解压目录的终端运行 `./steamdeck-toolbox`。无需安装 Python、Rust、GTK 或 VTE；图形版仍需系统提供兼容的窗口、字体和基础运行库。缺少 Flatpak 时，依赖它的软件管理与客户端启动不可用，其余功能仍可使用。
+## 运行
 
-## 当前可用
+1. 下载并解压 Linux x86_64 构建包。
+2. 在 SteamOS 上切换到桌面模式，以普通用户打开 `steamos-toolbox`。也可在解压目录运行 `./steamos-toolbox`。
+3. 先看「系统信息」里的发行版、版本和设备，再进入相应功能页。旧入口 `steamdeck-toolbox` 在压缩包里保留为别名。
 
-- **系统和缓存**：系统、设备、内核、内存；识别主盘和已挂载 SD 卡 Steam 库，显示着色器与兼容数据占用。
-- **Flatpak**：用户与系统清单分开；添加 Flathub、切换四种镜像或恢复官方源、从目录选多个应用或按 ID 安装、卸载、按范围更新。默认当前用户；系统范围可能需要系统授权。卸载不删除应用数据。
-- **GE-Proton**：原生 Steam 最新版或指定标签；从官方 GitHub 下载、验证上游 SHA-512 并暂存解包，不覆盖已有版本。仅卸载由本工具安装的版本。暂不支持 Flatpak Steam 的 GE 安装。
-- **着色器缓存**：退出 Steam 后可把某个 App ID 的缓存移出并恢复；已重新生成的缓存不会被覆盖。不触碰 Proton 前缀或存档。备份位于同一库的 `steamapps/.steamos-toolbox-shader-backups`，不会释放磁盘空间。
-- **游戏平台与 Decky**：为当前用户安装或打开 Heroic（Epic）、Lutris（Ubisoft/Battle.net）；Decky 显示常见安装文件与插件元数据，提供上游指南，不负责提权安装。
-- **高级检查**：UEFI、EFI 变量可见性、NTFS 挂载和 fstab 条目、Swap、ZRAM；可预览和导出 ZRAM 草稿。NTFS 可按 UUID 生成私有 fstab 备份、只读挂载候选和回滚副本。不执行系统写入、挂载或修盘。从已挂载标准 VFAT 路径只读识别 Clover，并备份和校验两个关键文件、演练恢复。
-- **设置**：中英文、深浅色记忆。应用不以 root 运行。每项更改都要先预览再确认。
+运行构建包不需要安装 Python、Rust、GTK 或 VTE；图形界面仍使用本机的窗口系统、字体和基础运行库。缺少 Flatpak 时只影响依赖 Flatpak 的操作。见[适用范围和验证状态](COMPATIBILITY.md)。
 
-旧版功能的迁移状态见 [FEATURES.md](FEATURES.md)，完整替换验收项见 [PARITY.md](PARITY.md)。建议在备用 Steam Deck 或测试用户上按 [TEST-PLAN.md](TEST-PLAN.md) 验收。
+## 可以做什么
 
-## CLI
+| 功能 | 当前支持 |
+|---|---|
+| Steam 游戏库 | 识别内置存储、已挂载移动存储和 Steam 配置中的库；按 App ID 备份或恢复着色器缓存，不触碰 Proton 前缀或游戏存档 |
+| Flatpak | 分用户和系统范围列出、安装、卸载和更新；切换镜像或恢复官方 Flathub，保留签名校验 |
+| 兼容层 | 从上游安装、校验和管理原生 Steam 的 GE-Proton，不覆盖已有版本 |
+| 游戏与插件 | 安装或打开 Heroic/Lutris；查看 Decky 常见安装位置和已装插件 |
+| 高级维护 | 只读诊断 UEFI、NTFS、Swap 和 ZRAM；导出 ZRAM 草稿；在私有目录演练 NTFS 配置和 Clover 关键文件备份/恢复 |
+| 界面 | 中英文、深浅色、偏好记忆 |
+
+是否能使用某项功能，取决于本机实际安装、权限和硬件。系统引导写入、NTFS 修复、实际 Swap/ZRAM 变更、Decky 安装和部分厂商工具仍未迁移。参见[当前功能](FEATURES.md)和[完整替换清单](PARITY.md)。
+
+## 命令行
 
 ```sh
-./steamdeck-toolbox --inspect system
-./steamdeck-toolbox --inspect flatpak --en
-./steamdeck-toolbox --inspect caches
-./steamdeck-toolbox --inspect manage
-./steamdeck-toolbox --inspect advanced
-./steamdeck-toolbox --inspect gaming
+./steamos-toolbox --inspect system
+./steamos-toolbox --inspect flatpak --en
+./steamos-toolbox --inspect caches
+./steamos-toolbox --inspect manage
+./steamos-toolbox --inspect advanced
+./steamos-toolbox --inspect gaming
 
-# 默认只给出计划。加 --apply 才执行。
-./steamdeck-toolbox --action install org.mozilla.firefox
-./steamdeck-toolbox --action ge-install latest
-./steamdeck-toolbox --action game-install epic
-./steamdeck-toolbox --action flathub-mirror official
-./steamdeck-toolbox --action zram-export balanced
-./steamdeck-toolbox --action ntfs-draft 0123456789ABCDEF
-./steamdeck-toolbox --action ntfs-rollback ntfs-EXAMPLE
-./steamdeck-toolbox --action clover-backup /esp
-./steamdeck-toolbox --action clover-rehearse clover-EXAMPLE
-./steamdeck-toolbox --action shader-backup 'APPID@/absolute/path/to/steamapps'
+# 默认只预览；确认目标后加 --apply 才执行。
+./steamos-toolbox --action install org.mozilla.firefox
+./steamos-toolbox --action flathub-mirror official
+./steamos-toolbox --action ge-install latest
+./steamos-toolbox --action shader-backup 'APPID@/absolute/path/to/steamapps'
+./steamos-toolbox --action zram-export balanced
+./steamos-toolbox --action ntfs-draft 0123456789ABCDEF
+./steamos-toolbox --action ntfs-rollback ntfs-EXAMPLE
+./steamos-toolbox --action clover-backup /esp
+./steamos-toolbox --action clover-rehearse clover-EXAMPLE
 ```
 
-Flatpak 操作可用 `--user` 或 `--system` 指定范围。GE-Proton 在下载及解包阶段可请求取消，只有到提交点才让 Steam 看到新目录。
+Flatpak 操作默认当前用户，可显式传 `--user` 或 `--system`。退回流程必须先确认目标和影响；应用不会以 root 身份启动。高级草稿放在 `~/.steamos-toolbox-drafts`，不改 `/etc`、活动 Swap、EFI 或 NVRAM。NTFS 私有备份可能包含机器的挂载参数，请勿公开分享。
 
-ZRAM 草稿导出到当前用户的 `~/.steamos-toolbox-drafts`，不会覆盖同名文件，也不会写入 `/etc` 或启动/关闭 Swap。如不要草稿，删除该文件即可。格式沿用 [zram-generator 配置手册](https://github.com/systemd/zram-generator/blob/main/man/zram-generator.conf.md)。
+## 开发与验证
 
-NTFS 草稿使用 `lsblk` 只读识别分区（缺少时不影响其他功能），拒绝已挂载、重复 UUID 和已在 fstab 登记的目标。导出包含 fstab 私有副本，可能包含设备路径或挂载参数，不要公开分享。不会启动挂载或写入 `/etc`。参考 [Linux NTFS3 文档](https://docs.kernel.org/filesystems/ntfs3.html) 与 [systemd.mount](https://www.freedesktop.org/software/systemd/man/latest/systemd.mount.html)。
-
-Clover 仅备份 `config.plist` 和 `CLOVERX64.efi`，只复制到私有用户目录。恢复演练在另一个目录重建并校验两个文件，不是完整 EFI 备份，不覆盖引导文件或改 EFI 启动顺序。参考 [Steam Deck Clover 上游项目](https://github.com/ryanrudolfoba/SteamDeck-Clover-dualboot)。
-
-## 开发
-
-Ubuntu 22.04 CI 使用 Rust stable 和 `libfontconfig1-dev` 构建，并以系统 XKB 和字体库验证 X11 启动；运行时不需要编译工具。项目保留木兰宽松许可证第 2 版；Slint 按随附的免版税桌面许可使用，About 页面有归属标识。
+Ubuntu 22.04 CI 构建 Linux x86_64 包，执行 Rust 测试和 X11 窗口启动检查。它不能代表所有 SteamOS 设备均已实测。新增模块按[兼容性规则](COMPATIBILITY.md)和[跨设备验收清单](TEST-PLAN.md)验证。
 
 ```sh
 cargo fmt --check
@@ -60,4 +60,4 @@ cargo test --locked --release
 cargo build --locked --release
 ```
 
-参考：[Flatpak 命令文档](https://docs.flatpak.org/en/latest/flatpak-command-reference.html) · [GE-Proton 源项目](https://github.com/GloriousEggroll/proton-ge-custom)。
+项目使用木兰宽松许可证第 2 版；Slint 按随附的免版税桌面许可使用，归属信息可在应用的关于页查看。
