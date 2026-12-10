@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.52`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.53`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -25,7 +25,7 @@
 | 高级维护 | 只读诊断 UEFI、NTFS、Swap 和 ZRAM；导出 ZRAM 草稿；在私有目录演练 NTFS 配置和 Clover 目录备份与恢复演练 |
 | 界面 | 中英文、深浅色、偏好记忆 |
 
-是否能使用某项功能，取决于本机实际安装、权限和硬件。系统引导写入、NTFS 修复、Swap 文件和持久 ZRAM 配置写入、Decky root 版、旧服务迁移和部分厂商工具仍未迁移。参见[当前功能](FEATURES.md)和[完整替换清单](PARITY.md)。
+是否能使用某项功能，取决于本机实际安装、权限和硬件。已实现的引导和内存写入操作仍需按条件使用并做实机验收。NTFS 修复、Decky root 版、旧服务迁移、正式签名发布及部分厂商工具仍未迁移。参见[当前功能](FEATURES.md)和[完整替换清单](PARITY.md)。
 
 ## 命令行
 
@@ -206,3 +206,19 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 只有加 `--apply` 才会写入。要求当前 UEFI 明确报告 Secure Boot 已关闭、标准 VFAT 根挂载已可写、目标没有 `EFI/CLOVER`。不会替你关闭 Secure Boot、覆盖现有安装、写入回退文件、创建启动项或改变启动顺序。
 
 同一次启动和挂载中，可用 `steamos-toolbox --action clover-install-rollback '/esp|clover-install-编号' --apply` 撤销此操作。只撤销与记录完全一致的安装；文件一旦被外部修改，不自动移除，也不会删除其他引导文件。此操作不等同于已能从实际机器启动 Clover。
+
+
+### 离线验证发布包
+
+`./steamos-toolbox --verify-release ARCHIVE MANIFEST SIGNATURE --public-key HEX` 使用你从独立可信渠道取得的原始 Ed25519 公钥（32 字节，64 个小写十六进制字符）验证签名，并核对压缩包的文件名、大小和 SHA-256。不要信任与待验包同时下载、但未经独立验证的公钥。成功只说明文件与所提供公钥签名的清单一致；不会解压、运行、安装或自动更新。项目目前尚未设置正式发布签名公钥，CI 的临时密钥不作为项目发布信任来源。
+
+清单格式为下列六行（ASCII，每行一个 LF，包括末行；SHA-256 为 64 个小写十六进制字符）。签名文件是对清单原字节的 64 字节原始 Ed25519 签名：
+
+```text
+SteamOS Toolbox release manifest v1
+target=linux-x86_64
+version=0.2.0-beta.53
+archive=steamos-toolbox-0.2.0-beta.53-linux-x86_64.tar.gz
+size=<压缩包的精确字节数>
+sha256=<压缩包的 SHA-256>
+```

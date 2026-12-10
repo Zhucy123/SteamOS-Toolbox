@@ -25,6 +25,7 @@ pub mod ntfs_persistent;
 pub mod ntfs_session;
 pub mod preferences;
 pub mod proton;
+pub mod release_verify;
 mod safe_fs;
 pub mod shortcuts;
 pub mod swap_system;
