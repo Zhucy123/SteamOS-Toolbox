@@ -244,6 +244,20 @@ export component Toolbox inherits Window {
                     clicked => { root.preview(74 + watt-action.current-index, false, ""); }
                 }
             }
+            HorizontalLayout {
+                spacing: 8px;
+                krdc-action := ComboBox {
+                    horizontal-stretch: 1;
+                    enabled: !root.busy && !root.confirming;
+                    model: root.english ? ["Install KRDC client", "Open KRDC client", "Remove KRDC client"]
+                                         : ["安装 KRDC 客户端", "打开 KRDC 客户端", "卸载 KRDC 客户端"];
+                }
+                Button {
+                    text: root.english ? "Preview" : "预览";
+                    enabled: !root.busy && !root.confirming;
+                    clicked => { root.preview(88 + krdc-action.current-index, false, ""); }
+                }
+            }
             if operation.current-index == 4 || operation.current-index == 5 : HorizontalLayout {
                 spacing: 8px;
                 proton-family := ComboBox {

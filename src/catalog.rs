@@ -32,6 +32,11 @@ pub const APPS: &[(&str, &str, &str)] = &[
     ("Inkscape", "Inkscape", "org.inkscape.Inkscape"),
     ("Audacity", "Audacity", "org.audacityteam.Audacity"),
     ("Blender", "Blender", "org.blender.Blender"),
+    (
+        "KRDC 远程桌面客户端",
+        "KRDC Remote Desktop Client",
+        crate::remote_desktop::APP_ID,
+    ),
     ("RustDesk", "RustDesk", "com.rustdesk.RustDesk"),
     ("Remmina", "Remmina", "org.remmina.Remmina"),
     ("Lutris", "Lutris", "net.lutris.Lutris"),

@@ -1698,3 +1698,123 @@ fn clover_tree_replacement_and_rollback_preview_are_explicit() {
     }
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn krdc_never_uses_system_scope_external_hosts_or_untrusted_sources() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let program = home.path().join("flatpak");
+    let calls = home.path().join("flatpak-calls");
+    fs::write(
+        &program,
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/flatpak-calls"
+case "$2" in
+  remotes) printf 'flathub\t%s\t%s\n' "$REMOTE_URL" "$REMOTE_OPTIONS" ;;
+  remote-info) printf '%s\n' "$PACKAGE_REF" ;;
+  info) printf '%s\n' "$ORIGIN" ;;
+  install|run|uninstall) ;;
+  *) exit 9 ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    const EXACT: &str = "app/org.kde.krdc/x86_64/stable";
+    const OFFICIAL: &str = "https://dl.flathub.org/repo/";
+    let run = |args: &[&str], remote: &str, options: &str, reference: &str, origin: &str| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("PATH", home.path())
+            .env("HOME", home.path())
+            .env("DISPLAY", ":KRDC-test")
+            .env("REMOTE_URL", remote)
+            .env("REMOTE_OPTIONS", options)
+            .env("PACKAGE_REF", reference)
+            .env("ORIGIN", origin)
+            .output()
+            .unwrap()
+    };
+    let good = |args: &[&str]| run(args, OFFICIAL, "", EXACT, "flathub");
+    assert!(good(&["--action", "krdc-install"]).status.success());
+    assert!(!calls.exists());
+    for forbidden in [
+        vec!["--action", "krdc-install", "--system", "--apply"],
+        vec![
+            "--action",
+            "krdc-remove",
+            "unrelated.Desktop.App",
+            "--apply",
+        ],
+        vec!["--action", "krdc-launch", "rdp://other-machine", "--apply"],
+    ] {
+        assert!(!good(&forbidden).status.success());
+    }
+    assert!(!calls.exists());
+    let install = &["--action", "krdc-install", "--apply"];
+    assert!(
+        !run(
+            install,
+            "https://alternate.invalid/repo",
+            "",
+            EXACT,
+            "flathub"
+        )
+        .status
+        .success()
+    );
+    assert!(
+        !run(install, OFFICIAL, "no-gpg-verify", EXACT, "flathub")
+            .status
+            .success()
+    );
+    assert!(
+        !run(
+            install,
+            OFFICIAL,
+            "",
+            "app/org.kde.krdc/x86_64/beta",
+            "flathub"
+        )
+        .status
+        .success()
+    );
+    assert!(
+        !fs::read_to_string(&calls)
+            .unwrap()
+            .contains("--user install ")
+    );
+    let launch = &["--action", "krdc-launch", "--apply"];
+    assert!(
+        !run(launch, OFFICIAL, "", EXACT, "another-origin")
+            .status
+            .success()
+    );
+    assert!(!fs::read_to_string(&calls).unwrap().contains("--user run "));
+    fs::remove_file(&calls).unwrap();
+    for args in [install, launch, &["--action", "krdc-remove", "--apply"]] {
+        let result = good(args);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    let logs = fs::read_to_string(&calls).unwrap();
+    let mutations: Vec<_> = logs
+        .lines()
+        .filter(|line| {
+            [" install ", " run ", " uninstall "]
+                .iter()
+                .any(|token| line.contains(token))
+        })
+        .collect();
+    assert_eq!(
+        mutations,
+        [
+            "--user install --noninteractive flathub app/org.kde.krdc/x86_64/stable",
+            "--user run app/org.kde.krdc/x86_64/stable",
+            "--user uninstall --noninteractive app/org.kde.krdc/x86_64/stable",
+        ]
+    );
+}
