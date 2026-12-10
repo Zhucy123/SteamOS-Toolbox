@@ -1,0 +1,423 @@
+//! First-time file-only Clover installation. Never installs fallback boot
+//! files, changes a firmware variable, replaces an existing entry, or reboots.
+use super::{Request, drafts, file, private, release, snapshot};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    },
+    path::{Path, PathBuf},
+};
+
+const LOADER: &str = "CLOVERX64.efi";
+const CONFIG: &str = "config.plist";
+const MARKER: &str = "toolbox-install-id.txt";
+const RECEIPT: &str = "install-v1.json";
+const SECURE_BOOT: &str = "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+
+#[derive(Clone, Debug)]
+pub enum Operation {
+    Install {
+        mount: &'static str,
+        release: String,
+        backup: String,
+    },
+    Rollback {
+        mount: &'static str,
+        receipt: String,
+    },
+}
+
+fn local_id(value: &str, prefix: &str) -> Result<String, &'static str> {
+    value
+        .strip_prefix(prefix)
+        .filter(|s| (5..=24).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric()))
+        .map(|_| value.to_owned())
+        .ok_or("Use the exact Toolbox folder name, not an arbitrary path.")
+}
+
+impl Operation {
+    pub(super) fn parse(op: &str, target: &str) -> Result<Self, &'static str> {
+        let args = target.split('|').collect::<Vec<_>>();
+        match (op, args.as_slice()) {
+            ("clover-install-new", [mount, release, backup]) => Ok(Self::Install {
+                mount: Request::standard(mount)?,
+                release: local_id(release, "clover-release-")?,
+                backup: local_id(backup, "esp-files-")?,
+            }),
+            ("clover-install-rollback", [mount, receipt]) => Ok(Self::Rollback {
+                mount: Request::standard(mount)?,
+                receipt: local_id(receipt, "clover-install-")?,
+            }),
+            _ => Err(
+                "Use /esp|clover-release-ID|esp-files-ID, or /esp|clover-install-ID for rollback.",
+            ),
+        }
+    }
+    pub(super) fn describe(&self, en: bool) -> String {
+        match (self, en) {
+            (Self::Install { mount, .. }, true) => format!(
+                "Install only the verified Clover loader and minimum config into a new EFI/CLOVER directory at {mount}. Requires a matching whole-ESP backup, writable VFAT, and Secure Boot reported off. No fallback loader or boot order changes."
+            ),
+            (Self::Install { mount, .. }, false) => format!(
+                "在 {mount} 新建 EFI/CLOVER，仅写入已校验的引导文件和配置。需要完整备份、可写分区及关闭安全启动。不会覆盖已有文件或修改启动顺序。"
+            ),
+            (Self::Rollback { mount, .. }, true) => format!(
+                "Remove only this exact Toolbox Clover installation at {mount} on the same boot and mount. Refuses changed files. Does not modify boot entries or other loaders."
+            ),
+            (Self::Rollback { mount, .. }, false) => format!(
+                "只撤销本次启动和挂载中在 {mount} 进行的文件安装。拒绝改动过的文件。不修改启动项或其他引导文件。"
+            ),
+        }
+    }
+    pub(super) fn run(&self, home: &Path, uid: u32) -> io::Result<PathBuf> {
+        let mount = match self {
+            Self::Install { mount, .. } | Self::Rollback { mount, .. } => Path::new(mount),
+        };
+        let esp = snapshot::esp_root(mount)?;
+        require_writable(&esp)?;
+        let efi = snapshot::named_dir(&esp, "EFI")?;
+        if unsafe { libc::flock(efi.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err(io::Error::other("Another Toolbox EFI operation is active."));
+        }
+        let identity = identity(mount, &esp)?;
+        let root = drafts(home, uid)?;
+        if esp.metadata()?.dev() == fs::metadata(&root)?.dev() {
+            return Err(io::Error::other(
+                "Clover data and its recovery record must be stored outside the EFI partition.",
+            ));
+        }
+        match self {
+            Self::Install {
+                release, backup, ..
+            } => {
+                secure_boot_off()?;
+                install(mount, &esp, &efi, &root, uid, release, backup, identity)
+            }
+            Self::Rollback { receipt, .. } => undo(&efi, &root.join(receipt), uid, identity),
+        }
+    }
+}
+
+fn invalid() -> io::Error {
+    io::Error::other(
+        "Clover files or the exact installation record changed; no existing Clover tree was removed.",
+    )
+}
+
+fn read_small(path: &Path, max: usize) -> io::Result<Vec<u8>> {
+    let f = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)?;
+    if !f.metadata()?.is_file() {
+        return Err(invalid());
+    }
+    let mut result = Vec::new();
+    f.take(max as u64 + 1).read_to_end(&mut result)?;
+    if result.len() > max {
+        return Err(invalid());
+    }
+    Ok(result)
+}
+
+fn secure_boot_off() -> io::Result<()> {
+    let dir = Path::new("/sys/firmware/efi/efivars");
+    let gate = || {
+        io::Error::other(
+            "Install only when the running UEFI system reports Secure Boot off. Toolbox never changes it.",
+        )
+    };
+    let f = snapshot::open_dir(dir).map_err(|_| gate())?;
+    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    if unsafe { libc::fstatfs(f.as_raw_fd(), stat.as_mut_ptr()) } != 0
+        || unsafe { stat.assume_init() }.f_type as u64 != 0xde5e81e4
+    {
+        return Err(gate());
+    }
+    let data = read_small(&snapshot::fd_path(&f).join(SECURE_BOOT), 5).map_err(|_| gate())?;
+    if !disabled_flag(&data) {
+        return Err(gate());
+    }
+    Ok(())
+}
+
+fn disabled_flag(data: &[u8]) -> bool {
+    data.len() == 5 && data[4] == 0 && u32::from_le_bytes(data[..4].try_into().unwrap()) & 6 == 6
+}
+
+fn require_writable(esp: &File) -> io::Result<()> {
+    let mut b = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    if unsafe { libc::fstatvfs(esp.as_raw_fd(), b.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { b.assume_init() }.f_flag & libc::ST_RDONLY != 0 {
+        return Err(io::Error::other(
+            "This EFI mount is read-only. Toolbox does not remount it.",
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Identity {
+    mount: PathBuf,
+    device: u64,
+    mount_id: u64,
+    boot: String,
+}
+fn identity(mount: &Path, esp: &File) -> io::Result<Identity> {
+    let id = fs::read_to_string(format!("/proc/self/fdinfo/{}", esp.as_raw_fd()))?
+        .lines()
+        .find_map(|l| l.strip_prefix("mnt_id:")?.trim().parse().ok())
+        .ok_or_else(invalid)?;
+    let boot = std::str::from_utf8(&read_small(
+        Path::new("/proc/sys/kernel/random/boot_id"),
+        64,
+    )?)
+    .map_err(io::Error::other)?
+    .trim()
+    .to_owned();
+    if boot.len() != 36 || !boot.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
+        return Err(invalid());
+    }
+    Ok(Identity {
+        mount: mount.to_owned(),
+        device: esp.metadata()?.dev(),
+        mount_id: id,
+        boot,
+    })
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    id: String,
+    identity: Identity,
+    release: String,
+    backup: String,
+}
+
+fn install(
+    mount: &Path,
+    esp: &File,
+    efi: &File,
+    root: &Path,
+    uid: u32,
+    slot: &str,
+    backup: &str,
+    binding: Identity,
+) -> io::Result<PathBuf> {
+    let efi_path = snapshot::fd_path(efi);
+    match fs::symlink_metadata(efi_path.join("CLOVER")) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e),
+        Ok(_) => {
+            return Err(io::Error::other(
+                "EFI/CLOVER already exists and will not be overwritten.",
+            ));
+        }
+    }
+    let loader = release::verified_private_loader(&root.join(slot), uid)?;
+    snapshot::esp_verify(mount, &root.join(backup), uid)?;
+    if identity(mount, esp)? != binding || identity(mount, &snapshot::esp_root(mount)?)? != binding
+    {
+        return Err(invalid());
+    }
+    let note = tempfile::Builder::new()
+        .prefix(".clover-install-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(root)?;
+    let id = note
+        .path()
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix('.'))
+        .ok_or_else(invalid)?
+        .to_owned();
+    let record = Receipt {
+        id,
+        identity: binding,
+        release: slot.into(),
+        backup: backup.into(),
+    };
+    file(
+        note.path(),
+        RECEIPT,
+        &serde_json::to_vec(&record).map_err(io::Error::other)?,
+    )?;
+    snapshot::open_dir(note.path())?.sync_all()?;
+    // Publish recovery information before materializing the new tree so an
+    // interruption after activation never loses the exact rollback identity.
+    let note = snapshot::publish(note, root)?;
+    let work = tempfile::Builder::new()
+        .prefix(".toolbox-clover-build-")
+        .tempdir_in(&efi_path)?;
+    for (name, bytes) in [
+        (LOADER, loader.as_slice()),
+        (CONFIG, release::VM_CONFIG),
+        (MARKER, record.id.as_bytes()),
+    ] {
+        let mut out = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(work.path().join(name))?;
+        out.write_all(bytes)?;
+        out.sync_all()?;
+    }
+    check_tree(&snapshot::open_dir(work.path())?, &record.id)?;
+    snapshot::open_dir(work.path())?.sync_all()?;
+    if identity(mount, &snapshot::esp_root(mount)?)? != record.identity || !same_efi(mount, efi)? {
+        return Err(invalid());
+    }
+    crate::safe_fs::rename_new(work.path(), &efi_path.join("CLOVER"))?;
+    efi.sync_all().map_err(|e| {
+        io::Error::other(format!(
+            "Clover was placed, but sync failed: {e}. Recovery record: {}",
+            note.display()
+        ))
+    })?;
+    Ok(note)
+}
+
+fn same_efi(mount: &Path, pinned: &File) -> io::Result<bool> {
+    let esp = snapshot::esp_root(mount)?;
+    let now = snapshot::named_dir(&esp, "EFI")?.metadata()?;
+    let prior = pinned.metadata()?;
+    Ok((now.dev(), now.ino()) == (prior.dev(), prior.ino()))
+}
+
+fn check_tree(tree: &File, id: &str) -> io::Result<()> {
+    let mut names = fs::read_dir(snapshot::fd_path(tree))?
+        .map(|r| r.map(|e| e.file_name()))
+        .take(4)
+        .collect::<io::Result<Vec<_>>>()?;
+    names.sort_unstable();
+    if names != [LOADER, CONFIG, MARKER] {
+        return Err(invalid());
+    }
+    let bytes = snapshot::bounded(tree, std::ffi::OsStr::new(LOADER), release::LOADER_LEN)?;
+    if !release::official_loader(&bytes)
+        || snapshot::bounded(tree, std::ffi::OsStr::new(CONFIG), 1024)? != release::VM_CONFIG
+        || snapshot::bounded(tree, std::ffi::OsStr::new(MARKER), 64)? != id.as_bytes()
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn undo(efi: &File, note: &Path, uid: u32, current: Identity) -> io::Result<PathBuf> {
+    private(note, uid, 0o077)?;
+    let handle = snapshot::open_dir(note)?;
+    let b = snapshot::bounded(&handle, std::ffi::OsStr::new(RECEIPT), 4096)?;
+    let record: Receipt = serde_json::from_slice(&b).map_err(io::Error::other)?;
+    if record.identity != current || note.file_name() != Some(std::ffi::OsStr::new(&record.id)) {
+        return Err(invalid());
+    }
+    local_id(&record.id, "clover-install-").map_err(io::Error::other)?;
+    if !same_efi(&current.mount, efi)? {
+        return Err(invalid());
+    }
+    let base = snapshot::fd_path(efi);
+    let src = snapshot::named_dir(efi, "CLOVER")?;
+    check_tree(&src, &record.id)?;
+    let candidate = base.join(format!(".{}-rollback", record.id));
+    crate::safe_fs::rename_new(&base.join("CLOVER"), &candidate)?;
+    let parked = snapshot::open_dir(&candidate)?;
+    if check_tree(&parked, &record.id).is_err() {
+        crate::safe_fs::rename_new(&candidate, &base.join("CLOVER"))?;
+        return Err(invalid());
+    }
+    let path = snapshot::fd_path(&parked);
+    for name in [LOADER, CONFIG, MARKER] {
+        fs::remove_file(path.join(name)).map_err(|e| {
+            io::Error::other(format!(
+                "Clover was disabled, but cleanup of its parked files failed: {e}"
+            ))
+        })?;
+    }
+    parked.sync_all()?;
+    fs::remove_dir(candidate)?;
+    efi.sync_all()?;
+    Ok(note.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn secure_boot_gate_needs_an_explicit_currently_disabled_value() {
+        assert!(disabled_flag(&[7, 0, 0, 0, 0]));
+        assert!(!disabled_flag(&[7, 0, 0, 0, 1]));
+        assert!(!disabled_flag(&[0, 0, 0, 0, 0]));
+        assert!(!disabled_flag(&[7, 0, 0, 0]));
+        assert!(!disabled_flag(&[7, 0, 0, 0, 0, 0]));
+        assert!(
+            Operation::parse(
+                "clover-install-new",
+                "/tmp/efi|clover-release-abcdef|esp-files-abcdef"
+            )
+            .is_err()
+        );
+        assert!(
+            Operation::parse("clover-install-rollback", "/esp|clover-install-../../etc").is_err()
+        );
+    }
+
+    #[test]
+    #[ignore = "uses a disposable CI VFAT loop image and genuine official archive"]
+    fn real_vfat_first_install_and_exact_rollback() {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        let home = PathBuf::from(std::env::var_os("TOOLBOX_TEST_CLOVER_HOME").unwrap());
+        let archive = PathBuf::from(std::env::var_os("TOOLBOX_TEST_CLOVER_ZIP").unwrap());
+        assert!(home.starts_with(PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap())));
+        let uid = unsafe { libc::geteuid() };
+        assert_ne!(uid, 0);
+        let mount = Path::new("/esp");
+        let esp = snapshot::esp_root(mount).unwrap();
+        let efi = snapshot::named_dir(&esp, "EFI").unwrap();
+        assert_eq!(
+            fs::read(mount.join("EFI/SteamOS/steam.efi")).unwrap(),
+            b"disposable first-install fixture\n"
+        );
+        assert!(!mount.join("EFI/BOOT").exists());
+        let data = drafts(&home, uid).unwrap();
+        let release_path = release::Release::Stage(archive).run(&home, uid).unwrap();
+        let release_id = release_path.file_name().unwrap().to_str().unwrap();
+        let backup = snapshot::esp_backup(mount, &home, uid).unwrap();
+        let backup_id = backup.file_name().unwrap().to_str().unwrap();
+        let current = || identity(mount, &esp).unwrap();
+        let run = || {
+            install(
+                mount,
+                &esp,
+                &efi,
+                &data,
+                uid,
+                release_id,
+                backup_id,
+                current(),
+            )
+        };
+        fs::write(mount.join("unexpected"), b"changed baseline").unwrap();
+        assert!(run().is_err());
+        fs::remove_file(mount.join("unexpected")).unwrap();
+        let receipt = run().unwrap();
+        assert!(run().is_err());
+        let installed = mount.join("EFI/CLOVER");
+        assert!(installed.join(LOADER).is_file());
+        assert!(!mount.join("EFI/BOOT").exists());
+        fs::write(installed.join(CONFIG), b"unrelated edit").unwrap();
+        assert!(undo(&efi, &receipt, uid, current()).is_err());
+        assert_eq!(fs::read(installed.join(CONFIG)).unwrap(), b"unrelated edit");
+        fs::write(installed.join(CONFIG), release::VM_CONFIG).unwrap();
+        undo(&efi, &receipt, uid, current()).unwrap();
+        assert!(!installed.exists());
+        snapshot::esp_verify(mount, &backup, uid).unwrap();
+    }
+}

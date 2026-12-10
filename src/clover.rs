@@ -1,4 +1,5 @@
 //! Snapshot Clover from a standard mounted VFAT path, never writing boot state.
+mod install;
 mod live;
 mod release;
 mod snapshot;
@@ -427,6 +428,7 @@ pub enum Request {
     Settings(Settings),
     Live(live::Change),
     Release(release::Release),
+    Install(install::Operation),
 }
 
 impl Request {
@@ -446,6 +448,9 @@ impl Request {
 
     pub fn parse(op: &str, target: &str) -> Result<Self, &'static str> {
         match op {
+            "clover-install-new" | "clover-install-rollback" => {
+                install::Operation::parse(op, target).map(Self::Install)
+            }
             "clover-backup" => Self::standard(target).map(Self::Backup),
             "clover-release-stage" | "clover-release-verify" | "clover-release-rehearse" => {
                 release::Release::parse(op, target).map(Self::Release)
@@ -487,6 +492,7 @@ impl Request {
             (Self::EspVerify(m, id), false) => {
                 format!("校验 {m} 的全部文件和目录是否与 {id} 一致。不写入 EFI 或修改启动设置。")
             }
+            (Self::Install(operation), en) => operation.describe(en),
             (Self::Release(release), en) => release.describe(en),
             (Self::Live(change), en) => change.describe(en),
             (Self::Settings(config), true) => format!(
@@ -533,6 +539,7 @@ impl Request {
             Self::Settings(settings) => settings.export(&home, uid),
             Self::Live(change) => change.run(&home, uid),
             Self::Release(release) => release.run(&home, uid),
+            Self::Install(operation) => operation.run(&home, uid),
             Self::Rehearse(id) => rehearse_copy(&drafts(&home, uid)?.join(id), &home, uid),
         }
     }

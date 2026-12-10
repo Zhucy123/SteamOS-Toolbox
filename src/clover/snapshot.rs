@@ -353,7 +353,7 @@ fn mount_matches(text: &str, id: u64, mount: &Path) -> bool {
     })
 }
 
-fn esp_root(mount: &Path) -> io::Result<File> {
+pub(super) fn esp_root(mount: &Path) -> io::Result<File> {
     let root = open_dir(mount)?;
     confirm_vfat(&root)?;
     let info = fs::read_to_string(format!("/proc/self/fdinfo/{}", root.as_raw_fd()))?;

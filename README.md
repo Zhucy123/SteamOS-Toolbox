@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.38`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.39`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 ## 运行
 
@@ -167,3 +167,11 @@ cargo build --locked --release
 ### Clover 虚拟机引导演练
 
 用 `steamos-toolbox --action clover-release-rehearse clover-release-编号 --apply` 从未改动的官方暂存文件生成私有 `clover-vm-…` 目录。里面只有用于虚拟介质的回退文件、Clover 引导文件、禁用自动启动的最小配置及发布记录，不需要主系统安装 QEMU。请只将此树用于独立虚拟机的临时磁盘，不要覆盖真实 EFI 分区；验证虚拟菜单也不等于能启动真实 SteamOS 或 Windows。
+
+### Clover 首次安装文件（CLI）
+
+在已验证的官方暂存和准确匹配当前 EFI 分区的文件备份就绪后，可预览
+`steamos-toolbox --action clover-install-new '/esp|clover-release-编号|esp-files-编号'`。
+只有加 `--apply` 才会写入。要求当前 UEFI 明确报告 Secure Boot 已关闭、标准 VFAT 根挂载已可写、目标没有 `EFI/CLOVER`。不会替你关闭 Secure Boot、覆盖现有安装、写入回退文件、创建启动项或改变启动顺序。
+
+同一次启动和挂载中，可用 `steamos-toolbox --action clover-install-rollback '/esp|clover-install-编号' --apply` 撤销此操作。只撤销与记录完全一致的安装；文件一旦被外部修改，不自动移除，也不会删除其他引导文件。此操作不等同于已能从实际机器启动 Clover。

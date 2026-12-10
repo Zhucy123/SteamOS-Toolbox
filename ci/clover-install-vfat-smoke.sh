@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# The opt-in Rust fixture runs only in a private namespace on a fresh loop file.
+set -euo pipefail
+[[ $# == 2 && -v GITHUB_ACTIONS && -v GITHUB_WORKSPACE && -v RUNNER_TEMP ]]
+[[ "$GITHUB_ACTIONS" == true && -n "$RUNNER_TEMP" && $(id -u) != 0 ]]
+binary=$(realpath "$1")
+[[ "$binary" == "$GITHUB_WORKSPACE"/target/debug/deps/steamdeck_toolbox-* ]]
+archive=$(realpath "$2")
+scratch=$(mktemp -d "$RUNNER_TEMP/clover-install-fixture.XXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+mkdir -m 700 "$scratch/home"
+cp "$archive" "$scratch/CLOVERX64.efi.zip"
+truncate -s 64M "$scratch/blank.img"
+mkfs.vfat -F 32 "$scratch/blank.img" >/dev/null
+sudo unshare --mount --propagation private bash -s -- "$scratch" "$binary" "$(id -un)" "$(id -u)" "$(id -g)" "$RUNNER_TEMP" <<'FIXTURE'
+set -euo pipefail
+d=$1
+binary=$2
+user=$3
+uid=$4
+gid=$5
+runner=$6
+[[ ! -e /esp && ! -L /esp && -f "$d/blank.img" && ! -L "$d/blank.img" ]]
+mkdir /esp
+cleanup() {
+  if mountpoint -q /esp; then umount /esp; fi
+  rmdir /esp
+}
+trap cleanup EXIT
+mount -i -t vfat -o loop,nodev,nosuid,noexec,uid="$uid",gid="$gid",umask=077,utf8=1 -- "$d/blank.img" /esp
+mkdir -p /esp/EFI/SteamOS
+printf 'disposable first-install fixture\n' > /esp/EFI/SteamOS/steam.efi
+runuser -u "$user" -- env "GITHUB_ACTIONS=true" "RUNNER_TEMP=$runner" \
+  "TOOLBOX_TEST_CLOVER_HOME=$d/home" "TOOLBOX_TEST_CLOVER_ZIP=$d/CLOVERX64.efi.zip" \
+  "$binary" clover::install::tests::real_vfat_first_install_and_exact_rollback --exact --ignored --nocapture
+test ! -e /esp/EFI/CLOVER && test ! -e /esp/EFI/BOOT
+test "$(find /esp -type f | wc -l)" = 1
+FIXTURE

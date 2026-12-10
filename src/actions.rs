@@ -187,6 +187,8 @@ impl Action {
             | "clover-release-stage"
             | "clover-release-verify"
             | "clover-release-rehearse"
+            | "clover-install-new"
+            | "clover-install-rollback"
             | "clover-settings-draft"
             | "clover-settings-apply"
             | "clover-settings-rollback"
@@ -202,6 +204,8 @@ impl Action {
             | "clover-release-stage"
             | "clover-release-verify"
             | "clover-release-rehearse"
+            | "clover-install-new"
+            | "clover-install-rollback"
             | "clover-settings-draft"
             | "clover-settings-apply"
             | "clover-settings-rollback" => {

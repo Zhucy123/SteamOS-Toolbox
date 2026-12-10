@@ -1299,3 +1299,35 @@ fn clover_release_previews_without_reading_an_archive() {
         .success()
     );
 }
+
+#[test]
+fn clover_install_and_rollback_preview_without_changing_boot_state() {
+    let tool = env!("CARGO_BIN_EXE_steamos-toolbox");
+    let run = |args: &[&str]| Command::new(tool).args(args).output().unwrap();
+    for (op, target) in [
+        (
+            "clover-install-new",
+            "/esp|clover-release-abc123|esp-files-abc123",
+        ),
+        ("clover-install-rollback", "/esp|clover-install-abc123"),
+    ] {
+        let out = run(&["--action", op, target]);
+        assert!(out.status.success());
+        assert!(String::from_utf8_lossy(&out.stdout).contains("No changes made."));
+        assert!(
+            !run(&["--action", op, target, "--system", "--apply"])
+                .status
+                .success()
+        );
+    }
+    assert!(
+        !run(&[
+            "--action",
+            "clover-install-new",
+            "/esp|clover-release-abc123|no-backup",
+            "--apply"
+        ])
+        .status
+        .success()
+    );
+}

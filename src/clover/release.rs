@@ -16,7 +16,7 @@ const ARCHIVE: &str = "CLOVERX64.efi.zip";
 const LOADER: &str = "CLOVERX64.efi";
 const RECEIPT: &str = "clover-release-v1.json";
 const ARCHIVE_LEN: u64 = 742_952;
-const LOADER_LEN: u64 = 1_569_920;
+pub(super) const LOADER_LEN: u64 = 1_569_920;
 const ZIP_SHA: &str = "9e3f8bd9c5cf2ec5d8bfdaf31ccf97c840153508ffb309e359844ae3513a82c0";
 const LOADER_SHA: &str = "62320b98e72ab7c22f75b2896cfe384894e7200fdefc6d901c154c5bd56e135d";
 const URL: &str =
@@ -148,6 +148,10 @@ fn pe(bytes: &[u8]) -> bool {
         && optional.get(68..70) == Some(b"\x0a\x00") // EFI application, not a driver
 }
 
+pub(super) fn official_loader(bytes: &[u8]) -> bool {
+    bytes.len() as u64 == LOADER_LEN && hex(bytes) == LOADER_SHA && pe(bytes)
+}
+
 fn verified_loader(archive: &[u8]) -> io::Result<Vec<u8>> {
     if archive.len() as u64 != ARCHIVE_LEN || hex(archive) != ZIP_SHA {
         return Err(invalid());
@@ -192,7 +196,7 @@ fn record() -> io::Result<Vec<u8>> {
     .map_err(io::Error::other)
 }
 
-fn verified_private_loader(path: &Path, uid: u32) -> io::Result<Vec<u8>> {
+pub(super) fn verified_private_loader(path: &Path, uid: u32) -> io::Result<Vec<u8>> {
     private(path, uid, 0o077)?;
     let dir = snapshot::open_dir(path)?;
     let base = snapshot::fd_path(&dir);
@@ -237,7 +241,7 @@ fn stage(archive: &[u8], home: &Path, uid: u32) -> io::Result<PathBuf> {
 }
 
 // The vendor documents -1 as a visible menu with automatic boot disabled.
-const VM_CONFIG: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?>
+pub(super) const VM_CONFIG: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
   <key>Boot</key>
