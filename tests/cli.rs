@@ -432,12 +432,26 @@ fn decky_user_service_never_installs_from_a_preview_or_via_system_scope() {
     assert!(preview.status.success());
     let text = String::from_utf8_lossy(&preview.stdout);
     assert!(text.contains("user service") && text.contains("CEF local debugging"));
+    for (action, expected) in [
+        ("decky-service-install", "CEF local debugging"),
+        ("decky-service-install-stopped", "without starting"),
+        ("decky-service-activate", "enable and start"),
+    ] {
+        let preview = call(&["--action", action]);
+        assert!(preview.status.success());
+        assert!(String::from_utf8_lossy(&preview.stdout).contains(expected));
+        assert!(
+            !call(&["--action", action, "--system", "--apply"])
+                .status
+                .success()
+        );
+        assert!(
+            !call(&["--action", action, "extra", "--apply"])
+                .status
+                .success()
+        );
+    }
     assert!(!home.path().join("homebrew").exists());
-    assert!(
-        !call(&["--action", "decky-service-install", "--system", "--apply"])
-            .status
-            .success()
-    );
 }
 
 #[test]

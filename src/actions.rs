@@ -248,6 +248,8 @@ impl Action {
                 Err("Only user-owned Decky installations are supported.")
             }
             "decky-service-install"
+            | "decky-service-install-stopped"
+            | "decky-service-activate"
             | "decky-service-remove"
             | "decky-service-start"
             | "decky-service-stop"
@@ -256,6 +258,8 @@ impl Action {
                 decky_service::Operation::parse(op).map(Self::DeckyService)
             }
             "decky-service-install"
+            | "decky-service-install-stopped"
+            | "decky-service-activate"
             | "decky-service-remove"
             | "decky-service-start"
             | "decky-service-stop" => {

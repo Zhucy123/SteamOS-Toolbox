@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.63`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.64`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -80,6 +80,8 @@
 ./steamos-toolbox --action lsfg-flatpak-install
 ./steamos-toolbox --action lsfg-flatpak-remove 25.08
 ./steamos-toolbox --action decky-service-install
+./steamos-toolbox --action decky-service-install-stopped
+./steamos-toolbox --action decky-service-activate
 ./steamos-toolbox --action decky-service-remove
 ./steamos-toolbox --action ubisoft-install
 ./steamos-toolbox --action epic-install
@@ -184,7 +186,7 @@ cargo build --locked --release
 
 升级或迁移前，可以先用 `--decky-state-backup --apply` 备份当前用户 `~/homebrew/settings` 与 `~/homebrew/data`，再用 `--decky-state-rehearse decky-state-ID --apply` 核验并复制到另一个私有目录。建议先退出 Decky，避免配置在复制时变化。工具箱不复制服务、插件目录和日志，不改现有数据、不改变权限、不接管 root 程序。若旧安装的目录归 root 所有或包含不安全条目，备份会停止；不要用 sudo 运行桌面程序。
 
-退役旧系统和用户服务后，若已安装并停止工具箱管理的 Decky 用户服务，可用 `--decky-state-restore decky-state-ID settings --apply`（或 `data`）把一类备份恢复到当前用户不存在的同名目录。不会合并或覆盖已有数据。需要撤销时用 `--decky-state-park decky-state-ID settings --apply`，只移回同一收据恢复且未改变的数据，放到私有备份中，不删除。工具不会替你停止、卸载或启动任何服务。若旧目录仍在，先使用恢复演练查看，不要强行覆盖。
+退役旧系统和用户服务后，用 `--action decky-service-install-stopped --apply` 安装未启动、未启用的工具箱 Decky 用户服务。若已安装并停止该服务，可用 `--decky-state-restore decky-state-ID settings --apply`（或 `data`）把一类备份恢复到当前用户不存在的同名目录。不会合并或覆盖已有数据。需要撤销时用 `--decky-state-park decky-state-ID settings --apply`，只移回同一收据恢复且未改变的数据，放到私有备份中，不删除。恢复和撤回命令不改变服务状态。恢复完成后，用 `--action decky-service-activate --apply` 验证此单元、启用并启动；若旧目录仍在，保留现有目录或用恢复演练查看，不要强行覆盖。两种安装都会为原生 Steam 创建本地调试标记，但迁移模式不会提前启动加载器。
 
 ### 原版 Decky 图形插件
 
@@ -221,8 +223,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.63
-archive=steamos-toolbox-0.2.0-beta.63-linux-x86_64.tar.gz
+version=0.2.0-beta.64
+archive=steamos-toolbox-0.2.0-beta.64-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```

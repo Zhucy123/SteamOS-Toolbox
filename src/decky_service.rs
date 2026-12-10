@@ -43,6 +43,8 @@ WantedBy=default.target
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
     Install,
+    InstallStopped,
+    Activate,
     Remove,
     Start,
     Stop,
@@ -52,6 +54,8 @@ impl Operation {
     pub fn parse(op: &str) -> Result<Self, &'static str> {
         match op {
             "decky-service-install" => Ok(Self::Install),
+            "decky-service-install-stopped" => Ok(Self::InstallStopped),
+            "decky-service-activate" => Ok(Self::Activate),
             "decky-service-remove" => Ok(Self::Remove),
             "decky-service-start" => Ok(Self::Start),
             "decky-service-stop" => Ok(Self::Stop),
@@ -64,6 +68,14 @@ impl Operation {
             Self::Install => (
                 "从官方稳定发布下载并校验 Decky，安装到当前用户的 systemd 服务。会为自己的原生 Steam 启用 CEF 本地调试，需要重启 Steam。不会安装 root 版或覆盖已有服务。",
                 "Install the verified official stable Decky loader as a user service. Enable CEF local debugging for your native Steam; restart Steam afterward. Do not install a root service or replace existing ones.",
+            ),
+            Self::InstallStopped => (
+                "校验并安装 Decky 用户服务，不启动、不启用开机启动，留出恢复备份的机会。会为当前用户的原生 Steam 创建 CEF 本地调试标记。",
+                "Install the verified Decky user service without starting it or enabling it at login. This allows restoring a backup first. Creates the native Steam CEF local debugging marker.",
+            ),
+            Self::Activate => (
+                "确认没有旧 Decky 服务后，启用并启动尚未启用的工具箱 Decky 用户服务。",
+                "After verifying no legacy Decky service exists, enable and start the disabled Toolbox-managed Decky user service.",
             ),
             Self::Remove => (
                 "移除本工具箱管理的 Decky 用户服务和加载器；保留插件和设置，只撤销此工具箱创建且未改动的调试标记。",
@@ -104,36 +116,65 @@ impl Operation {
             .unwrap_or_else(|| home.join(".config"));
         let paths = Paths::new(&home, &config, uid)?;
         match self {
-            Self::Install => {
+            Self::Install | Self::InstallStopped => {
                 let native = crate::proton::native_root().map_err(io::Error::other)?;
                 if !native.starts_with(&home) {
                     return Err(io::Error::other(
                         "Native Steam is outside the current home.",
                     ));
                 }
-                let service = state(false, "plugin_loader.service")?;
-                if service.loaded || state(true, "plugin_loader.service")?.loaded {
-                    return Err(io::Error::other(
-                        "Another Decky service exists. This installer will not replace it.",
-                    ));
-                }
-                paths.clean_install()?;
+                let check_clean = || -> io::Result<()> {
+                    if trusted_state(false, "plugin_loader.service")?.loaded
+                        || trusted_state(true, "plugin_loader.service")?.loaded
+                        || trusted_state(true, UNIT)?.loaded
+                    {
+                        return Err(io::Error::other(
+                            "Another Decky service exists. This installer will not replace it.",
+                        ));
+                    }
+                    paths.clean_install()
+                };
+                check_clean()?;
                 let (tag, digest, temp) = download()?;
+                check_clean()?;
+                let mode = if self == Self::InstallStopped {
+                    InstallMode::Stopped
+                } else {
+                    InstallMode::StartNow
+                };
                 install(
                     &paths,
                     &native.join(".cef-enable-remote-debugging"),
                     &tag,
                     &digest,
                     temp.as_file(),
-                    control,
+                    mode,
+                    |action| match action {
+                        "verify-staged" => check_migration_unit(&paths, true),
+                        _ => control(action),
+                    },
                 )
+            }
+            Self::Activate => {
+                check_migration_unit(&paths, true)?;
+                if let Err(error) = control("enable-start") {
+                    return match control("disable-stop") {
+                        Ok(()) => Err(io::Error::other(format!(
+                            "{error} The managed service was disabled and stopped; data was retained."
+                        ))),
+                        Err(rollback) => Err(io::Error::other(format!(
+                            "{error} Could not confirm a stopped service: {rollback}. Data was retained."
+                        ))),
+                    };
+                }
+                Ok(paths.unit)
             }
             Self::Remove => uninstall(&paths, control),
             Self::Start | Self::Stop => {
                 paths.receipt()?;
                 if self == Self::Start
-                    && (state(false, "plugin_loader.service")?.loaded
-                        || state(true, "plugin_loader.service")?.loaded)
+                    && (trusted_state(false, "plugin_loader.service")?.loaded
+                        || trusted_state(true, "plugin_loader.service")?.loaded)
                 {
                     return Err(io::Error::other("Another Decky service exists."));
                 }
@@ -325,12 +366,19 @@ fn write_new(path: &Path, mut reader: impl Read, mode: u32) -> io::Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InstallMode {
+    StartNow,
+    Stopped,
+}
+
 fn install(
     paths: &Paths,
     marker: &Path,
     tag: &str,
     digest: &str,
     source: impl Read,
+    mode: InstallMode,
     mut manager: impl FnMut(&str) -> io::Result<()>,
 ) -> io::Result<PathBuf> {
     paths.clean_install()?;
@@ -354,6 +402,7 @@ fn install(
     let mut made_marker = None;
     let mut unit_created = false;
     let mut manager_touched = false;
+    let mut start_attempted = false;
     let result = (|| {
         let mut bytes = Vec::new();
         source.take(MAX_BINARY + 1).read_to_end(&mut bytes)?;
@@ -379,11 +428,17 @@ fn install(
         unit_created = true;
         manager_touched = true;
         manager("daemon-reload")?;
-        manager("enable-start")?;
+        match mode {
+            InstallMode::StartNow => {
+                start_attempted = true;
+                manager("enable-start")?;
+            }
+            InstallMode::Stopped => manager("verify-staged")?,
+        }
         Ok(())
     })();
     if let Err(e) = result {
-        if manager_touched && manager("disable-stop").is_err() {
+        if start_attempted && manager("disable-stop").is_err() {
             return Err(io::Error::other(format!(
                 "{e} Service state is uncertain; retained the managed unit and files for safe removal."
             )));
@@ -542,13 +597,21 @@ pub(crate) struct UnitState {
     pub inactive: bool,
 }
 pub(crate) fn state(user: bool, unit: &str) -> io::Result<UnitState> {
+    state_at("systemctl", user, unit)
+}
+
+fn trusted_state(user: bool, unit: &str) -> io::Result<UnitState> {
+    state_at("/usr/bin/systemctl", user, unit)
+}
+
+fn state_at(executable: &str, user: bool, unit: &str) -> io::Result<UnitState> {
     let args = [
         "show",
         "--property=LoadState",
         "--property=ActiveState",
         unit,
     ];
-    let (ok, out) = systemctl(user, &args)?;
+    let (ok, out) = systemctl_at(executable, user, &args)?;
     let load = out.lines().find_map(|x| x.strip_prefix("LoadState="));
     let active = out.lines().find_map(|x| x.strip_prefix("ActiveState="));
     match load {
@@ -571,6 +634,10 @@ pub(crate) fn state_migration_ready(home: &Path, uid: u32) -> io::Result<()> {
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| home.join(".config"));
     let paths = Paths::new(home, &config, uid)?;
+    check_migration_unit(&paths, false)
+}
+
+fn check_migration_unit(paths: &Paths, require_disabled: bool) -> io::Result<()> {
     paths.receipt()?;
     let show = |user, name| {
         systemctl_at(
@@ -581,7 +648,7 @@ pub(crate) fn state_migration_ready(home: &Path, uid: u32) -> io::Result<()> {
                 "--no-pager",
                 "show",
                 "--all",
-                "--property=LoadState,ActiveState,FragmentPath,DropInPaths,NeedDaemonReload",
+                "--property=LoadState,ActiveState,FragmentPath,DropInPaths,NeedDaemonReload,UnitFileState",
                 name,
             ],
         )
@@ -615,6 +682,7 @@ pub(crate) fn state_migration_ready(home: &Path, uid: u32) -> io::Result<()> {
         )
         || !field(&managed, "DropInPaths", "")
         || !field(&managed, "NeedDaemonReload", "no")
+        || (require_disabled && !field(&managed, "UnitFileState", "disabled"))
     {
         return Err(io::Error::other(
             "An exact stopped Toolbox-managed Decky unit is required.",
@@ -648,7 +716,7 @@ fn control(action: &str) -> io::Result<()> {
 }
 
 fn systemctl(user: bool, args: &[&str]) -> io::Result<(bool, String)> {
-    systemctl_at("systemctl", user, args)
+    systemctl_at("/usr/bin/systemctl", user, args)
 }
 
 pub(crate) fn systemctl_at(
@@ -732,6 +800,7 @@ mod tests {
                 "v1.2.3",
                 &digest,
                 binary.as_slice(),
+                InstallMode::StartNow,
                 |act| {
                     calls.push(act.to_owned());
                     Ok(())
@@ -755,6 +824,43 @@ mod tests {
     }
 
     #[test]
+    fn staged_install_never_starts_and_leaves_data_for_migration() {
+        for verify_ok in [true, false] {
+            let (_home, paths, marker, binary, digest) = fixture();
+            let data = paths.home.join("homebrew/data");
+            fs::create_dir_all(&data).unwrap();
+            fs::write(data.join("existing"), b"keep").unwrap();
+            let mut calls = Vec::new();
+            let result = install(
+                &paths,
+                &marker,
+                "v1.2.3",
+                &digest,
+                binary.as_slice(),
+                InstallMode::Stopped,
+                |action| {
+                    calls.push(action.to_owned());
+                    if !verify_ok && action == "verify-staged" {
+                        Err(io::Error::other("Systemd did not verify a disabled unit."))
+                    } else {
+                        Ok(())
+                    }
+                },
+            );
+            assert_eq!(result.is_ok(), verify_ok);
+            assert_eq!(paths.receipt().is_ok(), verify_ok);
+            assert_eq!(marker.exists(), verify_ok);
+            let mut expected = vec!["daemon-reload", "verify-staged"];
+            if !verify_ok {
+                expected.push("daemon-reload");
+            }
+            assert_eq!(calls, expected);
+            assert_eq!(fs::read(data.join("existing")).unwrap(), b"keep");
+            assert!(!paths.home.join("homebrew/settings").exists());
+        }
+    }
+
+    #[test]
     fn rolls_back_failed_start_and_rejects_modified_unit_or_release_url() {
         let (_home, paths, marker, binary, digest) = fixture();
         let result = install(
@@ -763,6 +869,7 @@ mod tests {
             "v1.2.3",
             &digest,
             binary.as_slice(),
+            InstallMode::StartNow,
             |act| {
                 if act == "enable-start" {
                     Err(io::Error::other("start failed"))
@@ -779,6 +886,7 @@ mod tests {
             "v1.2.3",
             &digest,
             binary.as_slice(),
+            InstallMode::StartNow,
             |_| Ok(()),
         )
         .unwrap();
@@ -805,6 +913,7 @@ mod tests {
             "v1.2.3",
             &digest,
             binary.as_slice(),
+            InstallMode::StartNow,
             |act| {
                 if matches!(act, "enable-start" | "disable-stop") {
                     Err(io::Error::other("service state uncertain"))
