@@ -1331,3 +1331,20 @@ fn clover_install_and_rollback_preview_without_changing_boot_state() {
         .success()
     );
 }
+
+#[test]
+fn clover_inspection_reports_firmware_order_read_only_without_creating_state() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("unused-home");
+    let out = Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+        .args(["--inspect", "clover", "--en"])
+        .env("HOME", &home)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stdout)
+            .contains("UEFI boot order (read-only; bootability not verified)")
+    );
+    assert!(!home.exists());
+}

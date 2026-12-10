@@ -1,4 +1,5 @@
 //! Snapshot Clover from a standard mounted VFAT path, never writing boot state.
+pub mod firmware;
 mod install;
 mod live;
 mod release;

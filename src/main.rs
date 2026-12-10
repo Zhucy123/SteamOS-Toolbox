@@ -299,6 +299,56 @@ fn report(view: View) -> Report {
                 _ => out.line("未识别可访问的标准 VFAT 挂载点。也可使用已验证的 clover- 备份。", "No accessible standard VFAT mount. An existing verified clover- backup can also be used."),
             }
             out.line("可导出超时、默认卷和主题草稿。仅在可写的 EFI 上可预览应用和撤销；未确认不改动。", "Export a timeout, default volume and theme draft. Preview apply and rollback only on writable EFI. Nothing changes without confirmation.");
+            out.line(
+                "UEFI 启动顺序（只读；未验证能否启动）",
+                "UEFI boot order (read-only; bootability not verified)",
+            );
+            use clover::firmware::Loader;
+            match clover::firmware::inspect() {
+                Ok(inventory) => {
+                    let boot_id = |id: Option<u16>| {
+                        id.map_or_else(|| "-".into(), |id| format!("Boot{id:04X}"))
+                    };
+                    let current = boot_id(inventory.current);
+                    let next = boot_id(inventory.next);
+                    out.line(
+                        format!("本次启动：{current} · 一次性启动：{next}"),
+                        format!("Current boot: {current} · One-time boot: {next}"),
+                    );
+                    for (position, entry) in inventory.ordered.iter().enumerate() {
+                        let id = format!("{}. Boot{:04X}", position + 1, entry.id);
+                        match &entry.option {
+                            Some(info) => {
+                                let (loader_zh, loader_en) = match info.loader {
+                                    Loader::Clover => ("Clover", "Clover"),
+                                    Loader::Windows => ("Windows", "Windows"),
+                                    Loader::SteamOs => ("SteamOS", "SteamOS"),
+                                    Loader::Fallback => ("通用引导", "Fallback loader"),
+                                    Loader::Other => ("其他引导", "Other loader"),
+                                };
+                                let (state_zh, state_en) = if info.active {
+                                    ("启用", "active")
+                                } else {
+                                    ("停用", "inactive")
+                                };
+                                let part = info.partition_id.as_deref().unwrap_or("-");
+                                out.line(
+                                    format!("{id} · {loader_zh} · {state_zh} · PARTUUID {part}"),
+                                    format!("{id} · {loader_en} · {state_en} · PARTUUID {part}"),
+                                );
+                            }
+                            None => out.line(
+                                format!("{id} · 无法读取或识别"),
+                                format!("{id} · Unreadable or unsupported"),
+                            ),
+                        }
+                    }
+                }
+                Err(_) => out.line(
+                    "当前无法读取稳定的 UEFI 启动顺序；未改动固件。",
+                    "No stable UEFI boot order is readable; firmware was not changed.",
+                ),
+            }
         }
         View::Advanced => {
             let (zh, en) = match dualboot::inspect() {
