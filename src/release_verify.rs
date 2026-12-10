@@ -42,17 +42,52 @@ fn decimal(s: &str) -> Option<u64> {
         .flatten()
 }
 
-fn version(s: &str) -> bool {
-    let core = if let Some((core, beta)) = s.split_once("-beta.") {
-        if decimal(beta).is_none_or(|n| n == 0) {
-            return false;
-        }
-        core
-    } else {
-        s
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Version {
+    core: [u64; 3],
+    // On the same core version, stable follows every numbered beta.
+    phase: Phase,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Phase {
+    Beta(u64),
+    Stable,
+}
+
+fn parse_version(s: &str) -> Option<Version> {
+    let (core, phase) = match s.split_once("-beta.") {
+        Some((core, beta)) => (core, Phase::Beta(decimal(beta).filter(|n| *n != 0)?)),
+        None => (s, Phase::Stable),
     };
-    let parts: Vec<_> = core.split('.').collect();
-    parts.len() == 3 && parts.iter().all(|p| decimal(p).is_some())
+    let mut parts = core.split('.');
+    let core = [
+        decimal(parts.next()?)?,
+        decimal(parts.next()?)?,
+        decimal(parts.next()?)?,
+    ];
+    parts.next().is_none().then_some(Version { core, phase })
+}
+
+fn version(s: &str) -> bool {
+    parse_version(s).is_some()
+}
+
+fn require_upgrade(current: &str, candidate: &str) -> io::Result<()> {
+    let baseline = parse_version(current).ok_or_else(|| invalid("Unsupported current version."))?;
+    let candidate =
+        parse_version(candidate).ok_or_else(|| invalid("Unsupported update version."))?;
+    if baseline.phase == Phase::Stable && candidate.phase != Phase::Stable {
+        return Err(invalid(
+            "A stable installation does not accept beta updates.",
+        ));
+    }
+    if candidate <= baseline {
+        return Err(invalid(
+            "The signed update must be newer than the supplied signed current release.",
+        ));
+    }
+    Ok(())
 }
 
 struct Manifest<'a> {
@@ -312,6 +347,29 @@ pub fn select(
     key: &str,
     directory: &Path,
 ) -> io::Result<Verified> {
+    select_inner(incoming, current, key, directory, false, true)
+}
+
+/// Compare two authenticated packages under one explicit public key against
+/// the selected desktop, then optionally install the newer desktop atomically.
+pub fn upgrade(
+    incoming: SignedRelease<'_>,
+    current: SignedRelease<'_>,
+    key: &str,
+    directory: &Path,
+    apply: bool,
+) -> io::Result<Verified> {
+    select_inner(incoming, Some(current), key, directory, true, apply)
+}
+
+fn select_inner(
+    incoming: SignedRelease<'_>,
+    current: Option<SignedRelease<'_>>,
+    key: &str,
+    directory: &Path,
+    upgrade: bool,
+    apply: bool,
+) -> io::Result<Verified> {
     use std::os::{fd::AsRawFd, unix::fs::MetadataExt};
     const DESKTOP: &str = "steamos-toolbox";
     const SELECTED: &str = "selected-steamos-toolbox";
@@ -345,7 +403,10 @@ pub fn select(
         None => crate::safe_fs::rename_new(&incoming_file, &selection)?,
         Some(current) => {
             let current_staged = tempfile::tempdir_in(&pinned_path)?;
-            current.unpack(key, current_staged.path())?;
+            let baseline = current.unpack(key, current_staged.path())?;
+            if upgrade {
+                require_upgrade(&baseline.version, &result.version)?;
+            }
             let dig = |path: &Path| -> io::Result<[u8; 32]> {
                 const LIMIT: u64 = 64 * 1024 * 1024;
                 let file = regular(path, LIMIT)?;
@@ -366,7 +427,9 @@ pub fn select(
                     "Selected desktop does not match the verified current package; it was not replaced.",
                 ));
             }
-            std::fs::rename(&incoming_file, &selection)?;
+            if apply {
+                std::fs::rename(&incoming_file, &selection)?;
+            }
         }
     }
     pinned.sync_all()?;
@@ -496,6 +559,33 @@ mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn upgrade_compares_numeric_versions_and_preserves_stable_channel() {
+        for (old, new) in [
+            ("0.2.0-beta.9", "0.2.0-beta.10"),
+            ("0.2.0-beta.999", "0.2.0"),
+            ("0.9.1", "0.10.0"),
+            ("0.9.1-beta.5", "1.0.0-beta.1"),
+        ] {
+            assert!(require_upgrade(old, new).is_ok(), "{old} to {new}");
+        }
+        for (old, rejected) in [
+            ("0.2.0-beta.10", "0.2.0-beta.9"),
+            ("0.2.0", "0.2.0"),
+            ("0.2.0", "0.1.9"),
+            ("0.2.0", "1.0.0-beta.1"),
+            ("0.2.0-beta.1", "0.2.0-beta.01"),
+            ("0.2.0-beta.1", "0.2.0.1"),
+            ("v0.2.0", "0.2.1"),
+            ("0.2.0", "18446744073709551616.0.0"),
+        ] {
+            assert!(
+                require_upgrade(old, rejected).is_err(),
+                "{old} to {rejected}"
+            );
+        }
+    }
 
     #[test]
     fn signature_binds_release_metadata_and_archive_exactly() {

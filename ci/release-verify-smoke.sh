@@ -77,7 +77,7 @@ echo 'Signed package binaries staged without aliases, existing destination and c
 
 # A second signed fixture differs by one byte in the desktop program. Never run
 # either selected copy; this checks atomic selection and rollback by exact bytes.
-next_version=99.0.0-beta.1
+next_version=99.0.0
 next_pkg="steamos-toolbox-$next_version-linux-x86_64"
 next="$work/$next_pkg.tar.gz"
 mkdir -m 700 "$work/selection" "$work/$next_pkg"
@@ -89,6 +89,20 @@ set -- $(sha256sum "$next")
 printf 'SteamOS Toolbox release manifest v1\ntarget=linux-x86_64\nversion=%s\narchive=%s\nsize=%s\nsha256=%s\n' \
   "$next_version" "$next_pkg.tar.gz" "$(stat -c %s "$next")" "$1" > "$work/manifest-next"
 openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$work/manifest-next" -out "$work/signature-next"
+wrong_pkg=steamos-toolbox-98.0.0-linux-x86_64
+wrong="$work/$wrong_pkg.tar.gz"
+mkdir -m 700 "$work/$wrong_pkg"
+cp "$work/$next_pkg/"steamos-toolbox* "$work/$wrong_pkg/"
+tar --format=ustar -C "$work" -czf "$wrong" "$wrong_pkg"
+"$binary" --prepare-release-manifest "$wrong" > "$work/manifest-wrong"
+openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$work/manifest-wrong" -out "$work/signature-wrong"
+beta_pkg=steamos-toolbox-99.1.0-beta.1-linux-x86_64
+beta="$work/$beta_pkg.tar.gz"
+mkdir -m 700 "$work/$beta_pkg"
+cp "$work/$next_pkg/"steamos-toolbox* "$work/$beta_pkg/"
+tar --format=ustar -C "$work" -czf "$beta" "$beta_pkg"
+"$binary" --prepare-release-manifest "$beta" > "$work/manifest-beta"
+openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$work/manifest-beta" -out "$work/signature-beta"
 rm -- "$work/private.pem"
 selection="$work/selection/selected-steamos-toolbox"
 "$binary" --select-release "$archive" "$work/manifest" "$work/signature" --public-key "$key" --to "$work/selection"
@@ -98,8 +112,38 @@ if "$binary" --select-release "$next" "$work/manifest-next" "$work/signature-nex
   exit 1
 fi
 cmp "$selection" "$staged/steamos-toolbox"
-"$binary" --select-release "$next" "$work/manifest-next" "$work/signature-next" --public-key "$key" --to "$work/selection" --replace "$archive" "$work/manifest" "$work/signature"
+current=("$archive" "$work/manifest" "$work/signature")
+newer=("$next" "$work/manifest-next" "$work/signature-next")
+beta_release=("$beta" "$work/manifest-beta" "$work/signature-beta")
+upgrade() {
+  local -a incoming=("$1" "$2" "$3")
+  shift 3
+  "$binary" --upgrade-release "${incoming[@]}" --public-key "$key" --to "$work/selection" --replace "$@"
+}
+upgrade "${newer[@]}" "${current[@]}" | grep -F "No changes to selected desktop"
+cmp "$selection" "$staged/steamos-toolbox"
+if upgrade "${newer[@]}" "$wrong" "$work/manifest-wrong" "$work/signature-wrong" --apply 2>"$work/mismatch-log"; then
+  echo 'Upgrade accepted signed package not matching the selected current desktop' >&2
+  exit 1
+fi
+grep -F 'Selected desktop does not match the verified current package' "$work/mismatch-log"
+cmp "$selection" "$staged/steamos-toolbox"
+upgrade "${newer[@]}" "${current[@]}" --apply
 cmp "$selection" "$work/$next_pkg/steamos-toolbox"
+if upgrade "${current[@]}" "${newer[@]}" --apply; then
+  echo 'Upgrade unexpectedly accepted a downgrade' >&2
+  exit 1
+fi
+if upgrade "${newer[@]}" "${newer[@]}" --apply; then
+  echo 'Upgrade unexpectedly accepted the same version' >&2
+  exit 1
+fi
+if upgrade "${beta_release[@]}" "${newer[@]}" --apply; then
+  echo 'Upgrade unexpectedly switched from stable to beta' >&2
+  exit 1
+fi
+cmp "$selection" "$work/$next_pkg/steamos-toolbox"
+echo 'Offline signed upgrade preview and apply passed; older, equal, stable-to-beta and mismatched selections refused.'
 "$binary" --select-release "$archive" "$work/manifest" "$work/signature" --public-key "$key" --to "$work/selection" --replace "$next" "$work/manifest-next" "$work/signature-next"
 cmp "$selection" "$staged/steamos-toolbox"
 [[ $(find "$work/selection" -mindepth 1 -maxdepth 1 | wc -l) == 1 && $(stat -c %a "$selection") == 500 ]]
