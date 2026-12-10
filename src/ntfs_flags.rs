@@ -192,6 +192,33 @@ pub(crate) fn inspect(file: &File, capacity: u64, uuid: &str) -> io::Result<Flag
             "Primary and backup NTFS boot geometry disagree or the backup is unreadable. Nothing was repaired.",
         ));
     }
+    flags_from_layout(file, &header)
+}
+
+/// Recognize exactly an overwritten 0x55AA trailer on a regular image. An
+/// intact redundant record must match every other byte of the first sector.
+pub(crate) fn missing_boot_trailer(file: &File, capacity: u64, uuid: &str) -> io::Result<[u8; 2]> {
+    let offset = capacity.checked_sub(512).ok_or_else(unsupported)?;
+    let mut primary = [0; 512];
+    file.read_exact_at(&mut primary, 0)?;
+    let mut redundant = [0; 512];
+    file.read_exact_at(&mut redundant, offset)?;
+    let header = boot(&redundant, capacity)?;
+    if header.declared_bytes != offset
+        || header.serial == 0
+        || format!("{:016X}", header.serial) != uuid
+        || primary[..510] != redundant[..510]
+        || primary[510..] != [0, 0]
+        || flags_from_layout(file, &header)? != Flags(0)
+    {
+        return Err(io::Error::other(
+            "Only an all-zero primary trailer, an otherwise exact backup, matching NTFS UUID, and unchanged clean volume flags are eligible.",
+        ));
+    }
+    Ok([0x55, 0xaa])
+}
+
+fn flags_from_layout(file: &File, header: &Boot) -> io::Result<Flags> {
     let mut b = vec![0; header.record];
     file.read_exact_at(&mut b, header.mft)?;
     let primary = volume(b)?;

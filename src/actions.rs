@@ -1,8 +1,8 @@
 use crate::{
     clover, decky, decky_service, decky_store, device_tools,
     flatpak::{self, Scope},
-    gaming, hosts, launchers, lsfg, lsfg_native, maintenance, ntfs, ntfs_persistent, ntfs_session,
-    proton, shortcuts, watt, zram, zram_runtime,
+    gaming, hosts, launchers, lsfg, lsfg_native, maintenance, ntfs, ntfs_image, ntfs_persistent,
+    ntfs_session, proton, shortcuts, watt, zram, zram_runtime,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -30,6 +30,7 @@ pub enum Action {
     NativeLsfg(lsfg_native::Request),
     Watt(watt::Request, Option<std::path::PathBuf>),
     NtfsDraft(ntfs::Selection),
+    NtfsImage(ntfs_image::Request),
     NtfsRollback(ntfs::Rollback),
     NtfsSession(ntfs_session::Request),
     NtfsPersistent(ntfs_persistent::Request),
@@ -180,6 +181,10 @@ impl Action {
             "ntfs-mount-ro" | "ntfs-unmount" | "ntfs-check" | "ntfs-flags" | "ntfs-hibernation" => {
                 Err("NTFS session actions do not support --system.")
             }
+            "ntfs-image-boot-rehearse" if matches!(scope, Scope::User) => {
+                ntfs_image::Request::parse(target).map(Self::NtfsImage)
+            }
+            "ntfs-image-boot-rehearse" => Err("NTFS image rehearsal is a regular-user operation."),
             "ntfs-draft" if matches!(scope, Scope::User) => {
                 ntfs::Selection::parse(target).map(Self::NtfsDraft)
             }
@@ -348,6 +353,7 @@ impl Action {
             (Self::DeckyService(op), _) => op.describe(en),
             (Self::Launcher(op), _) => op.describe(en),
             (Self::DeckyStore(request), _) => request.describe(en),
+            (Self::NtfsImage(op), _) => op.describe(en).into(),
             (Self::NtfsPersistent(op), _) => op.describe(en),
             (Self::NtfsSession(op), _) => op.describe(en),
             (Self::NtfsDraft(selection), true) => format!(
@@ -542,6 +548,12 @@ impl Action {
                     .map_err(|e| e.to_string());
             }
             Self::Clover(request) => {
+                return request
+                    .execute()
+                    .map(|p| Some(p.display().to_string()))
+                    .map_err(|e| e.to_string());
+            }
+            Self::NtfsImage(request) => {
                 return request
                     .execute()
                     .map(|p| Some(p.display().to_string()))

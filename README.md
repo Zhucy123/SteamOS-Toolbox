@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.70`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.71`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -116,6 +116,10 @@ ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不
 如果 SteamOS 设备无法联网，在另一台设备从发行页获取支持的 x86-64 包：[GE-Proton 11-17](https://github.com/GloriousEggroll/proton-ge-custom/releases/tag/GE-Proton11-17)、[CachyOS Proton SLR 11.0](https://github.com/CachyOS/proton-cachyos/releases/tag/cachyos-11.0-20261015-slr) 或 [DW Proton 11.0-18](https://github.com/dawn-winery/dwproton-mirror/releases/tag/dwproton-11.0-18)。工具箱只接受这三份稳定包与发行记录完全一致的大小和 SHA-256，不接受自行提供的哈希、`latest` 或其他版本。
 
 把包复制到设备后，预览 `./steamos-toolbox --action proton-offline 'GE-Proton11-17|/绝对路径/GE-Proton11-17-x86_64.tar.gz'`。若使用 Flatpak Steam，改为 `proton-offline-flatpak`。确认后加 `--apply`。没有联网请求，不执行包内程序，不覆盖已有版本。退出 Steam 后再安装，并预留原压缩包大小及解压空间；完成后重启所选 Steam 客户端。
+
+### NTFS 镜像引导扇区演练
+
+如果有已知非休眠、可丢弃的 NTFS 分区镜像，可以预览 `./steamos-toolbox --action ntfs-image-boot-rehearse 'NTFS-UUID|/绝对路径/image.img'`。必须提供该分区的真实十六进制 UUID。确认后加 `--apply`，仅当 512 字节主扇区的结尾恰好清零、其他字节与完整备份扇区一致且两份卷标志均为零时，才在私有目录生成只修改这两个字节的新镜像和 SHA-512 记录。仅支持不超过 2 GiB 的分区普通文件，不接受整盘或块设备，不会改源文件或挂载。工具不会确认 Windows 是否休眠、不能修复文件或替代 chkdsk，也不能用来判断是否能安全写入磁盘。镜像含有分区内的数据，不要分享。
 
 ### 恢复缺失的 Clover 目录
 
@@ -237,8 +241,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.70
-archive=steamos-toolbox-0.2.0-beta.70-linux-x86_64.tar.gz
+version=0.2.0-beta.71
+archive=steamos-toolbox-0.2.0-beta.71-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```

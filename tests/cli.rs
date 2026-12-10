@@ -1648,3 +1648,29 @@ fn ntfs_hibernation_requires_uuid_and_does_not_mount_on_preview() {
     );
     assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn ntfs_image_rehearsal_requires_file_uuid_and_user_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |target: &str, opts: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(["--action", "ntfs-image-boot-rehearse", target])
+            .args(opts)
+            .env("HOME", dir.path())
+            .output()
+            .unwrap()
+    };
+    let target = "0123456789ABCDEF|/no/existing/image.img";
+    let preview = run(target, &[]);
+    assert!(preview.status.success());
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("Does not verify hibernation"));
+    assert!(!run(target, &["--system", "--apply"]).status.success());
+    for invalid in [
+        "0123456789ABCDEF|/dev/vda.img",
+        "0123456789ABCDEF|relative.img",
+        "x|/tmp/input.img",
+    ] {
+        assert!(!run(invalid, &[]).status.success());
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
