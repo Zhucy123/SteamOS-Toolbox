@@ -1,5 +1,6 @@
 //! Snapshot Clover from a standard mounted VFAT path, never writing boot state.
 pub mod firmware;
+mod image;
 mod install;
 mod live;
 mod release;
@@ -430,6 +431,7 @@ pub enum Request {
     Live(live::Change),
     Release(release::Release),
     Install(install::Operation),
+    Image(image::Image),
 }
 
 impl Request {
@@ -453,6 +455,9 @@ impl Request {
             | "clover-install-rollback"
             | "clover-loader-update"
             | "clover-loader-rollback" => install::Operation::parse(op, target).map(Self::Install),
+            "esp-image-import" | "esp-image-verify" | "esp-image-rehearse" => {
+                image::Image::parse(op, target).map(Self::Image)
+            }
             "clover-backup" => Self::standard(target).map(Self::Backup),
             "clover-release-stage" | "clover-release-verify" | "clover-release-rehearse" => {
                 release::Release::parse(op, target).map(Self::Release)
@@ -494,6 +499,7 @@ impl Request {
             (Self::EspVerify(m, id), false) => {
                 format!("校验 {m} 的全部文件和目录是否与 {id} 一致。不写入 EFI 或修改启动设置。")
             }
+            (Self::Image(operation), en) => operation.describe(en),
             (Self::Install(operation), en) => operation.describe(en),
             (Self::Release(release), en) => release.describe(en),
             (Self::Live(change), en) => change.describe(en),
@@ -541,6 +547,7 @@ impl Request {
             Self::Settings(settings) => settings.export(&home, uid),
             Self::Live(change) => change.run(&home, uid),
             Self::Release(release) => release.run(&home, uid),
+            Self::Image(operation) => operation.run(&home, uid),
             Self::Install(operation) => operation.run(&home, uid),
             Self::Rehearse(id) => rehearse_copy(&drafts(&home, uid)?.join(id), &home, uid),
         }
