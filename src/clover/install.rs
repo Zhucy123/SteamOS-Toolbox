@@ -50,6 +50,10 @@ pub enum Operation {
         mount: &'static str,
         receipt: String,
     },
+    RecoverTree {
+        mount: &'static str,
+        receipt: String,
+    },
     Update {
         mount: &'static str,
         release: String,
@@ -101,6 +105,10 @@ impl Operation {
                 mount: Request::standard(mount)?,
                 receipt: local_id(receipt, "clover-tree-")?,
             }),
+            ("clover-tree-recover", [mount, receipt]) => Ok(Self::RecoverTree {
+                mount: Request::standard(mount)?,
+                receipt: local_id(receipt, "clover-tree-")?,
+            }),
             ("clover-loader-update", [mount, release, backup]) => Ok(Self::Update {
                 mount: Request::standard(mount)?,
                 release: local_id(release, "clover-release-")?,
@@ -145,6 +153,12 @@ impl Operation {
             (Self::ReplaceTree { mount, .. }, false) => format!(
                 "仅在次要 EFI 分区 {mount} 用已核验的本地备份或官方手动菜单候选替换整个 Clover 目录，保留旧目录。需要当前全分区备份与另一分区的 SteamOS 启动证据。不改固件，中断可能需要恢复。"
             ),
+            (Self::RecoverTree { mount, .. }, true) => format!(
+                "Recover the verified old Clover tree on secondary ESP {mount} after a remount. Requires the recorded GPT and FAT IDs, unchanged unrelated files, and independent SteamOS boot. No firmware changes."
+            ),
+            (Self::RecoverTree { mount, .. }, false) => format!(
+                "在重新挂载后恢复次要 EFI 分区 {mount} 上的旧 Clover 目录。要求 GPT 和 FAT 标识、其他文件与记录一致，且从另一分区启动 SteamOS。不改固件。"
+            ),
             (Self::RollbackTree { mount, .. }, true) => format!(
                 "Restore the archived Clover directory on secondary ESP {mount} without overwriting other data. Requires the original boot and mount and unchanged exact transaction files."
             ),
@@ -180,6 +194,7 @@ impl Operation {
             | Self::ParkRestored { mount, .. }
             | Self::ReplaceTree { mount, .. }
             | Self::RollbackTree { mount, .. }
+            | Self::RecoverTree { mount, .. }
             | Self::Update { mount, .. }
             | Self::UndoUpdate { mount, .. }
             | Self::Rollback { mount, .. } => Path::new(mount),
@@ -225,6 +240,11 @@ impl Operation {
             Self::RollbackTree { receipt, .. } => {
                 replace::secondary_only(&esp)?;
                 replace::rollback(&efi, &root.join(receipt), uid, identity)
+            }
+            Self::RecoverTree { receipt, .. } => {
+                replace::recover(&esp, &efi, &root.join(receipt), uid, identity, || {
+                    replace::secondary_only(&esp)
+                })
             }
             Self::Update {
                 release, backup, ..
@@ -840,6 +860,75 @@ mod tests {
             assert!(release::previous_official_loader(&older));
             eprintln!(
                 "Clover verified loader rollback passed through a different VFAT mount; the changed ESP tree was refused."
+            );
+
+            let vendor_zip =
+                PathBuf::from(std::env::var_os("TOOLBOX_TEST_CLOVER_FULL_ZIP").unwrap());
+            let candidate =
+                super::super::vendor_tree::stage(&vendor_zip, &home, uid, true).unwrap();
+            let candidate_id = candidate.file_name().unwrap().to_str().unwrap();
+            let baseline = snapshot::esp_backup(mount, &home, uid).unwrap();
+            let baseline_id = baseline.file_name().unwrap().to_str().unwrap();
+            let note = replace::replace(
+                &esp,
+                &efi,
+                &root,
+                uid,
+                candidate_id,
+                baseline_id,
+                current(),
+                || Ok(()),
+            )
+            .unwrap();
+            let separate_mount = Path::new("/esp");
+            let other_esp = snapshot::esp_root(separate_mount).unwrap();
+            let other_efi = snapshot::named_dir(&other_esp, "EFI").unwrap();
+            let now = || identity(separate_mount, &other_esp).unwrap();
+            assert_ne!(current().mount_id, now().mount_id);
+            assert!(replace::rollback(&other_efi, &note, uid, now()).is_err());
+
+            let other_loader = separate_mount.join("EFI/SteamOS/steam.efi");
+            let bytes = fs::read(&other_loader).unwrap();
+            fs::write(&other_loader, b"external bootloader change").unwrap();
+            let recover = || replace::recover(&other_esp, &other_efi, &note, uid, now(), || Ok(()));
+            assert!(recover().is_err());
+            super::super::firmware::checked_loader(&other_esp).unwrap();
+            fs::write(&other_loader, bytes).unwrap();
+
+            let receipt_path = note.join("clover-tree-v1.json");
+            let receipt = fs::read(&receipt_path).unwrap();
+            let mut legacy: serde_json::Value = serde_json::from_slice(&receipt).unwrap();
+            legacy.as_object_mut().unwrap().remove("outside_sha512");
+            fs::write(&receipt_path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+            assert!(recover().is_err());
+            fs::write(&receipt_path, &receipt).unwrap();
+            let mut wrong_id: serde_json::Value = serde_json::from_slice(&receipt).unwrap();
+            wrong_id["stable"]["fat_volume"] = serde_json::json!("5555-BB01");
+            fs::write(&receipt_path, serde_json::to_vec(&wrong_id).unwrap()).unwrap();
+            assert!(recover().is_err());
+            fs::write(&receipt_path, &receipt).unwrap();
+            assert!(
+                replace::recover(&other_esp, &other_efi, &note, uid, now(), || Err(invalid()))
+                    .is_err()
+            );
+            let active = separate_mount.join("EFI/CLOVER");
+            let id = note.file_name().unwrap().to_str().unwrap();
+            let held = separate_mount
+                .join("EFI")
+                .join(format!(".{id}-replacement"));
+            // The old tree must not be activated if there is no proven replacement copy.
+            fs::rename(&active, separate_mount.join("EFI/arbitrary-name")).unwrap();
+            assert!(recover().is_err());
+            assert!(!active.exists());
+            fs::rename(separate_mount.join("EFI/arbitrary-name"), &held).unwrap();
+            recover().unwrap();
+            assert_eq!(fs::read(active.join(LOADER)).unwrap(), older);
+            assert!(held.join("drivers/UEFI/FSInject.efi").is_file());
+            assert!(recover().is_err());
+            fs::remove_dir_all(held).unwrap(); // fixture only
+            snapshot::esp_verify(separate_mount, &baseline, uid).unwrap();
+            eprintln!(
+                "Recovered the exact official Clover replacement across two VFAT mounts; changed unrelated files, stale IDs, old receipts and missing evidence were refused."
             );
             return;
         }

@@ -692,6 +692,24 @@ pub(super) fn esp_digest(esp: &File, replacement: Option<(&[u8], &[u8])>) -> io:
     Ok(format!("{:x}", Sha512::digest(&bytes)))
 }
 
+/// Bind all paths other than these specific transaction directories.
+pub(super) fn esp_outside_digest(esp: &File, excluded: &[&str]) -> io::Result<String> {
+    let mut entries = walk(esp, None, Scope::Esp)?;
+    let excluded: Vec<_> = excluded
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+    entries.retain(|entry| {
+        let p = entry.path.to_ascii_lowercase();
+        !excluded.iter().any(|prefix| {
+            p == *prefix
+                || p.strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+    });
+    clover_manifest_digest(&entries)
+}
+
 fn verify_esp(target: &File, payload: &File, expected: &[Entry]) -> io::Result<()> {
     if walk(payload, None, Scope::Esp)? != expected || walk(target, None, Scope::Esp)? != expected {
         return Err(io::Error::other(
@@ -807,6 +825,29 @@ mod tests {
         fs::create_dir_all(root.path().join("drivers/UEFI")).unwrap();
         fs::write(root.path().join("drivers/UEFI/Example.efi"), b"abc").unwrap();
         root
+    }
+
+    #[test]
+    fn recovery_digest_excludes_only_named_subtrees() {
+        let fixture = tempfile::tempdir().unwrap();
+        let esp = open_dir(fixture.path()).unwrap();
+        let path = fixture.path().join("EFI");
+        for name in ["CLOVER", "SteamOS", "CLOVER-other"] {
+            fs::create_dir_all(path.join(name)).unwrap();
+            fs::write(path.join(name).join("Boot.efi"), name.as_bytes()).unwrap();
+        }
+        let before = esp_outside_digest(&esp, &["EFI/CLOVER"]).unwrap();
+        fs::rename(
+            path.join("CLOVER"),
+            path.join(".clover-tree-example-previous"),
+        )
+        .unwrap();
+        fs::create_dir(path.join("CLOVER")).unwrap();
+        fs::write(path.join("CLOVER/config.plist"), b"changed active").unwrap();
+        let excluded = ["EFI/CLOVER", "EFI/.clover-tree-example-previous"];
+        assert_eq!(esp_outside_digest(&esp, &excluded).unwrap(), before);
+        fs::write(path.join("CLOVER-other/Boot.efi"), b"changed unrelated").unwrap();
+        assert_ne!(esp_outside_digest(&esp, &excluded).unwrap(), before);
     }
 
     #[test]

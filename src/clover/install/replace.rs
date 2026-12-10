@@ -13,6 +13,9 @@ struct Record {
     stable: firmware::StableEsp,
     before: String,
     after: String,
+    // Older v1 receipts intentionally cannot opt into cross-mount recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    outside_sha512: Option<String>,
 }
 
 pub(super) fn secondary_only(esp: &File) -> io::Result<()> {
@@ -91,6 +94,8 @@ pub(super) fn replace(
     let before = official_tree(&snapshot::named_dir(efi, "CLOVER")?)?;
     let stable = firmware::stable_esp(esp)?;
     snapshot::esp_verify(&binding.mount, &root.join(baseline), uid)?;
+    let outside = snapshot::esp_outside_digest(esp, &["EFI/CLOVER"])?;
+    snapshot::esp_verify(&binding.mount, &root.join(baseline), uid)?;
     let tmp = tempfile::Builder::new()
         .prefix(".clover-tree-")
         .permissions(fs::Permissions::from_mode(0o700))
@@ -121,6 +126,7 @@ pub(super) fn replace(
         stable,
         before,
         after,
+        outside_sha512: Some(outside),
     };
     let data = serde_json::to_vec(&record).map_err(io::Error::other)?;
     file(tmp.path(), TREE_RECEIPT, &data)?;
@@ -162,27 +168,78 @@ pub(super) fn replace(
     Ok(note)
 }
 
-pub(super) fn rollback(efi: &File, note: &Path, uid: u32, now: Identity) -> io::Result<PathBuf> {
+fn read_record(note: &Path, uid: u32) -> io::Result<Record> {
     private(note, uid, 0o077)?;
     let handle = snapshot::open_dir(note)?;
     let bytes = snapshot::bounded(&handle, TREE_RECEIPT.as_ref(), 8192)?;
     let record: Record = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
     let id = local_id(&record.id, "clover-tree-").map_err(io::Error::other)?;
-    if now != record.identity
-        || note.file_name().and_then(|n| n.to_str()) != Some(&id)
-        || record.before == record.after
-    {
+    if note.file_name().and_then(|n| n.to_str()) != Some(&id) || record.before == record.after {
         return Err(invalid());
     }
-    confirm(efi, &record)?;
+    Ok(record)
+}
+
+pub(super) fn rollback(efi: &File, note: &Path, uid: u32, now: Identity) -> io::Result<PathBuf> {
+    let record = read_record(note, uid)?;
+    if now != record.identity {
+        return Err(invalid());
+    }
+    rollback_tree(efi, note, &record, false, || confirm(efi, &record))
+}
+
+pub(super) fn recover(
+    esp: &File,
+    efi: &File,
+    note: &Path,
+    uid: u32,
+    now: Identity,
+    check_current_boot: impl Fn() -> io::Result<()>,
+) -> io::Result<PathBuf> {
+    let record = read_record(note, uid)?;
+    let previous = format!("EFI/{}", parked_name(&record.id));
+    let replacement = format!("EFI/{}", moved_name(&record.id));
+    let Some(outside) = &record.outside_sha512 else {
+        return Err(io::Error::other(
+            "This older record only supports rollback in the original boot and mount.",
+        ));
+    };
+    let check = || {
+        let fresh = snapshot::esp_root(&now.mount)?;
+        if identity(&now.mount, &fresh)? != now
+            || !same_efi(&now.mount, efi)?
+            || firmware::stable_esp(&fresh)? != record.stable
+            || firmware::stable_esp(esp)? != record.stable
+            || snapshot::esp_outside_digest(&fresh, &["EFI/CLOVER", &previous, &replacement])?
+                != *outside
+        {
+            return Err(io::Error::other(
+                "The EFI partition identity or unrelated EFI contents do not match the recovery record.",
+            ));
+        }
+        check_current_boot()
+    };
+    rollback_tree(efi, note, &record, true, check)
+}
+
+fn rollback_tree(
+    efi: &File,
+    note: &Path,
+    record: &Record,
+    require_held_if_missing: bool,
+    check: impl Fn() -> io::Result<()>,
+) -> io::Result<PathBuf> {
+    check()?;
+    let id = &record.id;
     let base = snapshot::fd_path(efi);
     let active = base.join("CLOVER");
-    let previous = parked_name(&id);
-    let replaced = moved_name(&id);
+    let previous = parked_name(id);
+    let replaced = moved_name(id);
     known_tree(efi, &previous, &record.before)?;
     match fs::symlink_metadata(&active) {
         Ok(m) if m.is_dir() => {
             known_tree(efi, "CLOVER", &record.after)?;
+            check()?;
             crate::safe_fs::rename_new(&active, &base.join(&replaced))?;
             efi.sync_all()?;
             known_tree(efi, &replaced, &record.after)?;
@@ -192,13 +249,13 @@ pub(super) fn rollback(efi: &File, note: &Path, uid: u32, now: Identity) -> io::
             // replacement, still verify it rather than ignoring a conflict.
             match fs::symlink_metadata(base.join(&replaced)) {
                 Ok(_) => known_tree(efi, &replaced, &record.after)?,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound && !require_held_if_missing => {}
                 Err(e) => return Err(e),
             }
         }
         _ => return Err(invalid()),
     }
-    confirm(efi, &record)?;
+    check()?;
     known_tree(efi, &previous, &record.before)?;
     crate::safe_fs::rename_new(&base.join(previous), &active)?;
     known_tree(efi, "CLOVER", &record.before)?;

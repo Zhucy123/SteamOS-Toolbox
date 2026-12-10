@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.76`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.77`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -131,6 +131,8 @@ ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不
 
 确认后加 `--apply`，工具先写私有恢复记录，再保留旧目录并放置新目录，不改固件。FAT 上是两次移动而非一次原子替换。若程序在同次启动、同一挂载中被中断，或想恢复未改动的替换，用 `--action clover-tree-rollback '/esp|clover-tree-ID'` 预览并确认。旧目录和经过核验的替换目录都不删除。操作中断后不要重启，应先核对路径并恢复；断电、重启或重新挂载后不会自动恢复。请仅在有另一条有效启动路径的测试环境先验，不用于当前启动分区。
 
+若已经重启或重新挂载，可用新版替换操作生成的记录，预览 `--action clover-tree-recover '/efi|clover-tree-ID'`；以实际标准挂载点替换 `/efi`，确认后加 `--apply`。只在仍能从另一 GPT 分区直接启动 SteamOS 且无 BootNext 时尝试；当前 GPT PARTUUID、FAT 卷标识、所有无关文件及保留的旧目录必须匹配记录，当前替换树或已移出的替换树也必须完整。缺旧记录、文件被修改或形态不明会拒绝，不修改其他引导目录、固件或原始扇区。自动化测试使用隔离镜像的两个挂载点；真实重启仍待实机验收。
+
 ### CryoByte 风格内存参数
 
 `steamos-toolbox-admin cryo-memory stage --print-config` 列出旧版方案的五个 VM 参数。若确定要使用，管理员可执行 `cryo-memory stage --apply`，只为下次启动新增一个可撤销的配置文件，不加载参数、不停用 ZRAM、不替换活动交换区。检测到较晚生效的本地覆盖或以字节指定的脏页阈值会拒绝；`cryo-memory rollback --apply` 只删除未被编辑的工具箱文件。较高的脏页比例会让待写磁盘数据停留更久，不能当作每台机器的默认推荐。需要旧方案的 16 GiB 容量时，`swap prepare 16g` 或独立卷上的 `swap prepare-btrfs 16g` 分开预览、应用、登记，仍不替换原有交换区。
@@ -255,8 +257,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.76
-archive=steamos-toolbox-0.2.0-beta.76-linux-x86_64.tar.gz
+version=0.2.0-beta.77
+archive=steamos-toolbox-0.2.0-beta.77-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```
