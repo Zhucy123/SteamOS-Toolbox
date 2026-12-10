@@ -341,3 +341,55 @@ esac
         "https://mirrors.ustc.edu.cn/flathub/"
     );
 }
+
+#[test]
+fn decky_requires_confirmation_and_stopped_service() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let p = home.path().join("homebrew/plugins/Sample");
+    fs::create_dir_all(&p).unwrap();
+    fs::write(
+        p.join("plugin.json"),
+        r#"{"name":"Sample","author":"Upstream","flags":[]}"#,
+    )
+    .unwrap();
+    let systemctl = home.path().join("systemctl");
+    fs::write(
+        &systemctl,
+        "#!/bin/sh\nprintf 'LoadState=loaded\\nActiveState=active\\n'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&systemctl, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |arg: &str, opts: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"));
+        c.args(["--action", "decky-plugin-remove", arg])
+            .args(opts)
+            .env("HOME", home.path())
+            .env("PATH", home.path());
+        c.output().unwrap()
+    };
+    assert!(run("Sample", &[]).status.success());
+    assert!(p.is_dir());
+    assert!(!run("../Other", &["--apply"]).status.success());
+    assert!(!run("Sample", &["--apply"]).status.success());
+    assert!(p.is_dir());
+    if unsafe { libc::geteuid() } != 0 {
+        fs::write(
+            &systemctl,
+            "#!/bin/sh\nprintf 'LoadState=loaded\\nActiveState=inactive\\n'\n",
+        )
+        .unwrap();
+        let result = run("Sample", &["--apply"]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(!p.exists());
+        assert!(
+            home.path()
+                .join("homebrew/.steamos-toolbox-plugin-backups/Sample/plugin.json")
+                .is_file()
+        );
+    }
+}

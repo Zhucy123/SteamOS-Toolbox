@@ -479,6 +479,10 @@ fn gui() -> Result<(), slint::PlatformError> {
             14 => "clover-backup",
             15 => "clover-rehearse",
             16 => "flathub-mirror",
+            17 => "decky-plugin-install",
+            18 => "decky-plugin-update",
+            19 => "decky-plugin-remove",
+            20 => "decky-plugin-restore",
             _ => return,
         };
         let scope = if system {
@@ -620,7 +624,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming [--en]\n--action flathub|flathub-mirror|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback|clover-backup|clover-rehearse [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming [--en]\n--action flathub|flathub-mirror|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback|clover-backup|clover-rehearse|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--action") => return action_cli(&args[1..]),

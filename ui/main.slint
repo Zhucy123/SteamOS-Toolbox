@@ -203,6 +203,25 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(10, false, platform.current-index == 0 ? "epic" : platform.current-index == 1 ? "ubisoft" : platform.current-index == 2 ? "battlenet" : "decky"); }
             }
         }
+        if !root.about && root.page == 5 : HorizontalLayout {
+            spacing: 8px;
+            plugin-op := ComboBox {
+                enabled: !root.busy && !root.confirming;
+                model: root.english ? ["Install plugin ZIP", "Update from ZIP", "Remove plugin", "Restore plugin"]
+                                     : ["安装 Decky 插件 ZIP", "从 ZIP 更新", "移出插件", "恢复插件"];
+            }
+            plugin-target := LineEdit {
+                horizontal-stretch: 1;
+                enabled: !root.busy && !root.confirming;
+                placeholder-text: plugin-op.current-index < 2 ? "FOLDER@/absolute/package.zip#SHA256"
+                    : (root.english ? "Decky plugin folder" : "Decky 插件目录名");
+            }
+            Button {
+                text: root.english ? "Preview plugin action" : "预览插件操作";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(17 + plugin-op.current-index, false, plugin-target.text); }
+            }
+        }
         if !root.about && root.page == 4 : HorizontalLayout {
             spacing: 8px;
             profile := ComboBox {

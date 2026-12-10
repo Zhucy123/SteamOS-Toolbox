@@ -1,5 +1,5 @@
 use crate::{
-    clover,
+    clover, decky,
     flatpak::{self, Scope},
     gaming,
     maintenance::ShaderTarget,
@@ -22,6 +22,7 @@ pub enum Action {
     NtfsDraft(ntfs::Selection),
     NtfsRollback(ntfs::Rollback),
     Clover(clover::Request),
+    Decky(decky::Request),
 }
 
 impl Action {
@@ -60,6 +61,20 @@ impl Action {
             "clover-backup" | "clover-rehearse" => {
                 Err("Clover rehearsal does not write boot state or support --system.")
             }
+            "decky-plugin-install"
+            | "decky-plugin-update"
+            | "decky-plugin-remove"
+            | "decky-plugin-restore"
+                if matches!(scope, Scope::User) =>
+            {
+                decky::Request::parse(op, target).map(Self::Decky)
+            }
+            "decky-plugin-install"
+            | "decky-plugin-update"
+            | "decky-plugin-remove"
+            | "decky-plugin-restore" => {
+                Err("Decky plugin operations only use a user-owned installation.")
+            }
             "shader-backup" | "shader-restore" => {
                 ShaderTarget::parse(target).map(|t| Self::ShaderMove(t, op == "shader-restore"))
             }
@@ -96,6 +111,7 @@ impl Action {
                 m.label, m.url
             ),
             (Self::Clover(request), _) => request.describe(en),
+            (Self::Decky(request), _) => request.describe(en),
             (Self::NtfsDraft(selection), true) => format!(
                 "Validate the unmounted NTFS UUID and export a private backup and candidate of fstab under your home. Do not mount or modify the system.\n\n{}",
                 selection.preview_line()
@@ -198,6 +214,12 @@ impl Action {
             }
             Self::ProtonRemove(tag) => proton::remove(tag).map_err(|e| e.to_string()),
             Self::Gaming(request) => return request.execute(),
+            Self::Decky(request) => {
+                return request
+                    .execute()
+                    .map(|p| Some(p.display().to_string()))
+                    .map_err(|e| e.to_string());
+            }
             Self::Clover(request) => {
                 return request
                     .execute()

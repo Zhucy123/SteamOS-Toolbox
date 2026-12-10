@@ -1,6 +1,14 @@
 use std::{ffi::CString, fs, io, os::unix::ffi::OsStrExt, path::Path};
 
 pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    rename_with(from, to, libc::RENAME_NOREPLACE)
+}
+
+pub(crate) fn rename_exchange(from: &Path, to: &Path) -> io::Result<()> {
+    rename_with(from, to, libc::RENAME_EXCHANGE)
+}
+
+fn rename_with(from: &Path, to: &Path, flags: libc::c_uint) -> io::Result<()> {
     let from = CString::new(from.as_os_str().as_bytes())?;
     let to = CString::new(to.as_os_str().as_bytes())?;
     let result = unsafe {
@@ -9,7 +17,7 @@ pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
             from.as_ptr(),
             libc::AT_FDCWD,
             to.as_ptr(),
-            libc::RENAME_NOREPLACE,
+            flags,
         )
     };
     if result == 0 {

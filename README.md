@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.7`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.8`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 ## 运行
 
@@ -19,11 +19,11 @@
 | Steam 游戏库 | 识别内置存储、已挂载移动存储和 Steam 配置中的库；按 App ID 备份或恢复着色器缓存，不触碰 Proton 前缀或游戏存档 |
 | Flatpak | 分用户和系统范围列出、安装、卸载和更新；切换镜像或恢复官方 Flathub，保留签名校验 |
 | 兼容层 | 从上游安装、校验和管理原生 Steam 的 GE-Proton，不覆盖已有版本 |
-| 游戏与插件 | 安装或打开 Heroic/Lutris；查看 Decky 常见安装位置和已装插件 |
+| 游戏与插件 | 安装或打开 Heroic/Lutris；查看 Decky 常见安装和已装插件；服务停用后管理本地已校验的普通插件 ZIP |
 | 高级维护 | 只读诊断 UEFI、NTFS、Swap 和 ZRAM；导出 ZRAM 草稿；在私有目录演练 NTFS 配置和 Clover 关键文件备份/恢复 |
 | 界面 | 中英文、深浅色、偏好记忆 |
 
-是否能使用某项功能，取决于本机实际安装、权限和硬件。系统引导写入、NTFS 修复、实际 Swap/ZRAM 变更、Decky 安装和部分厂商工具仍未迁移。参见[当前功能](FEATURES.md)和[完整替换清单](PARITY.md)。
+是否能使用某项功能，取决于本机实际安装、权限和硬件。系统引导写入、NTFS 修复、实际 Swap/ZRAM 变更、Decky 服务安装及部分厂商工具仍未迁移。参见[当前功能](FEATURES.md)和[完整替换清单](PARITY.md)。
 
 ## 命令行
 
@@ -45,9 +45,13 @@
 ./steamos-toolbox --action ntfs-rollback ntfs-EXAMPLE
 ./steamos-toolbox --action clover-backup /esp
 ./steamos-toolbox --action clover-rehearse clover-EXAMPLE
+./steamos-toolbox --action decky-plugin-install 'FOLDER@/absolute/plugin.zip#SHA256'
+./steamos-toolbox --action decky-plugin-remove 'FOLDER'
 ```
 
 Flatpak 操作默认当前用户，可显式传 `--user` 或 `--system`。退回流程必须先确认目标和影响；应用不会以 root 身份启动。高级草稿放在 `~/.steamos-toolbox-drafts`，不改 `/etc`、活动 Swap、EFI 或 NVRAM。NTFS 私有备份可能包含机器的挂载参数，请勿公开分享。
+
+Decky 本地管理仅支持已有、当前用户可维护的标准安装。安装/更新需要可信上游 ZIP 与单独核对的 SHA-256；不是商店浏览器，不负责安装 Decky 服务、运行 root 插件或补装 ZIP 之外的二进制。退出 Decky 后才允许操作；更新与卸载都会保留插件目录备份，不删除设置。恢复可交换同一插件的两份版本；已有备份时不再覆盖，请先自行归档旧副本。
 
 ## 开发与验证
 
