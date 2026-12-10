@@ -12,7 +12,7 @@
 | 网络/远程 | RustDesk、Remmina 的 Flatpak 路线；官方 Watt Toolkit 的私有安装、启动、移出和恢复 | UU、迅游、奇游、Watt Toolkit 的证书操作与回滚、AnyDesk（官方便携包在当前开发环境无法读取验证）、ToDesk（官方 Linux 包要求系统集成）、AskLink，含相应卸载 |
 | Clover / EFI | 标准挂载只读诊断；完整 Clover 目录逐文件校验备份与私有恢复演练；独立 Clover 设置入口及主题、超时、默认卷的私有草稿；已可写 VFAT 上经确认的单配置文件应用和同次挂载回滚（图形与 CLI） | 安装/重装；桌面授权应用与跨启动恢复；UEFI 顺序修复；整分区备份和实际恢复 |
 | Windows 互通盘 / NTFS | Windows 引导证据决定专用 GUI 入口；NTFS 枚举、会话只读挂载、受控卸载、只读一致性检查，fstab 草稿、恢复副本、授权持久只读挂载和原样撤销 | SteamOS 实机验证重启与 systemd 自动挂载；更细的脏标志诊断与修复；替代确认与安全回滚 |
-| 虚拟内存 | Swap/ZRAM 诊断、ZRAM 草稿、系统受管既有 ZRAM 单元会话暂停与恢复；已有 zram0 的下次启动大小上限与定向撤销/恢复 | CryoByte 模式、Swap 文件、从零安装 ZRAM；处理断电、退出和空间不足 |
+| 虚拟内存 | Swap/ZRAM 诊断、ZRAM 草稿、系统受管既有 ZRAM 单元会话暂停与恢复；已有 zram0 的下次启动大小上限与定向撤销/恢复；ext4 的独立 Swap 文件准备、下次启动登记、撤销及重新登记 | CryoByte 模式、Btrfs Swap 文件、从零安装 ZRAM；处理断电、退出和空间不足 |
 | 设备和系统杂项 | Steam Deck 原厂摇杆/扳机校准入口；Steam Hosts 精确清理草稿及私有备份 | Deck 上验证实际校准；授权且可回滚地应用 Hosts 条目清理；非 Deck 不假定有 Valve 校准程序 |
 | 工具箱自身 | 双语与深浅色记忆 | 其余主题；自动更新检查、签名验包和可回滚的一键更新 |
 

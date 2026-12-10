@@ -22,6 +22,7 @@ pub mod preferences;
 pub mod proton;
 mod safe_fs;
 pub mod shortcuts;
+pub mod swap_system;
 pub mod system;
 pub mod watt;
 pub mod zram;

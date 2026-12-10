@@ -1,10 +1,10 @@
 //! Administrator entry point for a small fixed set of persistent system operations.
 use std::{env, process::ExitCode};
-use steamdeck_toolbox::zram_system::Operation;
+use steamdeck_toolbox::{swap_system, zram_system::Operation};
 
 fn usage() {
     println!(
-        "SteamOS Toolbox administrator helper\n\nsteamos-toolbox-admin zram set conservative|balanced [--apply|--print-config]\nsteamos-toolbox-admin zram rollback|restore [--apply]\n\nWithout --apply, no changes are made. Only --apply requires an administrator."
+        "SteamOS Toolbox administrator helper\n\nsteamos-toolbox-admin zram set conservative|balanced [--apply|--print-config]\nsteamos-toolbox-admin zram rollback|restore [--apply]\nsteamos-toolbox-admin swap prepare 1g|2g [--apply]\nsteamos-toolbox-admin swap arm|rollback [--apply]\n\nWithout --apply, no changes are made. Only --apply requires an administrator."
     );
 }
 
@@ -17,6 +17,33 @@ fn main() -> ExitCode {
     if arguments == ["--version"] {
         println!("SteamOS Toolbox Admin {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
+    }
+    if arguments.first().map(String::as_str) == Some("swap") {
+        let apply = arguments.last().is_some_and(|s| s == "--apply");
+        if apply {
+            arguments.pop();
+        }
+        let op = match swap_system::Operation::parse(&arguments[1..]) {
+            Ok(op) => op,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(2);
+            }
+        };
+        if !apply {
+            println!("Plan: {}\nNo changes made.", op.describe());
+            return ExitCode::SUCCESS;
+        }
+        return match op.apply() {
+            Ok(()) => {
+                println!("Done. No active swap or service was changed.");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if arguments.first().map(String::as_str) != Some("zram") {
         eprintln!("Unknown administrator operation.");

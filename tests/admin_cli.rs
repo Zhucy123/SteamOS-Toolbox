@@ -30,3 +30,30 @@ fn system_zram_cli_previews_known_profiles_and_rejects_paths_or_unknown_options(
         assert!(String::from_utf8_lossy(&refusal.stderr).contains("Only an administrator"));
     }
 }
+
+#[test]
+fn disk_swap_requires_fixed_bounded_sizes_and_explicit_system_authorization() {
+    let tool = env!("CARGO_BIN_EXE_steamos-toolbox-admin");
+    let run = |args: &[&str]| Command::new(tool).args(args).output().unwrap();
+    for args in [
+        &["swap", "prepare", "1g"][..],
+        &["swap", "arm"],
+        &["swap", "rollback"],
+    ] {
+        let output = run(args);
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("No changes made."));
+    }
+    for args in [
+        &["swap", "prepare", "80g", "--apply"][..],
+        &["swap", "prepare", "/tmp/file", "--apply"],
+        &["swap", "arm", "--root", "/tmp/etc", "--apply"],
+    ] {
+        assert!(!run(args).status.success());
+    }
+    if unsafe { libc::geteuid() } != 0 {
+        let unprivileged = run(&["swap", "prepare", "1g", "--apply"]);
+        assert!(!unprivileged.status.success());
+        assert!(String::from_utf8_lossy(&unprivileged.stderr).contains("Only an administrator"));
+    }
+}
