@@ -1234,6 +1234,33 @@ mod render_tests {
     }
 
     #[test]
+    fn appearance_presets_render_distinct_window_backgrounds() {
+        use steamdeck_toolbox::preferences::Theme;
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        assert!(set_platform(Box::new(Headless(window.clone()))).is_ok());
+        let gui = Toolbox::new().unwrap();
+        gui.show().unwrap();
+        const WIDTH: usize = 930;
+        const HEIGHT: usize = 610;
+        window.set_size(PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
+        let mut pixels = vec![Rgb8Pixel::default(); WIDTH * HEIGHT];
+        for theme in Theme::all() {
+            apply_theme(&gui, theme);
+            window.request_redraw();
+            assert!(window.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, WIDTH);
+            }));
+            let Rgb8Pixel { r, g, b } = pixels[6 * WIDTH + 6];
+            assert_eq!(
+                (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b),
+                theme.style().background,
+                "Theme {}",
+                theme.id(),
+            );
+        }
+    }
+
+    #[test]
     fn bundled_font_renders_the_chinese_subtitle_without_a_display() {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
         if set_platform(Box::new(Headless(window.clone()))).is_err() {
@@ -1241,7 +1268,7 @@ mod render_tests {
         }
         let gui = Toolbox::new().unwrap();
         gui.set_english(false);
-        gui.set_light(false);
+        apply_theme(&gui, steamdeck_toolbox::preferences::Theme::default());
         gui.show().unwrap();
         const WIDTH: usize = 930;
         const HEIGHT: usize = 610;
