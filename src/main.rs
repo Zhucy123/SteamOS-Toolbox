@@ -2,7 +2,7 @@ use std::sync::atomic::AtomicBool;
 use std::{env, fmt::Write as _, process::ExitCode};
 use steamdeck_toolbox::{
     actions::Action, advanced, cache, catalog, clover, decky_store, dualboot, flatpak, gaming,
-    launchers, ntfs, proton, size, system, zram,
+    launchers, ntfs, proton, size, system, zram, zram_runtime,
 };
 
 #[derive(Clone, Copy)]
@@ -272,6 +272,20 @@ fn report(view: View) -> Report {
                 ),
             };
             out.line(zh, en);
+            if let Ok(devices) = zram_runtime::report_devices() {
+                for (name, used) in devices {
+                    match used {
+                        Some(kib) => out.line(
+                            format!("{name} · 已用 {kib} KiB"),
+                            format!("{name} · {kib} KiB used"),
+                        ),
+                        None => out.line(
+                            format!("{name} · 未用于交换"),
+                            format!("{name} · not active as swap"),
+                        ),
+                    }
+                }
+            }
 
             let status = advanced::inspect();
             match clover::inspect() {
@@ -733,6 +747,8 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
             49 => "ntfs-check",
             50 => "ntfs-register-ro",
             51 => "ntfs-unregister",
+            52 => "zram-pause",
+            53 => "zram-resume",
             _ => return,
         };
         let scope = if system {
@@ -880,7 +896,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--clover-settings opens the standalone settings window.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store|clover [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-shortcut|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback|ntfs-mount-ro|ntfs-unmount|ntfs-check|ntfs-register-ro|ntfs-unregister|clover-backup|clover-rehearse|clover-settings-draft|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--clover-settings opens the standalone settings window.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store|clover [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-shortcut|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|zram-export|zram-pause|zram-resume|ntfs-draft|ntfs-rollback|ntfs-mount-ro|ntfs-unmount|ntfs-check|ntfs-register-ro|ntfs-unregister|clover-backup|clover-rehearse|clover-settings-draft|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--search-flathub") if (2..=3).contains(&args.len()) => {

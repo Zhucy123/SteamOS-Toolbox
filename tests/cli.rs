@@ -911,3 +911,29 @@ fn ntfs_persistent_actions_require_exact_uuid_and_explicit_system_authorization(
     }
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn zram_runtime_cli_previews_without_requesting_auth_and_rejects_other_units() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .output()
+            .unwrap()
+    };
+    for op in ["zram-pause", "zram-resume"] {
+        let preview = run(&["--action", op, "zram0"]);
+        assert!(preview.status.success());
+        let text = String::from_utf8_lossy(&preview.stdout);
+        assert!(text.contains("No changes made") && text.contains("zram0"));
+        assert!(!run(&["--action", op, "dev-sda2.swap"]).status.success());
+        assert!(
+            !run(&["--action", op, "zram0", "--system", "--apply"])
+                .status
+                .success()
+        );
+    }
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+}

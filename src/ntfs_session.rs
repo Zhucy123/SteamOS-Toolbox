@@ -201,7 +201,7 @@ struct Receipt {
     id: Identity,
 }
 
-fn private_dir(path: &Path, uid: u32) -> io::Result<()> {
+pub(crate) fn private_dir(path: &Path, uid: u32) -> io::Result<()> {
     let info = fs::symlink_metadata(path)?;
     if !info.is_dir()
         || info.uid() != uid

@@ -12,7 +12,7 @@
 | 网络/远程 | RustDesk、Remmina 的 Flatpak 路线 | UU、迅游、奇游、Watt Toolkit（含证书操作与回滚）、AnyDesk、ToDesk、AskLink，含相应卸载 |
 | Clover / EFI | 标准挂载只读诊断；两个关键文件备份与恢复演练；独立 Clover 设置入口及主题、超时、默认卷的私有草稿 | 安装/重装；经验证的草稿写入与回滚；UEFI 顺序修复；完整备份和实际恢复 |
 | Windows 互通盘 / NTFS | Windows 引导证据决定专用 GUI 入口；NTFS 枚举、会话只读挂载、受控卸载、只读一致性检查，fstab 草稿、恢复副本、授权持久只读挂载和原样撤销 | SteamOS 实机验证重启与 systemd 自动挂载；更细的脏标志诊断与修复；替代确认与安全回滚 |
-| 虚拟内存 | Swap/ZRAM 诊断、ZRAM 草稿 | CryoByte 模式、Swap 文件、ZRAM 实际安装/变更、清理与回滚；处理断电、退出和空间不足 |
+| 虚拟内存 | Swap/ZRAM 诊断、ZRAM 草稿、系统受管既有 ZRAM 单元会话暂停与恢复 | CryoByte 模式、Swap 文件、ZRAM 安装/变更和持久回滚；处理断电、退出和空间不足 |
 | 设备和系统杂项 | — | 摇杆/扳机校准、Hosts 缓存清理 |
 | 工具箱自身 | 双语与深浅色记忆 | 其余主题；自动更新检查、签名验包和可回滚的一键更新 |
 

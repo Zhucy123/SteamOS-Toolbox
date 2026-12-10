@@ -2,6 +2,7 @@ use crate::{
     clover, decky, decky_service, decky_store,
     flatpak::{self, Scope},
     gaming, launchers, maintenance, ntfs, ntfs_persistent, ntfs_session, proton, shortcuts, zram,
+    zram_runtime,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -20,6 +21,7 @@ pub enum Action {
     SteamCache(maintenance::Request),
     Gaming(gaming::Request),
     ZramDraft(zram::Profile),
+    ZramRuntime(zram_runtime::Request),
     NtfsDraft(ntfs::Selection),
     NtfsRollback(ntfs::Rollback),
     NtfsSession(ntfs_session::Request),
@@ -59,6 +61,12 @@ impl Action {
             }
             "game-install" | "game-launch" | "game-guide" => {
                 Err("Gaming handoffs do not support --system.")
+            }
+            "zram-pause" | "zram-resume" if matches!(scope, Scope::User) => {
+                zram_runtime::Request::parse(op, target).map(Self::ZramRuntime)
+            }
+            "zram-pause" | "zram-resume" => {
+                Err("ZRAM runtime changes start from the desktop user, not system scope.")
             }
             "zram-export" if matches!(scope, Scope::User) => {
                 zram::Profile::parse(target).map(Self::ZramDraft)
@@ -210,6 +218,7 @@ impl Action {
                 "校验 {} 内的两个私有副本，并生成回滚副本。不修改 /etc/fstab。",
                 draft.id()
             ),
+            (Self::ZramRuntime(op), _) => op.describe(en),
             (Self::ZramDraft(profile), _) => {
                 let dest = zram::destination(*profile)
                     .ok()
@@ -357,6 +366,9 @@ impl Action {
                     .export()
                     .map(|p| Some(p.display().to_string()))
                     .map_err(|e| e.to_string());
+            }
+            Self::ZramRuntime(request) => {
+                return request.execute().map(Some).map_err(|e| e.to_string());
             }
             Self::ZramDraft(profile) => {
                 return zram::export(*profile)

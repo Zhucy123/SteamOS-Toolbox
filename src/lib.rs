@@ -20,6 +20,7 @@ mod safe_fs;
 pub mod shortcuts;
 pub mod system;
 pub mod zram;
+pub mod zram_runtime;
 
 pub fn size(bytes: u64) -> String {
     for (threshold, unit) in [

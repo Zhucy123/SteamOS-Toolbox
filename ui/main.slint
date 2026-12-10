@@ -388,6 +388,24 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(11, false, profile.current-index == 0 ? "conservative" : "balanced"); }
             }
         }
+        if !root.about && root.page == 4 : HorizontalLayout {
+            spacing: 8px;
+            zram-device := LineEdit {
+                horizontal-stretch: 1;
+                enabled: !root.busy && !root.confirming;
+                placeholder-text: "zram0";
+            }
+            Button {
+                text: root.english ? "Preview ZRAM pause" : "预览暂停 ZRAM";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(52, false, zram-device.text == "" ? "zram0" : zram-device.text); }
+            }
+            Button {
+                text: root.english ? "Preview ZRAM resume" : "预览恢复 ZRAM";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(53, false, zram-device.text == "" ? "zram0" : zram-device.text); }
+            }
+        }
         if !root.about && root.page == 4 && root.windows-detected : HorizontalLayout {
             spacing: 8px;
             ntfs-input := LineEdit {
