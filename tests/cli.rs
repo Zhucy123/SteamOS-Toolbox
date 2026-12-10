@@ -1171,3 +1171,44 @@ fn native_lsfg_actions_only_preview_private_stage_and_reject_other_inputs() {
     }
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn clover_config_apply_and_rollback_preview_without_accessing_efi_or_home() {
+    let home = tempfile::tempdir().unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .output()
+            .unwrap()
+    };
+    for action in ["clover-settings-apply", "clover-settings-rollback"] {
+        assert!(
+            invoke(&["--action", action, "/esp|clover-settings-Fixture"])
+                .status
+                .success()
+        );
+        for target in [
+            "/tmp/esp|clover-settings-Fixture",
+            "/esp|../clover-settings-Fixture",
+            "/esp|clover-settings-Fixture|extra",
+        ] {
+            assert!(
+                !invoke(&["--action", action, target, "--apply"])
+                    .status
+                    .success()
+            );
+        }
+        assert!(
+            !invoke(&[
+                "--action",
+                action,
+                "/esp|clover-settings-Fixture",
+                "--system"
+            ])
+            .status
+            .success()
+        );
+    }
+    assert!(!home.path().join(".steamos-toolbox-drafts").exists());
+}

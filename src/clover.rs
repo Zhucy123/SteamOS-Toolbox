@@ -1,4 +1,5 @@
 //! Snapshot Clover from a standard mounted VFAT path, never writing boot state.
+mod live;
 mod snapshot;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
@@ -416,6 +417,7 @@ pub enum Request {
     Backup(&'static str),
     Rehearse(String),
     Settings(Settings),
+    Live(live::Change),
 }
 
 impl Request {
@@ -427,6 +429,9 @@ impl Request {
                 .map(Self::Backup)
                 .ok_or("Use a standard mounted path: /esp, /efi, /boot/efi or /boot."),
             "clover-rehearse" => backup_id(target).map(Self::Rehearse),
+            "clover-settings-apply" | "clover-settings-rollback" => {
+                live::Change::parse(target, op.ends_with("-rollback")).map(Self::Live)
+            }
             "clover-settings-draft" => Settings::parse(target).map(Self::Settings),
             _ => Err("Unknown Clover operation."),
         }
@@ -434,6 +439,7 @@ impl Request {
 
     pub fn describe(&self, en: bool) -> String {
         match (self, en) {
+            (Self::Live(change), en) => change.describe(en),
             (Self::Settings(config), true) => format!(
                 "Export a private Clover XML settings draft and verified original. Timeout: {:?}, default volume: {:?}, theme: {:?}. Unspecified values are unchanged. Does not modify EFI or the next boot.",
                 config.timeout, config.volume, config.theme
@@ -465,6 +471,7 @@ impl Request {
                 snapshot::backup(&path, &home, uid)
             }
             Self::Settings(settings) => settings.export(&home, uid),
+            Self::Live(change) => change.run(&home, uid),
             Self::Rehearse(id) => rehearse_copy(&drafts(&home, uid)?.join(id), &home, uid),
         }
     }

@@ -68,18 +68,18 @@ fn open_child(dir: &File, name: &OsStr) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd as i32) })
 }
 
-fn fd_path(dir: &File) -> PathBuf {
+pub(super) fn fd_path(dir: &File) -> PathBuf {
     PathBuf::from("/proc/self/fd").join(dir.as_raw_fd().to_string())
 }
 
-fn open_dir(path: &Path) -> io::Result<File> {
+pub(super) fn open_dir(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)
 }
 
-fn named_dir(dir: &File, name: &str) -> io::Result<File> {
+pub(super) fn named_dir(dir: &File, name: &str) -> io::Result<File> {
     let path = child(&fd_path(dir), name)?;
     let handle = open_child(dir, path.file_name().ok_or_else(invalid)?)?;
     if !handle.metadata()?.is_dir() {
@@ -92,7 +92,7 @@ fn invalid() -> io::Error {
     io::Error::other("Unsafe, oversized, changed, or invalid Clover snapshot.")
 }
 
-fn confirm_vfat(dir: &File) -> io::Result<()> {
+pub(super) fn confirm_vfat(dir: &File) -> io::Result<()> {
     let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
     if unsafe { libc::fstatfs(dir.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
@@ -310,7 +310,7 @@ fn backup_pinned(clover: &File, home: &Path, uid: u32) -> io::Result<PathBuf> {
     publish(stage, &root)
 }
 
-fn bounded(dir: &File, name: &OsStr, cap: u64) -> io::Result<Vec<u8>> {
+pub(super) fn bounded(dir: &File, name: &OsStr, cap: u64) -> io::Result<Vec<u8>> {
     let handle = open_child(dir, name)?;
     let metadata = handle.metadata()?;
     if !metadata.is_file() || metadata.len() > cap {
