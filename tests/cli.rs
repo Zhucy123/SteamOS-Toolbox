@@ -864,7 +864,7 @@ fn ntfs_live_operations_preview_without_contacting_udisks_or_changing_system() {
             .output()
             .unwrap()
     };
-    for op in ["ntfs-mount-ro", "ntfs-unmount", "ntfs-check"] {
+    for op in ["ntfs-mount-ro", "ntfs-unmount", "ntfs-check", "ntfs-flags"] {
         let plan = run(&["--action", op, "0123456789ABCDEF"]);
         assert!(
             plan.status.success(),

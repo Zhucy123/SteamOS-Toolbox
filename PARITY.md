@@ -11,7 +11,7 @@
 | 第三方平台 | 安装或启动 Heroic/Lutris；Ubisoft Connect、Epic Games、Battle.net 官方启动器的独立 Wine 前缀安装、发现、启动、移出和恢复 | 在 SteamOS 实机核验厂商安装与登录；评估无需手装 Wine 的兼容运行时（不复用旧版预制前缀） |
 | 网络/远程 | RustDesk、Remmina 的 Flatpak 路线；官方 Watt Toolkit 的私有安装、启动、移出和恢复 | UU、迅游、奇游、Watt Toolkit 的证书操作与回滚、AnyDesk（官方便携包在当前开发环境无法读取验证）、ToDesk（官方 Linux 包要求系统集成）、AskLink，含相应卸载 |
 | Clover / EFI | 标准挂载只读诊断；完整 Clover 目录逐文件校验备份与私有恢复演练；独立 Clover 设置入口及主题、超时、默认卷的私有草稿；已可写 VFAT 上经确认的单配置文件应用和同次挂载回滚（图形与 CLI） | 安装/重装；桌面授权应用与跨启动恢复；UEFI 顺序修复；整分区备份和实际恢复 |
-| Windows 互通盘 / NTFS | Windows 引导证据决定专用 GUI 入口；NTFS 枚举、会话只读挂载、受控卸载、只读一致性检查，fstab 草稿、恢复副本、授权持久只读挂载和原样撤销 | SteamOS 实机验证重启与 systemd 自动挂载；更细的脏标志诊断与修复；替代确认与安全回滚 |
+| Windows 互通盘 / NTFS | Windows 引导证据决定专用 GUI 入口；NTFS 枚举、会话只读挂载、受控卸载、只读一致性检查，NTFS 3.1 脏标志单独诊断（主记录和镜像交叉核验），fstab 草稿、恢复副本、授权持久只读挂载和原样撤销 | SteamOS 实机验证重启与 systemd 自动挂载；休眠辨别和可验证修复；替代确认与安全回滚 |
 | 虚拟内存 | Swap/ZRAM 诊断、ZRAM 草稿、系统受管既有 ZRAM 单元会话暂停与恢复；已有 zram0 的下次启动大小上限与定向撤销/恢复；已装生成器且空白系统支持初始 ZRAM 配置；ext4 的独立 Swap 文件准备、下次启动登记、撤销及重新登记 | CryoByte 模式、Btrfs Swap 文件、缺少系统生成器时的发行版级安装；处理断电、退出和空间不足 |
 | 设备和系统杂项 | Steam Deck 原厂摇杆/扳机校准入口；Steam Hosts 精确清理草稿及私有备份；独立管理员命令支持定向应用及字节级撤销 | Deck 上验证实际校准；在真实 SteamOS 上验收 Hosts 文件及解析行为；非 Deck 不假定有 Valve 校准程序 |
 | 工具箱自身 | 双语与深浅色记忆 | 其余主题；自动更新检查、签名验包和可回滚的一键更新 |

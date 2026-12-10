@@ -1,5 +1,5 @@
 //! User-session NTFS operations through UDisks2, never sudo or fs repair.
-use crate::ntfs;
+use crate::{ntfs, ntfs_flags};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -19,7 +19,7 @@ use std::{
 use zbus::{
     blocking::{Connection, Proxy, connection::Builder},
     proxy::{CacheProperties, MethodFlags},
-    zvariant::{OwnedObjectPath, OwnedValue, Value},
+    zvariant::{OwnedFd, OwnedObjectPath, OwnedValue, Value},
 };
 
 const SERVICE: &str = "org.freedesktop.UDisks2";
@@ -30,6 +30,7 @@ enum Operation {
     Mount,
     Unmount,
     Check,
+    Flags,
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +46,7 @@ impl Request {
             "ntfs-mount-ro" => Operation::Mount,
             "ntfs-unmount" => Operation::Unmount,
             "ntfs-check" => Operation::Check,
+            "ntfs-flags" => Operation::Flags,
             _ => return Err("Invalid NTFS session action."),
         };
         Ok(Self { op, uuid })
@@ -63,6 +65,12 @@ impl Request {
             }
             (Operation::Unmount, false) => {
                 "只卸载本工具箱在当前会话创建的只读挂载。不强制卸载、不接管其他挂载，系统可能要求授权。"
+            }
+            (Operation::Flags, true) => {
+                "Read the on-disk NTFS dirty bit of this exact unmounted partition. May ask for authorization. Does not check hibernation, mount, repair, or write."
+            }
+            (Operation::Flags, false) => {
+                "只读取此未挂载 NTFS 分区的状态信息，系统可能要求授权。不检查 Windows 状态，不挂载、不修复、不写入分区。"
             }
             (Operation::Check, true) => {
                 "Ask UDisks for a read-only consistency check of this unmounted NTFS volume. Does not repair errors or mount the partition."
@@ -98,7 +106,7 @@ impl Request {
         if self.op == Operation::Mount {
             ntfs::ensure_no_fstab_entry(&volume)?;
         }
-        let client = Udisks::resolve(&volume, false)?;
+        let client = Udisks::resolve(&volume, self.op == Operation::Flags)?;
         self.apply(&client, &state.join(format!("{}.json", self.uuid)))
     }
 
@@ -174,6 +182,14 @@ impl Request {
                 } else {
                     receipt.mountpoint
                 })
+            }
+            Operation::Flags => {
+                if !points.is_empty() {
+                    return Err(io::Error::other(
+                        "Unmount this NTFS partition before reading its flags.",
+                    ));
+                }
+                Ok(format!("{}: {}", self.uuid, api.flags()?.report()))
             }
             Operation::Check => {
                 if !points.is_empty() {
@@ -274,6 +290,7 @@ pub(crate) trait Backend {
     fn identity(&self, point: &str) -> io::Result<Identity>;
     fn unmount(&self) -> io::Result<()>;
     fn check(&self) -> io::Result<bool>;
+    fn flags(&self) -> io::Result<ntfs_flags::Flags>;
 }
 
 pub(crate) type Dict<'a> = HashMap<&'a str, Value<'a>>;
@@ -437,6 +454,43 @@ impl Backend for Udisks {
             .ok_or_else(|| io::Error::other("UDisks returned no unmount confirmation."))
     }
 
+    fn flags(&self) -> io::Result<ntfs_flags::Flags> {
+        self.verify_block(true)?;
+        if !self.mount_points()?.is_empty() {
+            return Err(io::Error::other("Device already mounted."));
+        }
+        let block = self.proxy("org.freedesktop.UDisks2.Block")?;
+        let capacity: u64 = block.get_property("Size").map_err(io::Error::other)?;
+        let options = Dict::from([("flags", Value::from(libc::O_EXCL | libc::O_CLOEXEC))]);
+        let fd: OwnedFd = block
+            .call_with_flags(
+                "OpenDevice",
+                MethodFlags::AllowInteractiveAuth.into(),
+                &("r", options),
+            )
+            .map_err(io::Error::other)?
+            .ok_or_else(|| io::Error::other("UDisks returned no read-only descriptor."))?;
+        let fd: std::os::fd::OwnedFd = fd.into();
+        let file = fs::File::from(fd);
+        let meta = file.metadata()?;
+        let mode = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+        if mode < 0
+            || mode & libc::O_ACCMODE != libc::O_RDONLY
+            || mode & libc::O_PATH != 0
+            || !meta.file_type().is_block_device()
+            || meta.rdev() != self.device
+        {
+            return Err(io::Error::other(
+                "Unexpected device or descriptor access mode.",
+            ));
+        }
+        self.verify_block(true)?;
+        if !self.mount_points()?.is_empty() {
+            return Err(io::Error::other("Device became mounted."));
+        }
+        ntfs_flags::inspect(&file, capacity, &self.uuid)
+    }
+
     fn check(&self) -> io::Result<bool> {
         self.verify_block(false)?;
         if !self.mount_points()?.is_empty() {
@@ -552,11 +606,28 @@ mod tests {
             self.point.replace(None);
             Ok(())
         }
+        fn flags(&self) -> io::Result<ntfs_flags::Flags> {
+            self.calls.borrow_mut().push("flags");
+            Err(io::Error::other("No test disk"))
+        }
         fn check(&self) -> io::Result<bool> {
             self.calls.borrow_mut().push("check");
             Ok(self.consistent.get())
         }
     }
+
+    #[test]
+    fn flags_require_unmounted_partition_and_never_call_check_mount_or_repair() {
+        let request = Request::parse("ntfs-flags", UUID).unwrap();
+        let fake = Fake::default();
+        fake.point.replace(Some(POINT.to_owned()));
+        assert!(request.apply(&fake, Path::new("unused")).is_err());
+        assert!(fake.calls.borrow().is_empty());
+        fake.point.replace(None);
+        assert!(request.apply(&fake, Path::new("unused")).is_err());
+        assert_eq!(*fake.calls.borrow(), vec!["flags"]);
+    }
+
     #[test]
     fn session_only_unmounts_matching_owned_mount() {
         let base = tempfile::tempdir().unwrap();
