@@ -214,6 +214,20 @@ export component Toolbox inherits Window {
         }
         if !root.about && root.page == 5 : HorizontalLayout {
             spacing: 8px;
+            loader-op := ComboBox {
+                horizontal-stretch: 1;
+                enabled: !root.busy && !root.confirming;
+                model: root.english ? ["Install Decky user service", "Uninstall user service", "Start user service", "Stop user service"]
+                                     : ["安装 Decky 用户服务", "卸载用户服务", "启动用户服务", "停止用户服务"];
+            }
+            Button {
+                text: root.english ? "Preview service action" : "预览服务操作";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(23 + loader-op.current-index, false, ""); }
+            }
+        }
+        if !root.about && root.page == 5 : HorizontalLayout {
+            spacing: 8px;
             platform := ComboBox {
                 model: ["Epic Games", "Ubisoft Connect", "Battle.net", "Decky Loader"];
                 enabled: !root.busy && !root.confirming;

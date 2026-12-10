@@ -4,6 +4,7 @@ pub mod cache;
 pub mod catalog;
 pub mod clover;
 pub mod decky;
+pub mod decky_service;
 pub mod decky_store;
 pub mod flatpak;
 pub mod gaming;

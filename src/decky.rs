@@ -8,9 +8,6 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Component, Path, PathBuf},
-    process::{Command, Stdio},
-    thread,
-    time::{Duration, Instant},
 };
 
 const MAX_ARCHIVE: u64 = 256 * 1024 * 1024;
@@ -292,56 +289,9 @@ pub(crate) fn check_installation_ready() -> io::Result<()> {
 }
 
 fn require_inactive() -> io::Result<()> {
-    let mut child = Command::new("systemctl")
-        .args([
-            "show",
-            "--property=LoadState",
-            "--property=ActiveState",
-            "plugin_loader.service",
-        ])
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let stream = child
-        .stdout
-        .take()
-        .ok_or_else(|| io::Error::other("Decky service state unavailable."))?;
-    let read = thread::spawn(move || {
-        let mut buf = String::new();
-        stream.take(4097).read_to_string(&mut buf).map(|_| buf)
-    });
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        match child.try_wait() {
-            Ok(Some(s)) if s.success() => break,
-            Ok(Some(_)) => {
-                return Err(io::Error::other(
-                    "Decky service state could not be checked.",
-                ));
-            }
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(io::Error::other("Decky service check timed out."));
-            }
-        }
-    }
-    while !read.is_finished() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(10));
-    }
-    if !read.is_finished() {
-        return Err(io::Error::other("Decky service check timed out."));
-    }
-    let value = read
-        .join()
-        .map_err(|_| io::Error::other("Decky service state unavailable."))??;
-    if value.len() > 4096
-        || !value.lines().any(|l| l == "LoadState=loaded")
-        || !value.lines().any(|l| l == "ActiveState=inactive")
-    {
+    let official = crate::decky_service::state(false, "plugin_loader.service")?;
+    let toolbox = crate::decky_service::state(true, crate::decky_service::UNIT)?;
+    if !(official.loaded || toolbox.loaded) || !official.inactive || !toolbox.inactive {
         return Err(io::Error::other(
             "Stop the installed Decky Loader before changing plugin files.",
         ));

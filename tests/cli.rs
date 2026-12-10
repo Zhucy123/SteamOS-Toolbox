@@ -356,7 +356,7 @@ fn decky_requires_confirmation_and_stopped_service() {
     let systemctl = home.path().join("systemctl");
     fs::write(
         &systemctl,
-        "#!/bin/sh\nprintf 'LoadState=loaded\\nActiveState=active\\n'\n",
+        "#!/bin/sh\nif [ \"$1\" = --user ]; then printf 'LoadState=not-found\\nActiveState=inactive\\n'; else printf 'LoadState=loaded\\nActiveState=active\\n'; fi\n",
     )
     .unwrap();
     fs::set_permissions(&systemctl, fs::Permissions::from_mode(0o755)).unwrap();
@@ -376,7 +376,7 @@ fn decky_requires_confirmation_and_stopped_service() {
     if unsafe { libc::geteuid() } != 0 {
         fs::write(
             &systemctl,
-            "#!/bin/sh\nprintf 'LoadState=loaded\\nActiveState=inactive\\n'\n",
+            "#!/bin/sh\nif [ \"$1\" = --user ]; then printf 'LoadState=not-found\\nActiveState=inactive\\n'; else printf 'LoadState=loaded\\nActiveState=inactive\\n'; fi\n",
         )
         .unwrap();
         let result = run("Sample", &["--apply"]);
@@ -412,6 +412,29 @@ fn decky_store_preview_is_explicit_and_pinned_to_a_version() {
     assert!(!run("55@1.2.3#../elsewhere", &["--apply"]).status.success());
     assert!(
         !run("55@1.2.3#Sample", &["--system", "--apply"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn decky_user_service_never_installs_from_a_preview_or_via_system_scope() {
+    let home = tempfile::tempdir().unwrap();
+    let call = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .output()
+            .unwrap()
+    };
+    let preview = call(&["--action", "decky-service-install"]);
+    assert!(preview.status.success());
+    let text = String::from_utf8_lossy(&preview.stdout);
+    assert!(text.contains("user service") && text.contains("CEF local debugging"));
+    assert!(!home.path().join("homebrew").exists());
+    assert!(
+        !call(&["--action", "decky-service-install", "--system", "--apply"])
             .status
             .success()
     );
