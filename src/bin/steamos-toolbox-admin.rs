@@ -1,10 +1,12 @@
 //! Administrator entry point for a small fixed set of persistent system operations.
 use std::{env, process::ExitCode};
-use steamdeck_toolbox::{hosts_system, swap_system, zram_system::Operation};
+use steamdeck_toolbox::{
+    clover::firmware::OrderOperation, hosts_system, swap_system, zram_system::Operation,
+};
 
 fn usage() {
     println!(
-        "SteamOS Toolbox administrator helper\n\nsteamos-toolbox-admin zram set|bootstrap conservative|balanced [--apply|--print-config]\nsteamos-toolbox-admin zram rollback|restore [--apply]\nsteamos-toolbox-admin swap prepare|prepare-btrfs 1g|2g [--apply]\nsteamos-toolbox-admin swap arm|rollback [--apply]\nsteamos-toolbox-admin hosts clean|rollback [--apply]\n\nWithout --apply, no changes are made. Only --apply requires an administrator."
+        "SteamOS Toolbox administrator helper\n\nsteamos-toolbox-admin zram set|bootstrap conservative|balanced [--apply|--print-config]\nsteamos-toolbox-admin zram rollback|restore [--apply]\nsteamos-toolbox-admin swap prepare|prepare-btrfs 1g|2g [--apply]\nsteamos-toolbox-admin swap arm|rollback [--apply]\nsteamos-toolbox-admin hosts clean|rollback [--apply]\nsteamos-toolbox-admin clover-order first MOUNT [--apply]\nsteamos-toolbox-admin clover-order rollback [--apply]\n\nWithout --apply, no changes are made. Only --apply requires an administrator."
     );
 }
 
@@ -17,6 +19,39 @@ fn main() -> ExitCode {
     if arguments == ["--version"] {
         println!("SteamOS Toolbox Admin {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
+    }
+    if arguments.first().map(String::as_str) == Some("clover-order") {
+        let apply = arguments.last().is_some_and(|s| s == "--apply");
+        if apply {
+            arguments.pop();
+        }
+        let op = match OrderOperation::parse(&arguments[1..]) {
+            Ok(op) => op,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(2);
+            }
+        };
+        if !apply {
+            println!("Plan: {}\nNo changes made.", op.describe());
+            return ExitCode::SUCCESS;
+        }
+        return match op.apply() {
+            Ok(true) => {
+                println!(
+                    "Verified BootOrder change. BootNext and EFI files were unchanged; no reboot requested."
+                );
+                ExitCode::SUCCESS
+            }
+            Ok(false) => {
+                println!("No firmware write needed.");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if arguments.first().map(String::as_str) == Some("hosts") {
         let apply = arguments.last().is_some_and(|s| s == "--apply");

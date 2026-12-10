@@ -199,7 +199,7 @@ printf 'language=zh\nappearance=dark\n' > "$XDG_CONFIG_HOME/steamos-toolbox/pref
 for program in steamos-toolbox clover-settings; do
   export WAYLAND_DISPLAY="toolbox-$program"
   compositor="$output/weston-$program.log"
-  weston --backend=headless-backend.so --use-pixman --socket="$WAYLAND_DISPLAY" \
+  weston --no-config --shell=kiosk-shell.so --backend=headless-backend.so --use-pixman --socket="$WAYLAND_DISPLAY" \
     --width=1280 --height=800 --idle-time=0 --log="$compositor" &
   weston_pid=$!
   for _ in {1..80}; do
@@ -218,8 +218,8 @@ for program in steamos-toolbox clover-settings; do
   done
   grep -q 'ack_configure' "$log"
   grep -Eq 'wl_surface.*commit\(' "$log"
-  kill -0 "$app"
-  kill -0 "$weston_pid"
+  kill -0 "$app" || { cat "$compositor" "$log" >&2; exit 1; }
+  kill -0 "$weston_pid" || { cat "$compositor" "$log" >&2; exit 1; }
   kill "$app"
   wait "$app" 2>/dev/null || true
   app=""

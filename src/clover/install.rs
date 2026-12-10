@@ -124,7 +124,7 @@ fn read_small(path: &Path, max: usize) -> io::Result<Vec<u8>> {
     Ok(result)
 }
 
-fn secure_boot_off() -> io::Result<()> {
+pub(super) fn secure_boot_off() -> io::Result<()> {
     let dir = Path::new("/sys/firmware/efi/efivars");
     let gate = || {
         io::Error::other(

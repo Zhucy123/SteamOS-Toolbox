@@ -118,3 +118,39 @@ fn dedicated_btrfs_swap_previews_and_rejects_extra_arguments() {
             .success()
     );
 }
+
+#[test]
+fn clover_order_admin_previews_only_fixed_existing_variables() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_steamos-toolbox-admin"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let plan = run(&["clover-order", "first", "/esp"]);
+    assert!(plan.status.success());
+    let text = String::from_utf8_lossy(&plan.stdout);
+    assert!(
+        text.contains("BootOrder")
+            && text.contains("BootNext")
+            && text.contains("No changes made.")
+    );
+    assert!(run(&["clover-order", "rollback"]).status.success());
+    assert_eq!(
+        run(&["clover-order", "first", "/tmp/anything"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        run(&["clover-order", "rollback", "BootNext", "--apply"])
+            .status
+            .code(),
+        Some(2)
+    );
+    if unsafe { libc::geteuid() } != 0 {
+        let result = run(&["clover-order", "first", "/esp", "--apply"]);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("Only an administrator"));
+    }
+}

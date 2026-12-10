@@ -11,6 +11,9 @@ use std::{
     path::Path,
 };
 
+mod transaction;
+pub use transaction::Operation as OrderOperation;
+
 const VARIABLES: &str = "/sys/firmware/efi/efivars";
 const GUID: &str = "8be4df61-93ca-11d2-aa0d-00e098032b8c";
 const MAX_ORDER: usize = 128;
@@ -214,7 +217,7 @@ fn inventory(root: &Path) -> io::Result<Inventory> {
     })
 }
 
-pub fn inspect() -> io::Result<Inventory> {
+fn open_variables() -> io::Result<File> {
     let dir: File = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
@@ -227,7 +230,12 @@ pub fn inspect() -> io::Result<Inventory> {
     if unsafe { status.assume_init() }.f_type as u64 != 0xde5e81e4 {
         return Err(invalid());
     }
-    inventory(Path::new(&format!("/proc/self/fd/{fd}")))
+    Ok(dir)
+}
+
+pub fn inspect() -> io::Result<Inventory> {
+    let dir = open_variables()?;
+    inventory(&snapshot::fd_path(&dir))
 }
 
 /// A read-only reorder proposal for one already-existing, verified entry.
