@@ -22,7 +22,7 @@ jobs:
       - run: cargo build --locked --release
       - name: Package beta
         run: |
-          pkg=steamos-toolbox-0.2.0-beta.20-linux-x86_64
+          pkg=steamos-toolbox-0.2.0-beta.21-linux-x86_64
           mkdir -p "dist/$pkg"
           install -m 755 target/release/steamos-toolbox "dist/$pkg/"
           ln -s steamos-toolbox "dist/$pkg/steamdeck-toolbox"
@@ -61,5 +61,5 @@ jobs:
           '
       - uses: actions/upload-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.20-linux-x86_64
+          name: steamos-toolbox-0.2.0-beta.21-linux-x86_64
           path: dist/*.tar.gz*

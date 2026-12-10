@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.20`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.21`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 ## 运行
 
@@ -44,6 +44,8 @@
 ./steamos-toolbox --action catalog-install 'com.tencent.WeChat,org.fcitx.Fcitx5'
 ./steamos-toolbox --action flathub-mirror official
 ./steamos-toolbox --action ge-install latest
+./steamos-toolbox --action cachy-install latest
+./steamos-toolbox --action dw-install latest
 ./steamos-toolbox --action shader-backup 'APPID@/absolute/path/to/steamapps'
 ./steamos-toolbox --action shader-purge 'APPID@/absolute/path/to/steamapps'
 ./steamos-toolbox --action compat-backup 'APPID@/absolute/path/to/steamapps'
@@ -97,6 +99,8 @@ NTFS 会话挂载用系统 UDisks2 与桌面授权，不需要 sudo。工具箱�
 Windows 专用图形入口只在挂载的 EFI 分区有可识别 Windows 引导文件，或 UEFI 启动顺序有指向该文件的活动条目时显示。仅发现 NTFS 不算双系统。固件条目可能过期，检测也不证明 Windows 能启动。诊断仍可读取；不会自动挂载未访问的 EFI 分区。可直接运行包内 `clover-settings`，或运行 `steamos-toolbox --clover-settings` 打开独立配置页；超时、默认卷和主题目前只导出带原始备份的私有草稿，不写 EFI。
 
 设备页按硬件启用校准：仅在运行 SteamOS 的 Steam Deck 上，通过 Konsole 打开系统已安装的摇杆或扳机校准程序。工具箱不代为完成校准，也不修改其他设备的控制器。Hosts 清理草稿仅删除旧版明确列出的 Steam 域名，保留同一行的其他别名、localhost 与注释。私有目录内保留原件、候选和 SHA-512 记录；不会替换系统 hosts，不是 DNS 缓存刷新。
+
+原生 Steam 兼容层支持 GE-Proton、[CachyOS Proton SLR](https://github.com/CachyOS/proton-cachyos/releases) 和 [DW Proton 的发布方镜像](https://github.com/dawn-winery/dwproton-mirror/releases) 的稳定 x86_64 版本。CachyOS 不自动使用 v3/v4 或 nightly；DW 下载自其项目链接的 GitHub 发布镜像，不使用第三方代理或种子。先对照发布元数据的摘要再解包，安装不覆盖现有版本，卸载只针对工具箱有记录的同版本。现阶段未支持 Flatpak Steam 目录。
 
 ## 开发与验证
 

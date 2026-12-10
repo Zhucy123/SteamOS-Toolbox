@@ -6,7 +6,7 @@
 |---|---|---|
 | 软件库 | 按用户或系统列出、安装、批量卸载及更新；官方 Flathub 添加；四种镜像和官方源恢复；软件库本地搜索、范围过滤与勾选批量操作；同产品 ID 回退、Fcitx 中文附加包、Flathub 在线搜索与精确安装、用户桌面快捷方式 | 实机核验 |
 | Steam 缓存 | 多库识别和占用统计；按 App ID 同盘备份、恢复、清理着色器和 compatdata；永久清理仅限工具箱已验证备份，前缀须单独确认存档风险 | 实机核验可移动游戏库和系统支持的文件系统 |
-| GE-Proton | 原生 Steam 安装、发现、移除工具箱安装的版本；上游下载校验 | 旧版备用下载镜像、其他发行版（如原代码提供）、外部安装来源的安全管理 |
+| Proton 兼容层 | 原生 Steam 的 GE-Proton、CachyOS SLR 和 DW Proton 稳定 x86_64，发现、发布摘要校验、核对后安装及卸载工具箱版本；DW 使用发布方链接的镜像 | 可独立验证的备用下载、Flatpak Steam 范围、外部版本的明确管理；实机启动 |
 | Decky 与插件 | 已装插件清单；对普通完整 ZIP 做本地校验、安装、更新、移出与恢复；官方稳定目录的精确版本下载和校验；非 root Decky 用户服务安装、启动、停用、卸载 | 系统级 Decky 安装/卸载与已有服务迁移；ToMoon、Freedeck、LSFG-VK、Framegen 安装/更新/卸载；Lossless Scaling |
 | 第三方平台 | 安装或启动 Heroic/Lutris；Ubisoft Connect、Epic Games、Battle.net 官方启动器的独立 Wine 前缀安装、发现、启动、移出和恢复 | 在 SteamOS 实机核验厂商安装与登录；评估无需手装 Wine 的兼容运行时（不复用旧版预制前缀） |
 | 网络/远程 | RustDesk、Remmina 的 Flatpak 路线 | UU、迅游、奇游、Watt Toolkit（含证书操作与回滚）、AnyDesk、ToDesk、AskLink，含相应卸载 |

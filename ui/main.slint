@@ -193,6 +193,23 @@ export component Toolbox inherits Window {
                        source.current-index == 3 ? "ustc-mobile" : source.current-index == 4 ? "cernet" : "official"); }
                 }
             }
+            if operation.current-index == 4 || operation.current-index == 5 : HorizontalLayout {
+                spacing: 8px;
+                extra-proton := ComboBox {
+                    model: ["CachyOS Proton SLR", "DW Proton"];
+                    enabled: !root.busy && !root.confirming;
+                }
+                extra-tag := LineEdit {
+                    horizontal-stretch: 1;
+                    enabled: !root.busy && !root.confirming;
+                    placeholder-text: extra-proton.current-index == 0 ? "cachyos-11.0-20261015-slr / latest" : "dwproton-11.0-18 / latest";
+                }
+                Button {
+                    text: root.english ? "Preview selected Proton" : "预览该兼容层";
+                    enabled: !root.busy && !root.confirming;
+                    clicked => { root.preview(57 + 2 * extra-proton.current-index + (operation.current-index == 5 ? 1 : 0), false, extra-tag.text); }
+                }
+            }
             if operation.current-index == 1 || operation.current-index == 2 : VerticalLayout {
                 spacing: 4px;
                 property <bool> install-mode: operation.current-index == 1;

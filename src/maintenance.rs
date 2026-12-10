@@ -420,7 +420,7 @@ fn verify_purge_tree(root: &Path, dev: u64) -> io::Result<()> {
     Ok(())
 }
 
-fn reject_mounts(root: &Path, parents: &[&Path]) -> io::Result<()> {
+pub(crate) fn reject_mounts(root: &Path, parents: &[&Path]) -> io::Result<()> {
     let records = fs::read("/proc/self/mountinfo")?;
     if mount_inside(&records, root, parents) {
         return Err(io::Error::other(

@@ -968,3 +968,37 @@ fn device_tools_do_not_start_vendor_commands_or_read_hosts_on_preview() {
     }
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn proton_vendor_plans_require_family_specific_stable_tags_and_scope() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .output()
+            .unwrap()
+    };
+    for (install, remove, tag) in [
+        ("cachy-install", "cachy-remove", "cachyos-11.0-20261015-slr"),
+        ("dw-install", "dw-remove", "dwproton-11.0-18"),
+    ] {
+        let preview = run(&["--action", install, tag]);
+        assert!(preview.status.success());
+        assert!(String::from_utf8_lossy(&preview.stdout).contains("SHA-256"));
+        assert!(run(&["--action", remove, tag]).status.success());
+        assert!(
+            !run(&["--action", install, "cachyos-11.0-20261203-nightly"])
+                .status
+                .success()
+        );
+        assert!(
+            !run(&["--action", install, tag, "--system", "--apply"])
+                .status
+                .success()
+        );
+        assert!(!run(&["--action", remove, tag, "--apply"]).status.success());
+    }
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+}

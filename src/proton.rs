@@ -1,12 +1,12 @@
-//! Native Steam GE-Proton installs. No shell, external decompressor, or sudo.
+//! Verified native Steam compatibility-tool installs without shell or sudo.
 use flate2::read::GzDecoder;
 use serde::Deserialize;
-use sha2::{Digest, Sha512};
+use sha2::{Digest, Sha256, Sha512};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet, VecDeque},
     env, fs,
     io::{self, BufReader, Read, Write},
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, symlink},
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -14,6 +14,11 @@ use std::{
 
 const REPO: &str = "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/";
 const API: &str = "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/";
+const CACHY_REPO: &str = "https://github.com/CachyOS/proton-cachyos/releases/download/";
+const CACHY_API: &str = "https://api.github.com/repos/CachyOS/proton-cachyos/releases";
+const DW_REPO: &str = "https://github.com/dawn-winery/dwproton-mirror/releases/download/";
+const DW_API: &str = "https://api.github.com/repos/dawn-winery/dwproton-mirror/releases";
+
 const MAX_DOWNLOAD: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_UNPACKED: u64 = 6 * 1024 * 1024 * 1024;
 const MAX_FILES: usize = 100_000;
@@ -26,12 +31,18 @@ struct Asset {
     name: String,
     size: u64,
     browser_download_url: String,
+    #[serde(default)]
+    digest: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct Release {
     tag_name: String,
     assets: Vec<Asset>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
 }
 
 fn version(s: &str) -> bool {
@@ -65,6 +76,99 @@ fn select(release: &Release) -> Result<(&Asset, &Asset)> {
         }
     }
     Err("No matching x86_64 archive and SHA-512 file found on the official release.".into())
+}
+
+pub fn valid_cachy_tag(tag: &str) -> bool {
+    let Some(rest) = tag
+        .strip_prefix("cachyos-")
+        .and_then(|s| s.strip_suffix("-slr"))
+    else {
+        return false;
+    };
+    let Some((version, date)) = rest.split_once('-') else {
+        return false;
+    };
+    let Some((major, minor)) = version.split_once('.') else {
+        return false;
+    };
+    [major, minor]
+        .iter()
+        .all(|n| !n.is_empty() && n.len() <= 3 && n.bytes().all(|c| c.is_ascii_digit()))
+        && date.len() == 8
+        && date.bytes().all(|c| c.is_ascii_digit())
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum XzFamily {
+    Cachy,
+    Dw,
+}
+
+impl XzFamily {
+    const ALL: [Self; 2] = [Self::Cachy, Self::Dw];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cachy => "CachyOS Proton SLR",
+            Self::Dw => "DW Proton",
+        }
+    }
+
+    pub fn valid_tag(self, tag: &str) -> bool {
+        match self {
+            Self::Cachy => valid_cachy_tag(tag),
+            Self::Dw => tag
+                .strip_prefix("dwproton-")
+                .and_then(|n| n.split_once('-'))
+                .and_then(|(version, build)| version.split_once('.').map(|(a, b)| [a, b, build]))
+                .is_some_and(|xs| {
+                    xs.iter().all(|n| {
+                        !n.is_empty() && n.len() <= 4 && n.bytes().all(|b| b.is_ascii_digit())
+                    })
+                }),
+        }
+    }
+
+    fn source(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Cachy => (CACHY_API, CACHY_REPO),
+            Self::Dw => (DW_API, DW_REPO),
+        }
+    }
+
+    fn filename(self, tag: &str) -> String {
+        let prefix = if matches!(self, Self::Cachy) {
+            "proton-"
+        } else {
+            ""
+        };
+        format!("{prefix}{tag}-x86_64.tar.xz")
+    }
+}
+
+fn select_xz(release: &Release, family: XzFamily) -> Result<(&Asset, &str)> {
+    if release.draft || release.prerelease || !family.valid_tag(&release.tag_name) {
+        return Err("Expected a stable compatibility-tool release.".into());
+    }
+    let expected = family.filename(&release.tag_name);
+    let (_, repo) = family.source();
+    let destination = format!("{repo}{}/{expected}", release.tag_name);
+    let mut entries = release.assets.iter().filter(|a| a.name == expected);
+    let item = entries
+        .next()
+        .ok_or("The release does not publish a generic x86_64 archive.")?;
+    if entries.next().is_some()
+        || item.browser_download_url != destination
+        || !(1..=MAX_DOWNLOAD).contains(&item.size)
+    {
+        return Err("Unexpected or ambiguous official release asset.".into());
+    }
+    let digest = item
+        .digest
+        .as_deref()
+        .and_then(|s| s.strip_prefix("sha256:"))
+        .filter(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+        .ok_or("No SHA-256 in official release metadata; refusing download.")?;
+    Ok((item, digest))
 }
 
 fn checksum(text: &str, asset: &str) -> Result<String> {
@@ -114,10 +218,25 @@ fn directory(root: &Path, create: bool) -> Result<PathBuf> {
             Err(e) => return Err(e.into()),
         }
     }
-    if !fs::symlink_metadata(&path)?.is_dir() {
+    let meta = fs::symlink_metadata(&path)?;
+    if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o022 != 0 {
         return Err("compatibilitytools.d is not a real directory.".into());
     }
     Ok(path)
+}
+
+fn external_xz_name(name: &str) -> bool {
+    XzFamily::ALL.iter().any(|family| {
+        let Some(base) = name.strip_suffix("-x86_64") else {
+            return false;
+        };
+        let tag = if matches!(family, XzFamily::Cachy) {
+            base.strip_prefix("proton-").unwrap_or("")
+        } else {
+            base
+        };
+        family.valid_tag(tag)
+    })
 }
 
 pub fn installed() -> Result<Vec<(String, bool)>> {
@@ -136,17 +255,41 @@ pub fn installed() -> Result<Vec<(String, bool)>> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if version(&name) && entry.file_type()?.is_dir() {
-            versions.push((name, managed(&entry.path())));
+        if (version(&name)
+            || XzFamily::ALL.iter().any(|f| f.valid_tag(&name))
+            || external_xz_name(&name))
+            && entry.file_type()?.is_dir()
+        {
+            let owned = managed(&entry.path(), &name);
+            versions.push((name, owned));
         }
     }
     versions.sort_unstable();
     Ok(versions)
 }
 
-fn managed(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
-        && fs::symlink_metadata(path.join(MARKER)).is_ok_and(|m| m.is_file())
+fn managed(path: &Path, tag: &str) -> bool {
+    let uid = unsafe { libc::geteuid() };
+    if !fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && m.uid() == uid) {
+        return false;
+    }
+    let Ok(file) = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path.join(MARKER))
+    else {
+        return false;
+    };
+    if !file
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.uid() == uid && m.nlink() == 1)
+    {
+        return false;
+    }
+    let Ok(data) = bounded(file, 160) else {
+        return false;
+    };
+    data == format!("{tag}\n").as_bytes()
 }
 
 fn cancelled(cancel: &AtomicBool) -> Result<()> {
@@ -166,17 +309,37 @@ fn bounded<R: Read>(reader: R, size: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn download(
+fn asset_response(agent: &ureq::Agent, url: &str) -> Result<ureq::http::Response<ureq::Body>> {
+    let mut response = agent.get(url).call()?;
+    if response.status().is_redirection() {
+        let final_url = response
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .filter(|s| {
+                s.starts_with("https://release-assets.githubusercontent.com/")
+                    || s.starts_with("https://objects.githubusercontent.com/")
+            })
+            .ok_or("Unexpected GitHub asset redirect.")?;
+        response = agent.get(final_url).call()?;
+    }
+    if response.status() != 200 {
+        return Err("Expected a complete release response.".into());
+    }
+    Ok(response)
+}
+
+fn download<D: Digest>(
     agent: &ureq::Agent,
     asset: &Asset,
     target: &Path,
     expected: &str,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    let mut response = agent.get(&asset.browser_download_url).call()?;
+    let mut response = asset_response(agent, &asset.browser_download_url)?;
     let mut reader = response.body_mut().as_reader().take(asset.size + 1);
     let mut file = fs::File::create(target)?;
-    let mut hash = Sha512::new();
+    let mut hash = D::new();
     let mut actual = 0;
     let mut buf = vec![0u8; 128 * 1024];
     loop {
@@ -192,8 +355,15 @@ fn download(
         hash.update(&buf[..n]);
         file.write_all(&buf[..n])?;
     }
-    if actual != asset.size || format!("{:x}", hash.finalize()) != expected {
-        return Err("Archive SHA-512 or size does not match the official release.".into());
+    if actual != asset.size
+        || !hash
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+            .eq_ignore_ascii_case(expected)
+    {
+        return Err("Archive checksum or size does not match the official release.".into());
     }
     Ok(())
 }
@@ -212,6 +382,52 @@ fn confined_link(entry: &Path, target: &Path) -> bool {
     depth >= 1
 }
 
+fn confined_chain(link: &Path, target: &Path, links: &HashMap<PathBuf, PathBuf>) -> bool {
+    use std::ffi::OsString;
+    fn segments(p: &Path) -> Option<VecDeque<OsString>> {
+        p.components()
+            .filter_map(|item| match item {
+                Component::Normal(piece) => Some(Some(piece.to_owned())),
+                Component::ParentDir => Some(Some("..".into())),
+                Component::CurDir => None,
+                _ => Some(None),
+            })
+            .collect()
+    }
+    let Some(mut pending) = segments(target) else {
+        return false;
+    };
+    let Some(base) = link.parent() else {
+        return false;
+    };
+    let mut resolved = base.to_owned();
+    let mut redirects = 0;
+    while let Some(part) = pending.pop_front() {
+        if part == ".." {
+            if resolved.components().count() <= 1 {
+                return false;
+            }
+            resolved.pop();
+        } else {
+            resolved.push(part);
+            if let Some(target) = links.get(&resolved) {
+                redirects += 1;
+                if redirects > 40 {
+                    return false;
+                }
+                resolved.pop();
+                let Some(mut replacement) = segments(target) else {
+                    return false;
+                };
+                replacement.append(&mut pending);
+                pending = replacement;
+            }
+        }
+    }
+    true
+}
+
+#[cfg(test)]
 fn extract(
     input: impl Read,
     stage: &Path,
@@ -219,7 +435,23 @@ fn extract(
     stem: &str,
     cancel: &AtomicBool,
 ) -> Result<PathBuf> {
-    let mut archive = tar::Archive::new(GzDecoder::new(BufReader::new(input)));
+    extract_tar(
+        GzDecoder::new(BufReader::new(input)),
+        stage,
+        tag,
+        stem,
+        cancel,
+    )
+}
+
+fn extract_tar(
+    decoder: impl Read,
+    stage: &Path,
+    tag: &str,
+    stem: &str,
+    cancel: &AtomicBool,
+) -> Result<PathBuf> {
+    let mut archive = tar::Archive::new(decoder);
     let mut paths = HashSet::new();
     let mut links = Vec::new();
     let mut top: Option<PathBuf> = None;
@@ -290,6 +522,23 @@ fn extract(
             return Err("Unsupported special file in archive.".into());
         }
     }
+    let symlinks: HashMap<_, _> = links
+        .iter()
+        .filter(|(_, _, symbolic)| *symbolic)
+        .map(|(dest, target, _)| {
+            (
+                dest.strip_prefix(stage)
+                    .expect("our own staging path")
+                    .to_owned(),
+                target.clone(),
+            )
+        })
+        .collect();
+    for (link, target) in &symlinks {
+        if !confined_chain(link, target, &symlinks) {
+            return Err("Chained symlink leaves the release directory or loops.".into());
+        }
+    }
     // Hard links target regular files; symlinks are created last to prevent writes through them.
     for (dest, target, sym) in &links {
         if !sym {
@@ -314,16 +563,13 @@ fn extract(
     Ok(unpacked)
 }
 
-pub fn install(requested: &str, cancel: &AtomicBool) -> Result<String> {
-    if requested != "latest" && !version(requested) {
-        return Err("Invalid GE-Proton tag.".into());
-    }
-    let root = native_root()?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+fn github_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(1800)))
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_body(Some(Duration::from_secs(1500)))
         .https_only(true)
+        .max_redirects(0)
         .tls_config(
             ureq::tls::TlsConfig::builder()
                 .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -331,7 +577,15 @@ pub fn install(requested: &str, cancel: &AtomicBool) -> Result<String> {
         )
         .user_agent("SteamOS-Toolbox")
         .build()
-        .into();
+        .into()
+}
+
+pub fn install(requested: &str, cancel: &AtomicBool) -> Result<String> {
+    if requested != "latest" && !version(requested) {
+        return Err("Invalid GE-Proton tag.".into());
+    }
+    let root = native_root()?;
+    let agent = github_agent();
     let suffix = if requested == "latest" {
         "latest".to_owned()
     } else {
@@ -352,16 +606,16 @@ pub fn install(requested: &str, cancel: &AtomicBool) -> Result<String> {
     let stage = tempfile::Builder::new()
         .prefix(".toolbox-ge-")
         .tempdir_in(&dir)?;
-    let mut sum_response = agent.get(&sum.browser_download_url).call()?;
+    let mut sum_response = asset_response(&agent, &sum.browser_download_url)?;
     let expected = checksum(
         &String::from_utf8(bounded(sum_response.body_mut().as_reader(), 4096)?)?,
         &tar.name,
     )?;
     let archive = stage.path().join("release.tar.gz");
-    download(&agent, tar, &archive, &expected, cancel)?;
+    download::<Sha512>(&agent, tar, &archive, &expected, cancel)?;
     let stem = tar.name.trim_end_matches(".tar.gz");
-    let unpacked = extract(
-        fs::File::open(archive)?,
+    let unpacked = extract_tar(
+        GzDecoder::new(BufReader::new(fs::File::open(archive)?)),
         stage.path(),
         &release.tag_name,
         stem,
@@ -374,17 +628,90 @@ pub fn install(requested: &str, cancel: &AtomicBool) -> Result<String> {
     Ok(release.tag_name)
 }
 
+pub fn install_xz(family: XzFamily, requested: &str, cancel: &AtomicBool) -> Result<String> {
+    if !cfg!(target_arch = "x86_64") || (requested != "latest" && !family.valid_tag(requested)) {
+        return Err("Use a stable tag of the selected family on x86_64 SteamOS.".into());
+    }
+    if unsafe { libc::geteuid() } == 0 {
+        return Err("Run as the regular Steam user.".into());
+    }
+    let root = native_root()?;
+    let agent = github_agent();
+    let (api, _) = family.source();
+    let release = if requested == "latest" {
+        let mut metadata = agent.get(format!("{api}?per_page=30")).call()?;
+        let releases: Vec<Release> =
+            serde_json::from_slice(&bounded(metadata.body_mut().as_reader(), 4 * 1024 * 1024)?)?;
+        releases
+            .into_iter()
+            .find(|r| !r.draft && !r.prerelease && family.valid_tag(&r.tag_name))
+            .ok_or("No stable release found for the selected family.")?
+    } else {
+        let mut metadata = agent.get(format!("{api}/tags/{requested}")).call()?;
+        serde_json::from_slice(&bounded(metadata.body_mut().as_reader(), 2 * 1024 * 1024)?)?
+    };
+    if requested != "latest" && requested != release.tag_name {
+        return Err("Official release tag did not match the request.".into());
+    }
+    let (asset, digest) = select_xz(&release, family)?;
+    let dir = directory(&root, true)?;
+    let final_path = dir.join(&release.tag_name);
+    if fs::symlink_metadata(&final_path).is_ok()
+        || fs::symlink_metadata(dir.join(asset.name.trim_end_matches(".tar.xz"))).is_ok()
+    {
+        return Err("This Proton version already exists; nothing replaced.".into());
+    }
+    let stage = tempfile::Builder::new()
+        .prefix(".toolbox-proton-")
+        .tempdir_in(&dir)?;
+    let archive = stage.path().join("release.tar.xz");
+    download::<Sha256>(&agent, asset, &archive, digest, cancel)?;
+    install_xz_archive(
+        &archive,
+        stage.path(),
+        &release.tag_name,
+        &asset.name,
+        &final_path,
+        cancel,
+    )?;
+    Ok(release.tag_name)
+}
+
+fn install_xz_archive(
+    archive: &Path,
+    stage: &Path,
+    tag: &str,
+    name: &str,
+    dest: &Path,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let stream = xz2::stream::Stream::new_stream_decoder(256 * 1024 * 1024, 0)?;
+    let decoder = xz2::read::XzDecoder::new_stream(fs::File::open(archive)?, stream);
+    let unpacked = extract_tar(
+        decoder,
+        stage,
+        tag,
+        name.trim_end_matches(".tar.xz"),
+        cancel,
+    )?;
+    cancelled(cancel)?;
+    fs::write(unpacked.join(MARKER), format!("{tag}\n"))?;
+    crate::safe_fs::rename_new(&unpacked, dest)?;
+    Ok(())
+}
+
 pub fn remove(tag: &str) -> Result<()> {
-    if !version(tag) {
-        return Err("Invalid GE-Proton tag.".into());
+    if !version(tag) && !XzFamily::ALL.iter().any(|family| family.valid_tag(tag)) {
+        return Err("Invalid managed Proton tag.".into());
     }
     let root = native_root()?;
     let dir = directory(&root, false)?;
     let path = dir.join(tag);
-    if !managed(&path) {
+    if !managed(&path, tag) {
         return Err("Only releases installed by SteamOS Toolbox can be removed here.".into());
     }
     crate::safe_fs::require_steam_closed()?;
+    crate::maintenance::reject_mounts(&path, &[])?;
     let quarantine = tempfile::Builder::new()
         .prefix(".toolbox-ge-remove-")
         .tempdir_in(&dir)?;
@@ -399,15 +726,103 @@ mod tests {
     use flate2::{Compression, write::GzEncoder};
 
     #[test]
+    fn xz_metadata_pins_publisher_and_generic_architecture_and_requires_hash() {
+        for (family, tag) in [
+            (XzFamily::Cachy, "cachyos-11.0-20261015-slr"),
+            (XzFamily::Dw, "dwproton-11.0-18"),
+        ] {
+            let asset = family.filename(tag);
+            let mut release = Release {
+                tag_name: tag.into(),
+                draft: false,
+                prerelease: false,
+                assets: vec![Asset {
+                    name: asset.clone(),
+                    size: 400,
+                    digest: Some(format!("sha256:{}", "1".repeat(64))),
+                    browser_download_url: format!("{}{tag}/{asset}", family.source().1),
+                }],
+            };
+            assert!(select_xz(&release, family).is_ok());
+            release.assets[0].digest = None;
+            assert!(select_xz(&release, family).is_err());
+            release.assets[0].digest = Some(format!("sha256:{}", "1".repeat(64)));
+            release.assets[0].browser_download_url = "https://unrelated.example/file".into();
+            assert!(select_xz(&release, family).is_err());
+            release.prerelease = true;
+            assert!(select_xz(&release, family).is_err());
+        }
+    }
+
+    #[test]
+    fn chained_links_cannot_change_the_base_depth_to_escape() {
+        let links = HashMap::from([(PathBuf::from("root/a/shallow"), PathBuf::from(".."))]);
+        assert!(confined_chain(
+            Path::new("root/link"),
+            Path::new("a/shallow/proton"),
+            &links
+        ));
+        assert!(!confined_chain(
+            Path::new("root/link"),
+            Path::new("a/shallow/../outside"),
+            &links
+        ));
+    }
+
+    #[test]
+    #[ignore = "requires both official downloaded archives and unpack space; never starts Proton"]
+    fn stages_verified_real_cachy_and_dw_releases() {
+        for (family, key, tag, digest) in [
+            (
+                XzFamily::Cachy,
+                "TOOLBOX_CACHY_TEST",
+                "cachyos-11.0-20261015-slr",
+                "35e16eab636724e3ed7aa8e2dbc33eb8e102e0c63bbc28b5a39af544c75d5bd3",
+            ),
+            (
+                XzFamily::Dw,
+                "TOOLBOX_DW_TEST",
+                "dwproton-11.0-18",
+                "bfa4a6342238d0b88ab9588da3fd51ec69637008dfd82c2e2775a438e19e5290",
+            ),
+        ] {
+            let archive = PathBuf::from(env::var_os(key).expect(key));
+            let mut input = fs::File::open(&archive).unwrap();
+            let mut sha = Sha256::new();
+            io::copy(&mut input, &mut sha).unwrap();
+            assert_eq!(format!("{:x}", sha.finalize()), digest);
+            let base = tempfile::tempdir().unwrap();
+            let stage = base.path().join("stage");
+            fs::create_dir(&stage).unwrap();
+            let dest = base.path().join(tag);
+            install_xz_archive(
+                &archive,
+                &stage,
+                tag,
+                &family.filename(tag),
+                &dest,
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            assert!(managed(&dest, tag));
+            assert!(dest.join("compatibilitytool.vdf").is_file());
+            assert!(dest.join("proton").is_file());
+        }
+    }
+
+    #[test]
     fn accepts_new_arch_specific_pair_not_aarch64() {
         let tag = "GE-Proton11-17";
         let asset = |suffix: &str| Asset {
             name: format!("{tag}-{suffix}"),
             size: 128,
             browser_download_url: format!("{REPO}{tag}/{tag}-{suffix}"),
+            digest: None,
         };
         let r = Release {
             tag_name: tag.into(),
+            draft: false,
+            prerelease: false,
             assets: vec![
                 asset("aarch64.tar.gz"),
                 asset("aarch64.sha512sum"),
