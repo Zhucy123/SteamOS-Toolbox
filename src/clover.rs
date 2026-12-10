@@ -23,6 +23,7 @@ pub struct Status {
     pub mount: &'static str,
     pub readable: bool,
     pub config: bool,
+    pub settings_writable: bool,
     pub loader: bool,
 }
 
@@ -98,6 +99,8 @@ pub fn inspect() -> io::Result<Vec<Status>> {
         result.push(Status {
             mount,
             readable: dir.is_ok(),
+            settings_writable: unsafe { libc::geteuid() } != 0
+                && dir.as_ref().is_ok_and(|_| live::appears_writable(mount)),
             loader: dir.as_ref().is_ok_and(|p| {
                 child(p, KEY_FILES[0].0)
                     .is_ok_and(|f| fs::symlink_metadata(f).is_ok_and(|m| m.is_file()))
@@ -396,6 +399,7 @@ impl Settings {
         let container = drafts(home, uid)?;
         let work = tempfile::Builder::new()
             .prefix("clover-settings-")
+            .permissions(fs::Permissions::from_mode(0o700))
             .tempdir_in(&container)?;
         file(work.path(), "original-config.plist", bytes)?;
         file(work.path(), "config.plist", &out)?;
@@ -491,6 +495,7 @@ mod tests {
         let path = settings
             .export_from(config, home.path(), unsafe { libc::geteuid() })
             .unwrap();
+        assert_eq!(fs::symlink_metadata(&path).unwrap().mode() & 0o777, 0o700);
         assert_eq!(
             fs::read(path.join("original-config.plist")).unwrap(),
             config

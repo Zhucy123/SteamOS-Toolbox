@@ -41,6 +41,7 @@ tool() {
   runuser -u "$username" -- env HOME="$scratch/home" "$binary" "$@"
 }
 drafts="$scratch/home/.steamos-toolbox-drafts"
+tool --inspect clover --en | grep -F '/esp: Configuration found · directory writable'
 tool --action clover-backup /esp --apply
 backup=$(find "$drafts" -maxdepth 1 -type d -name 'clover-*' -printf '%f\n')
 [[ "$backup" =~ ^clover-[A-Za-z0-9]{5,24}$ ]]
@@ -62,5 +63,12 @@ cp "$drafts/$draft/config.plist" /esp/EFI/CLOVER/config.plist
 tool --action clover-settings-rollback "/esp|$draft" --apply
 cmp "$scratch/original.plist" /esp/EFI/CLOVER/config.plist
 diff -r /esp/EFI/CLOVER "$drafts/$rehearsal/CLOVER"
+mount -i -o remount,ro,nodev,nosuid,noexec /esp
+tool --inspect clover --en | grep -F '/esp: Configuration found · read only'
+if tool --action clover-settings-apply "/esp|$draft" --apply; then
+  echo 'Should refuse replacement on a read-only EFI mount.' >&2
+  exit 1
+fi
+cmp "$scratch/original.plist" /esp/EFI/CLOVER/config.plist
 printf '%s\n' 'VFAT image: complete backup, rehearsal, single-file apply, changed-content rejection, exact rollback passed.'
 FIXTURE

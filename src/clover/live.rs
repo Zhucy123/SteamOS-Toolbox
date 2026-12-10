@@ -3,9 +3,10 @@ use super::{KEY_FILES, STANDARD, accepted_mount, child, drafts, file, private, s
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
 use std::{
+    ffi::CString,
     fs::{self, File},
     io::{self, Write},
-    os::fd::AsRawFd,
+    os::{fd::AsRawFd, unix::ffi::OsStrExt},
     path::{Path, PathBuf},
 };
 
@@ -110,6 +111,31 @@ fn install(dir: &File, name: &str, expected: &[u8], desired: &[u8]) -> io::Resul
     temp.close()?;
     dir.sync_all()?;
     Ok(())
+}
+
+/// Read-only availability hint. The execution path still reopens and rechecks everything.
+pub(super) fn appears_writable(mount: &'static str) -> bool {
+    fn probe(mount: &'static str) -> io::Result<bool> {
+        let mount = accepted_mount(&fs::read_to_string(super::MOUNTINFO)?, mount)?;
+        let mount = snapshot::open_dir(&mount)?;
+        snapshot::confirm_vfat(&mount)?;
+        let clover = snapshot::named_dir(&snapshot::named_dir(&mount, "EFI")?, "CLOVER")?;
+        let directory = snapshot::fd_path(&clover);
+        let active = child(&directory, KEY_FILES[1].0)?;
+        if !fs::symlink_metadata(&active)?.is_file() {
+            return Ok(false);
+        }
+        let path = CString::new(directory.as_os_str().as_bytes())?;
+        Ok(unsafe {
+            libc::faccessat(
+                libc::AT_FDCWD,
+                path.as_ptr(),
+                libc::W_OK | libc::X_OK,
+                libc::AT_EACCESS,
+            )
+        } == 0)
+    }
+    probe(mount).unwrap_or(false)
 }
 
 impl Change {

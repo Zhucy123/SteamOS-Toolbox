@@ -38,6 +38,8 @@ impl View {
 struct Report {
     zh: String,
     en: String,
+    #[cfg(feature = "gui")]
+    clover_mounts: Vec<slint::SharedString>,
 }
 
 impl Report {
@@ -45,6 +47,8 @@ impl Report {
         Self {
             zh: String::new(),
             en: String::new(),
+            #[cfg(feature = "gui")]
+            clover_mounts: vec!["[ EFI ]".into()],
         }
     }
     fn line(&mut self, zh: impl std::fmt::Display, en: impl std::fmt::Display) {
@@ -278,18 +282,23 @@ fn report(view: View) -> Report {
             );
         }
         View::Clover => {
-            out.line(
-                "Clover 引导设置 · 只读原配置",
-                "Clover boot settings · original configuration is read-only",
-            );
+            out.line("Clover 引导设置", "Clover boot settings");
             match clover::inspect() {
                 Ok(items) if !items.is_empty() => for item in items {
-                    let (zh, en) = if item.config { ("找到配置", "Configuration found") } else { ("未找到可读配置", "No readable configuration") };
+                    let (zh, en) = if item.settings_writable {
+                        #[cfg(feature = "gui")]
+                        out.clover_mounts.push(item.mount.into());
+                        ("找到配置 · 可写", "Configuration found · directory writable")
+                    } else if item.config {
+                        ("找到配置 · 只读", "Configuration found · read only")
+                    } else {
+                        ("未找到可读配置", "No readable configuration")
+                    };
                     out.line(format!("{}：{zh}", item.mount), format!("{}: {en}", item.mount));
                 },
                 _ => out.line("未识别可访问的标准 VFAT 挂载点。也可使用已验证的 clover- 备份。", "No accessible standard VFAT mount. An existing verified clover- backup can also be used."),
             }
-            out.line("可导出超时、默认卷和主题草稿，不修改 EFI、固件顺序或原始备份。", "Export a timeout, default volume and theme draft without changing EFI, firmware order or the original backup.");
+            out.line("可导出超时、默认卷和主题草稿。仅在可写的 EFI 上可预览应用和撤销；未确认不改动。", "Export a timeout, default volume and theme draft. Preview apply and rollback only on writable EFI. Nothing changes without confirmation.");
         }
         View::Advanced => {
             let (zh, en) = match dualboot::inspect() {
@@ -615,6 +624,19 @@ fn catalog_state(view: View) -> Option<(flatpak::Status, flatpak::Status)> {
 }
 
 #[cfg(feature = "gui")]
+fn clover_target_available(
+    page: i32,
+    mounts: &slint::ModelRc<slint::SharedString>,
+    target: &str,
+) -> bool {
+    page == 7
+        && target.starts_with('/')
+        && target
+            .split_once('|')
+            .is_some_and(|(mount, _)| slint::Model::iter(mounts).any(|path| path.as_str() == mount))
+}
+
+#[cfg(feature = "gui")]
 fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
     use slint::ComponentHandle;
     let app = Toolbox::new()?;
@@ -682,6 +704,9 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
                 if let Some((system, user)) = catalog {
                     set_catalog(&app, system, user);
                 }
+                app.set_clover_mounts(
+                    std::rc::Rc::new(slint::VecModel::from(data.clover_mounts)).into(),
+                );
                 app.set_summary_zh(data.zh.into());
                 app.set_summary_en(data.en.into());
                 app.set_busy(false);
@@ -737,7 +762,12 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
     let request = pending.clone();
     app.on_preview(move |index, system, target| {
         let Some(app) = weak.upgrade() else { return };
-        if app.get_busy() {
+        if app.get_busy() || app.get_confirming() {
+            return;
+        }
+        if matches!(index, 72 | 73)
+            && !clover_target_available(app.get_page(), &app.get_clover_mounts(), &target)
+        {
             return;
         }
         let op = match index {
@@ -813,6 +843,8 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
             69 => "lsfg-native-install",
             70 => "lsfg-native-remove",
             71 => "lsfg-native-restore",
+            72 => "clover-settings-apply",
+            73 => "clover-settings-rollback",
             _ => return,
         };
         let scope = if system {
@@ -866,12 +898,21 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
         let (weak, cancel) = (weak.clone(), cancel.clone());
         let view = View::from_index(app.get_page());
         std::thread::spawn(move || {
+            let drafted = matches!(&action, Action::Clover(clover::Request::Settings(_)));
             let result = action.execute(&cancel);
             let catalog = catalog_state(view);
             let data = report(view);
             let _ = weak.upgrade_in_event_loop(move |app| {
                 if let Some((system, user)) = catalog {
                     set_catalog(&app, system, user);
+                }
+                if drafted
+                    && let Ok(Some(ref path)) = result
+                    && let Some(name) = std::path::Path::new(path)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                {
+                    app.set_clover_draft_id(name.into());
                 }
                 let (zh, en) = match result {
                     Ok(Some(detail)) => (format!("完成：{detail}"), format!("Done: {detail}")),
@@ -883,6 +924,9 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
                 };
                 app.set_notice_zh(zh.into());
                 app.set_notice_en(en.into());
+                app.set_clover_mounts(
+                    std::rc::Rc::new(slint::VecModel::from(data.clover_mounts)).into(),
+                );
                 app.set_summary_zh(data.zh.into());
                 app.set_summary_en(data.en.into());
                 app.set_cancellable(false);
@@ -1057,6 +1101,35 @@ mod render_tests {
         fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
             Ok(self.0.clone())
         }
+    }
+
+    #[test]
+    fn clover_live_controls_require_listed_writable_mount_and_clover_page() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        assert!(set_platform(Box::new(Headless(window))).is_ok());
+        let gui = Toolbox::new().unwrap();
+        gui.set_page(7);
+        assert!(!gui.get_clover_live_available());
+        let mounts = Rc::new(slint::VecModel::from(vec![
+            slint::SharedString::from("[ EFI ]"),
+            "/esp".into(),
+        ]))
+        .into();
+        gui.set_clover_mounts(mounts);
+        assert!(gui.get_clover_live_available());
+        let mounts = gui.get_clover_mounts();
+        let id = "clover-settings-Opened1";
+        assert!(clover_target_available(7, &mounts, &format!("/esp|{id}")));
+        assert!(!clover_target_available(7, &mounts, &format!("/efi|{id}")));
+        assert!(!clover_target_available(7, &mounts, "/esp-unsupported"));
+        assert!(!clover_target_available(
+            7,
+            &mounts,
+            &format!("[ EFI ]|{id}")
+        ));
+        assert!(!clover_target_available(4, &mounts, &format!("/esp|{id}")));
+        gui.set_page(4);
+        assert!(!gui.get_clover_live_available());
     }
 
     #[test]

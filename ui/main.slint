@@ -18,6 +18,9 @@ export component Toolbox inherits Window {
     background: root.light ? #eef3f7 : #101720;
 
     in property <bool> clover-only;
+    in property <[string]> clover-mounts;
+    in-out property <string> clover-draft-id;
+    out property <bool> clover-live-available: !root.about && root.page == 7 && root.clover-mounts.length > 1;
     in property <bool> calibrate-sticks;
     in property <bool> calibrate-triggers;
     in-out property <bool> windows-detected;
@@ -546,6 +549,29 @@ export component Toolbox inherits Window {
                 text: root.english ? "Preview settings draft" : "预览配置草稿";
                 enabled: !root.busy && !root.confirming;
                 clicked => { root.preview(46, false, settings-source.text + "|" + (seconds.text == "" ? "-" : seconds.text) + "|" + (default-volume.text == "" ? "-" : default-volume.text) + "|" + (theme.text == "" ? "-" : theme.text)); }
+            }
+        }
+        if root.clover-live-available : HorizontalLayout {
+            spacing: 8px;
+            efi-mount := ComboBox {
+                model: root.clover-mounts;
+                enabled: !root.busy && !root.confirming;
+            }
+            live-draft := LineEdit {
+                text <=> root.clover-draft-id;
+                horizontal-stretch: 1;
+                enabled: !root.busy && !root.confirming;
+                placeholder-text: root.english ? "clover-settings- draft folder name" : "clover-settings- 草稿目录名";
+            }
+            Button {
+                text: root.english ? "Preview EFI apply" : "预览应用到 EFI";
+                enabled: !root.busy && !root.confirming && live-draft.text != "" && efi-mount.current-index > 0;
+                clicked => { root.preview(72, false, efi-mount.current-value + "|" + live-draft.text); }
+            }
+            Button {
+                text: root.english ? "Preview rollback" : "预览撤销";
+                enabled: !root.busy && !root.confirming && live-draft.text != "" && efi-mount.current-index > 0;
+                clicked => { root.preview(73, false, efi-mount.current-value + "|" + live-draft.text); }
             }
         }
         if !root.about && (root.page == 3 || root.page == 4 || root.page == 5 || root.page == 6 || root.page == 7 || root.page == 8) : VerticalLayout {
