@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.67`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.68`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -192,6 +192,8 @@ cargo build --locked --release
 
 迁移旧版前，可运行 `./steamos-toolbox --inspect decky-retirement`，仅核对 [官方 CLI 安装器](https://github.com/SteamDeckHomebrew/decky-installer/blob/main/cli/install_release.sh) 生成的稳定版或预发行版系统服务。检测已加载单元、无覆盖配置、已生效的内容、启用状态和进程；只能确认已停止且已禁用的标准服务是否适合规划退役。它不停止、不禁用、不卸载，也不运行钩子；不确认加载器二进制是否可信。需要同时用 `--inspect decky-services` 检查用户服务。系统总线不可用、服务已定制或状态不全时，不能把结果当作可迁移。
 
+如果旧系统单元已由管理员停止并禁用，先预览 `./steamos-toolbox-admin decky-legacy park 账户名`，然后用已核验的管理员程序加 `--apply`。只接受自动核验通过的旧式单元，不接管仍运行、有覆盖配置或改过内容的服务。工具箱把原配置字节移到 `/etc/systemd/system/.steamos-toolbox-decky-retired/plugin_loader.service`，不同版本不覆盖，且不会读入这个配置来运行旧加载器。不会修改启用链接、用户单元、加载器、插件或设置，也不会重载或重启系统。请在合适的时候重启，确认旧系统单元已经消失再继续。归档保留用于人工恢复；工具箱不重新注册旧 root 单元。
+
 退役旧系统和用户服务后，用 `--action decky-service-install-stopped --apply` 安装未启动、未启用的工具箱 Decky 用户服务。若已安装并停止该服务，可用 `--decky-state-restore decky-state-ID settings --apply`（或 `data`）把一类备份恢复到当前用户不存在的同名目录。不会合并或覆盖已有数据。需要撤销时用 `--decky-state-park decky-state-ID settings --apply`，只移回同一收据恢复且未改变的数据，放到私有备份中，不删除。恢复和撤回命令不改变服务状态。恢复完成后，用 `--action decky-service-activate --apply` 验证此单元、启用并启动；若旧目录仍在，保留现有目录或用恢复演练查看，不要强行覆盖。两种安装都会为原生 Steam 创建本地调试标记，但迁移模式不会提前启动加载器。
 
 ### 原版 Decky 图形插件
@@ -229,8 +231,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.67
-archive=steamos-toolbox-0.2.0-beta.67-linux-x86_64.tar.gz
+version=0.2.0-beta.68
+archive=steamos-toolbox-0.2.0-beta.68-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```

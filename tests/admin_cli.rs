@@ -185,3 +185,23 @@ fn cryo_style_memory_profile_and_16g_previews_do_not_apply_settings() {
         assert!(String::from_utf8_lossy(&plan.stdout).contains("16 GiB"));
     }
 }
+
+#[test]
+fn decky_legacy_park_is_an_explicit_account_scoped_preview() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_steamos-toolbox-admin"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let ok = run(&["decky-legacy", "park", "deck"]);
+    assert!(ok.status.success());
+    assert!(String::from_utf8_lossy(&ok.stdout).contains("No changes made."));
+    for args in [
+        &["decky-legacy", "park", "/home/deck"][..],
+        &["decky-legacy", "park", "--apply"][..],
+        &["decky-legacy", "restore", "deck"][..],
+    ] {
+        assert_eq!(run(args).status.code(), Some(2));
+    }
+}

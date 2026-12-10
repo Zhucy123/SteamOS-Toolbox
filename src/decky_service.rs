@@ -724,7 +724,24 @@ pub(crate) fn systemctl_at(
     user: bool,
     args: &[&str],
 ) -> io::Result<(bool, String)> {
-    let mut child = Command::new(executable)
+    systemctl_run(executable, user, args, false)
+}
+
+pub(crate) fn systemctl_clean_system(args: &[&str]) -> io::Result<(bool, String)> {
+    systemctl_run("/usr/bin/systemctl", false, args, true)
+}
+
+fn systemctl_run(
+    executable: &str,
+    user: bool,
+    args: &[&str],
+    clean: bool,
+) -> io::Result<(bool, String)> {
+    let mut command = Command::new(executable);
+    if clean {
+        command.env_clear();
+    }
+    let mut child = command
         .arg(if user { "--user" } else { "--system" })
         .args(args)
         .env("LC_ALL", "C")
