@@ -18,6 +18,7 @@ const DROP_DIR: &str = "systemd/zram-generator.conf.d";
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Operation {
     Set(zram::Profile),
+    Bootstrap(zram::Profile),
     Rollback,
     Restore,
 }
@@ -26,9 +27,12 @@ impl Operation {
     pub fn parse(args: &[String]) -> Result<Self, &'static str> {
         match args {
             [kind, profile] if kind == "set" => zram::Profile::parse(profile).map(Self::Set),
+            [kind, profile] if kind == "bootstrap" => {
+                zram::Profile::parse(profile).map(Self::Bootstrap)
+            }
             [kind] if kind == "rollback" => Ok(Self::Rollback),
             [kind] if kind == "restore" => Ok(Self::Restore),
-            _ => Err("Use set conservative|balanced, rollback, or restore."),
+            _ => Err("Use set or bootstrap conservative|balanced, rollback, or restore."),
         }
     }
 
@@ -36,6 +40,10 @@ impl Operation {
         match self {
             Self::Set(p) => format!(
                 "Create only /etc/{DROP_DIR}/{DROP_IN} for an existing generated zram0 swap device. Cap virtual size at {} MiB or half of RAM, whichever is lower. Does not change swap priority or compression. Takes effect on a future boot; never reloads services.",
+                p.cap_mib()
+            ),
+            Self::Bootstrap(p) => format!(
+                "Prepare an initial zram0 for a future boot only where zram-generator is already installed and no competing ZRAM policy or device exists. Cap at {} MiB or half of RAM. Never loads a module or activates swap now.",
                 p.cap_mib()
             ),
             Self::Rollback => format!(
@@ -49,7 +57,8 @@ impl Operation {
 
     pub fn proposed_config(self) -> Option<String> {
         match self {
-            Self::Set(p) => Some(proposal(p)),
+            Self::Set(p) => Some(proposal(p, false)),
+            Self::Bootstrap(p) => Some(proposal(p, true)),
             _ => None,
         }
     }
@@ -61,7 +70,16 @@ impl Operation {
                 "Only an administrator can apply the system profile. No changes made.",
             ));
         }
-        if matches!(self, Self::Set(_) | Self::Restore) {
+        let root = Path::new("/");
+        let restore_bootstrap = if self == Self::Restore {
+            owned_dir(&root.join("etc").join(DROP_DIR), 0)?;
+            profile_kind(&root.join("etc").join(DROP_DIR).join(PARKED), 0)?
+        } else {
+            false
+        };
+        if matches!(self, Self::Bootstrap(_)) || restore_bootstrap {
+            pristine_runtime(root, 0)?;
+        } else if matches!(self, Self::Set(_) | Self::Restore) {
             // Require a currently generated *swap*, not a zram device used as a mount.
             let unit = Path::new("/run/systemd/generator/dev-zram0.swap");
             owned_dir(unit.parent().unwrap(), 0)?;
@@ -72,7 +90,7 @@ impl Operation {
                 ));
             }
         }
-        apply_at(Path::new("/"), 0, self)
+        apply_at(root, 0, self)
     }
 }
 
@@ -90,11 +108,16 @@ fn generated_unit(bytes: &[u8]) -> bool {
         })
 }
 
-fn proposal(profile: zram::Profile) -> String {
+fn proposal(profile: zram::Profile, bootstrap: bool) -> String {
     // Both older and current upstream generators recognize this sizing pair.
     // Modern zram-size expressions alone are silently ignored by the old parser.
+    let mark = if bootstrap {
+        "# Initial configuration; no previous zram0 policy.\n"
+    } else {
+        ""
+    };
     format!(
-        "# Managed by SteamOS Toolbox; edit outside this file.\n[zram0]\nzram-fraction = 0.5\nmax-zram-size = {}\n",
+        "# Managed by SteamOS Toolbox; edit outside this file.\n{mark}[zram0]\nzram-fraction = 0.5\nmax-zram-size = {}\n",
         profile.cap_mib()
     )
 }
@@ -136,18 +159,175 @@ fn protected_bytes(path: &Path, uid: u32, single_link: bool) -> io::Result<Vec<u
     Ok(bytes)
 }
 
-fn exact(path: &Path, uid: u32) -> io::Result<()> {
+fn profile_kind(path: &Path, uid: u32) -> io::Result<bool> {
     let bytes = protected_bytes(path, uid, true)?;
-    if [zram::Profile::Conservative, zram::Profile::Balanced]
-        .into_iter()
-        .any(|p| proposal(p).as_bytes() == bytes)
-    {
-        Ok(())
-    } else {
-        Err(io::Error::other(
-            "File is not an unchanged Toolbox profile; no changes made.",
-        ))
+    for bootstrap in [false, true] {
+        if [zram::Profile::Conservative, zram::Profile::Balanced]
+            .into_iter()
+            .any(|p| proposal(p, bootstrap).as_bytes() == bytes)
+        {
+            return Ok(bootstrap);
+        }
     }
+    Err(io::Error::other(
+        "File is not an unchanged Toolbox profile; no changes made.",
+    ))
+}
+
+// Reject masks, local overrides and legacy managers instead of assuming which
+// service will win on a future boot. Only paths provided by system packages.
+fn pristine_runtime(root: &Path, uid: u32) -> io::Result<()> {
+    owned_dir(&root.join("run/systemd/system"), uid)?;
+    for base in ["run", "etc"] {
+        absent(
+            &root
+                .join(base)
+                .join("systemd/system-generators/zram-generator"),
+        )?;
+    }
+    let mut packaged = false;
+    for base in ["usr/local/lib", "usr/lib"] {
+        let path = root
+            .join(base)
+            .join("systemd/system-generators/zram-generator");
+        match fs::symlink_metadata(&path) {
+            Ok(m) => {
+                owned_dir(path.parent().unwrap(), uid)?;
+                if !m.is_file()
+                    || m.uid() != uid
+                    || m.mode() & 0o022 != 0
+                    || m.mode() & 0o111 == 0
+                    || m.len() == 0
+                {
+                    return Err(io::Error::other(
+                        "Unverified system zram-generator executable.",
+                    ));
+                }
+                packaged = true;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+        }
+    }
+    if !packaged {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "Install zram-generator from the system distributor first; no files were changed.",
+        ));
+    }
+    let template = ["usr/local/lib", "usr/lib"].into_iter().any(|base| {
+        let p = root
+            .join(base)
+            .join("systemd/system/systemd-zram-setup@.service");
+        p.parent()
+            .is_some_and(|parent| owned_dir(parent, uid).is_ok())
+            && protected_bytes(&p, uid, false).is_ok_and(|content| !content.is_empty())
+    });
+    if !template {
+        return Err(io::Error::other(
+            "The packaged systemd ZRAM setup service is missing.",
+        ));
+    }
+    let mut cmdline = Vec::new();
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(root.join("proc/cmdline"))?
+        .take(16385)
+        .read_to_end(&mut cmdline)?;
+    if cmdline.len() > 16384 {
+        return Err(io::Error::other("Cannot verify the kernel command line."));
+    }
+    if String::from_utf8_lossy(&cmdline)
+        .split_ascii_whitespace()
+        .any(|p| p == "systemd.zram" || p.starts_with("systemd.zram="))
+    {
+        return Err(io::Error::other(
+            "ZRAM is controlled by the current kernel command line.",
+        ));
+    }
+    for dev in fs::read_dir(root.join("sys/block"))? {
+        let name = dev?.file_name();
+        if name.as_encoded_bytes().starts_with(b"zram") {
+            return Err(io::Error::other(
+                "An existing ZRAM device prevents initial setup.",
+            ));
+        }
+    }
+    let fstab = root.join("etc/fstab");
+    if let Some(bytes) = optional_bytes(&fstab, uid)? {
+        if String::from_utf8_lossy(&bytes).lines().any(|line| {
+            line.split_ascii_whitespace()
+                .next()
+                .is_some_and(|first| !first.starts_with('#') && first.contains("zram"))
+        }) {
+            return Err(io::Error::other(
+                "An existing fstab ZRAM entry prevents initial setup.",
+            ));
+        }
+    }
+    for base in [
+        "etc/systemd/system",
+        "run/systemd/system",
+        "run/systemd/generator",
+        "run/systemd/generator.early",
+        "run/systemd/generator.late",
+        "usr/local/lib/systemd/system",
+        "usr/lib/systemd/system",
+    ] {
+        let dir = root.join(base);
+        for unit in [
+            "dev-zram0.swap",
+            "dev-zram0.swap.d",
+            "dev-zram0.swap.wants",
+            "swap.target.wants/dev-zram0.swap",
+            "swap.target.requires/dev-zram0.swap",
+            "systemd-zram-setup@zram0.service",
+            "systemd-zram-setup@zram0.service.d",
+            "zram-swap.service",
+            "zramswap.service",
+            "zram.service",
+            "multi-user.target.wants/zram-swap.service",
+            "multi-user.target.wants/zramswap.service",
+        ] {
+            absent(&dir.join(unit))?;
+        }
+        if base.starts_with("etc/") || base.starts_with("run/") {
+            absent(&dir.join("systemd-zram-setup@.service"))?;
+            absent(&dir.join("systemd-zram-setup@.service.d"))?;
+        }
+    }
+    Ok(())
+}
+
+fn optional_bytes(path: &Path, uid: u32) -> io::Result<Option<Vec<u8>>> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+        Ok(_) => protected_bytes(path, uid, false).map(Some),
+    }
+}
+
+fn bootstrap_conflicts(root: &Path, uid: u32, logical: &Path) -> io::Result<()> {
+    for base in ROOTS {
+        let sys = root.join(base).join("systemd");
+        absent(&sys.join("zram-generator.conf"))?;
+        let dir = root.join(base).join(DROP_DIR);
+        match fs::symlink_metadata(&dir) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+            Ok(_) => owned_dir(&dir, uid)?,
+        }
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.path() != logical && entry.file_name().as_encoded_bytes().ends_with(b".conf") {
+                return Err(io::Error::other(
+                    "An existing ZRAM configuration prevents initial setup.",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn absent(path: &Path) -> io::Result<()> {
@@ -193,7 +373,10 @@ fn apply_at(root: &Path, uid: u32, op: Operation) -> io::Result<()> {
     let sys = root.join("etc/systemd");
     owned_dir(&sys, uid)?;
     let folder = root.join("etc").join(DROP_DIR);
-    if matches!(op, Operation::Set(_)) {
+    if matches!(op, Operation::Bootstrap(_)) {
+        bootstrap_conflicts(root, uid, &folder.join(DROP_IN))?;
+    }
+    if matches!(op, Operation::Set(_) | Operation::Bootstrap(_)) {
         match fs::DirBuilder::new().mode(0o755).create(&folder) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -217,12 +400,20 @@ fn apply_at(root: &Path, uid: u32, op: Operation) -> io::Result<()> {
     let fd = PathBuf::from(format!("/proc/self/fd/{}", pinned.as_raw_fd()));
     let active = fd.join(DROP_IN);
     let backup = fd.join(PARKED);
+    let bootstrap = match op {
+        Operation::Bootstrap(_) => true,
+        Operation::Restore => profile_kind(&backup, uid)?,
+        _ => false,
+    };
+    if bootstrap {
+        bootstrap_conflicts(root, uid, &logical)?;
+    }
     match op {
-        Operation::Set(profile) => {
+        Operation::Set(profile) | Operation::Bootstrap(profile) => {
             absent(&active)?;
             absent(&backup)?;
             let mut stage = tempfile::NamedTempFile::new_in(&fd)?;
-            stage.write_all(proposal(profile).as_bytes())?;
+            stage.write_all(proposal(profile, bootstrap).as_bytes())?;
             stage
                 .as_file()
                 .set_permissions(fs::Permissions::from_mode(0o644))?;
@@ -230,11 +421,10 @@ fn apply_at(root: &Path, uid: u32, op: Operation) -> io::Result<()> {
             stage.persist_noclobber(&active).map_err(|e| e.error)?;
         }
         Operation::Rollback => {
-            exact(&active, uid)?;
+            profile_kind(&active, uid)?;
             safe_fs::rename_new(&active, &backup)?;
         }
         Operation::Restore => {
-            exact(&backup, uid)?;
             safe_fs::rename_new(&backup, &active)?;
         }
     }
@@ -262,7 +452,7 @@ mod tests {
         apply_at(root.path(), uid, set).unwrap();
         assert_eq!(
             fs::read(&active).unwrap(),
-            proposal(zram::Profile::Balanced).as_bytes()
+            proposal(zram::Profile::Balanced, false).as_bytes()
         );
         assert!(apply_at(root.path(), uid, set).is_err());
         apply_at(root.path(), uid, Operation::Rollback).unwrap();
@@ -298,5 +488,70 @@ mod tests {
         assert!(generated_unit(
             b"[Unit]\nRequires=systemd-zram-setup@zram0.service\n[Swap]\nWhat=/dev/zram0\n"
         ));
+    }
+    #[test]
+    fn initial_profile_refuses_all_vendor_configs_and_supports_exact_rollback_restore() {
+        let root = tempfile::tempdir().unwrap();
+        let sys = root.path().join("etc/systemd");
+        let vendor = root.path().join("usr/lib").join(DROP_DIR);
+        fs::create_dir_all(&sys).unwrap();
+        fs::create_dir_all(&vendor).unwrap();
+        let uid = unsafe { libc::geteuid() };
+        let op = Operation::Bootstrap(zram::Profile::Conservative);
+        let active = root.path().join("etc").join(DROP_DIR).join(DROP_IN);
+        fs::write(vendor.join("10-vendor.conf"), "[zram1]\n").unwrap();
+        assert!(apply_at(root.path(), uid, op).is_err());
+        assert!(!active.exists());
+        fs::remove_file(vendor.join("10-vendor.conf")).unwrap();
+        apply_at(root.path(), uid, op).unwrap();
+        assert!(profile_kind(&active, uid).unwrap());
+        apply_at(root.path(), uid, Operation::Rollback).unwrap();
+        fs::write(sys.join("zram-generator.conf"), "[zram0]\n").unwrap();
+        assert!(apply_at(root.path(), uid, Operation::Restore).is_err());
+        assert!(!active.exists());
+        fs::remove_file(sys.join("zram-generator.conf")).unwrap();
+        apply_at(root.path(), uid, Operation::Restore).unwrap();
+        assert!(profile_kind(&active, uid).unwrap());
+    }
+
+    #[test]
+    fn pristine_check_rejects_masks_kernel_policy_devices_and_foreign_units() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let uid = unsafe { libc::geteuid() };
+        for dir in [
+            "run/systemd/system",
+            "etc/systemd/system-generators",
+            "usr/lib/systemd/system-generators",
+            "usr/lib/systemd/system",
+            "sys/block",
+            "proc",
+        ] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        fs::write(root.join("proc/cmdline"), "quiet").unwrap();
+        assert!(pristine_runtime(root, uid).is_err());
+        let binary = root.join("usr/lib/systemd/system-generators/zram-generator");
+        fs::write(&binary, "# dummy fixture; never run").unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(
+            root.join("usr/lib/systemd/system/systemd-zram-setup@.service"),
+            "[Service]\n",
+        )
+        .unwrap();
+        assert!(pristine_runtime(root, uid).is_ok());
+        let mask = root.join("etc/systemd/system-generators/zram-generator");
+        symlink("/dev/null", &mask).unwrap();
+        assert!(pristine_runtime(root, uid).is_err());
+        fs::remove_file(mask).unwrap();
+        fs::write(root.join("proc/cmdline"), "quiet systemd.zram=0").unwrap();
+        assert!(pristine_runtime(root, uid).is_err());
+        fs::write(root.join("proc/cmdline"), "quiet").unwrap();
+        let dev = root.join("sys/block/zram0");
+        fs::create_dir(&dev).unwrap();
+        assert!(pristine_runtime(root, uid).is_err());
+        fs::remove_dir(dev).unwrap();
+        fs::write(root.join("run/systemd/system/dev-zram0.swap"), "[Swap]\n").unwrap();
+        assert!(pristine_runtime(root, uid).is_err());
     }
 }

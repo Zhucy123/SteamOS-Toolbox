@@ -27,3 +27,29 @@ for test in conservative:16384000:2048 balanced:16384000:4096 balanced:1048576:5
   # Both the older Ubuntu build and the Debian build log the selected capacity.
   grep -E "zram0.*${limit}( ?Mi?B|[^0-9])" "$fixture/log"
 done
+
+# A blank system should emit no unit. The initial config is the only input
+# that creates the zram0 swap unit; do not use the real /sys or start a service.
+initial="$scratch/initial"
+for state in absent enabled removed; do
+  root="$initial/$state/root"
+  out="$initial/$state/units"
+  dir="$root/etc/systemd/zram-generator.conf.d"
+  mkdir -p "$dir" "$root/proc" "$out"
+  printf 'MemTotal:       16384000 kB\n' > "$root/proc/meminfo"
+  : > "$root/proc/cmdline"
+  "$admin" zram bootstrap conservative --print-config > "$dir/.90-steamos-toolbox.parked"
+  if [[ "$state" == enabled ]]; then
+    mv "$dir/.90-steamos-toolbox.parked" "$dir/90-steamos-toolbox.conf"
+  elif [[ "$state" == absent ]]; then
+    rm "$dir/.90-steamos-toolbox.parked"
+  fi
+  env SYSTEMD_LOG_LEVEL=debug RUST_LOG=debug ZRAM_GENERATOR_ROOT="$root" \
+    "$generator" "$out" "$out" "$out" >"$initial/$state/log" 2>&1 || { cat "$initial/$state/log"; exit 1; }
+  if [[ "$state" == enabled ]]; then
+    grep -Fx 'What=/dev/zram0' "$out/dev-zram0.swap"
+    grep -E 'zram0.*2048( ?Mi?B|[^0-9])' "$initial/$state/log"
+  else
+    test ! -e "$out/dev-zram0.swap"
+  fi
+done

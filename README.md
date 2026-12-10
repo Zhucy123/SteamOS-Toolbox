@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.33`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.34`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 ## 运行
 
@@ -141,3 +141,7 @@ cargo build --locked --release
 先用普通工具导出草稿，或运行 `steamos-toolbox-admin hosts clean` 看操作计划。只有显式以管理员身份执行 `steamos-toolbox-admin hosts clean --apply` 才会改动 `/etc/hosts`。只移除旧工具指定的 Steam 别名；不添加映射、保留其他别名和注释、不清 DNS 缓存。
 
 `steamos-toolbox-admin hosts rollback --apply` 只在当前文件仍与工具保存的结果完全相同时，才还原原文件。事务文件仅管理员可读，保留一组原始/清理状态；不吸收之后的外部编辑，也不处理链接、容器绑定的 hosts、含扩展属性的文件或只读文件系统。
+
+### 初次配置 ZRAM
+
+系统已有发行版提供的 zram-generator、但没有任何 ZRAM 配置或设备时，可用 `steamos-toolbox-admin zram bootstrap conservative|balanced` 查看计划。只在手动以管理员身份传入 `--apply` 时写入用于未来启动的配置：分别以 2 GiB 或 4 GiB 为上限，且不超过总内存的一半。不安装系统包、不加载模块、不改变当前交换空间。已有 ZRAM 的系统仍用 `zram set`；如遇其他生成器配置、服务、掩码或内核参数则拒绝。

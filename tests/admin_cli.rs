@@ -78,3 +78,24 @@ fn hosts_cleanup_previews_and_rejects_custom_paths_or_unprivileged_apply() {
         assert!(String::from_utf8_lossy(&output.stderr).contains("Only an administrator"));
     }
 }
+
+#[test]
+fn initial_zram_previews_fixed_profiles_without_reading_live_devices() {
+    let bin = env!("CARGO_BIN_EXE_steamos-toolbox-admin");
+    let run = |args: &[&str]| Command::new(bin).args(args).output().unwrap();
+    let out = run(&["zram", "bootstrap", "conservative", "--print-config"]);
+    assert!(out.status.success());
+    let config = String::from_utf8(out.stdout).unwrap();
+    assert!(config.contains("Initial configuration"));
+    assert!(config.contains("max-zram-size = 2048"));
+    assert!(
+        !run(&["zram", "bootstrap", "/tmp/zram", "--apply"])
+            .status
+            .success()
+    );
+    if unsafe { libc::geteuid() } != 0 {
+        let out = run(&["zram", "bootstrap", "balanced", "--apply"]);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("Only an administrator"));
+    }
+}

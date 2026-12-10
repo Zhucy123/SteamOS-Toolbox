@@ -4,7 +4,7 @@ use steamdeck_toolbox::{hosts_system, swap_system, zram_system::Operation};
 
 fn usage() {
     println!(
-        "SteamOS Toolbox administrator helper\n\nsteamos-toolbox-admin zram set conservative|balanced [--apply|--print-config]\nsteamos-toolbox-admin zram rollback|restore [--apply]\nsteamos-toolbox-admin swap prepare 1g|2g [--apply]\nsteamos-toolbox-admin swap arm|rollback [--apply]\nsteamos-toolbox-admin hosts clean|rollback [--apply]\n\nWithout --apply, no changes are made. Only --apply requires an administrator."
+        "SteamOS Toolbox administrator helper\n\nsteamos-toolbox-admin zram set|bootstrap conservative|balanced [--apply|--print-config]\nsteamos-toolbox-admin zram rollback|restore [--apply]\nsteamos-toolbox-admin swap prepare 1g|2g [--apply]\nsteamos-toolbox-admin swap arm|rollback [--apply]\nsteamos-toolbox-admin hosts clean|rollback [--apply]\n\nWithout --apply, no changes are made. Only --apply requires an administrator."
     );
 }
 
@@ -105,7 +105,7 @@ fn main() -> ExitCode {
         Some("--print-config") => match op.proposed_config() {
             Some(s) => print!("{s}"),
             None => {
-                eprintln!("Only zram set can print a proposed configuration.");
+                eprintln!("Only zram set and bootstrap can print a proposed configuration.");
                 return ExitCode::from(2);
             }
         },
