@@ -20,30 +20,46 @@ jobs:
       - run: cargo test --locked --no-default-features
       - run: cargo test --locked --release
       - run: cargo build --locked --release
-      - name: Exercise desktop entry point at 1280×800
-        shell: bash
-        run: |
-          export HOME="$(mktemp -d)"
-          xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" bash -ceu '
-            target/release/steamos-toolbox >"$HOME/gui.log" 2>&1 &
-            app=$!
-            cleanup() { kill "$app" 2>/dev/null || true; cat "$HOME/gui.log"; }
-            trap cleanup EXIT
-            timeout 15s xdotool search --sync --onlyvisible --name "^SteamOS Toolbox$"
-            kill -0 "$app"
-          '
       - name: Package beta
         run: |
-          pkg=steamos-toolbox-0.2.0-beta.15-linux-x86_64
+          pkg=steamos-toolbox-0.2.0-beta.16-linux-x86_64
           mkdir -p "dist/$pkg"
           install -m 755 target/release/steamos-toolbox "dist/$pkg/"
           ln -s steamos-toolbox "dist/$pkg/steamdeck-toolbox"
+          ln -s steamos-toolbox "dist/$pkg/clover-settings"
           "dist/$pkg/steamdeck-toolbox" --version
           cp README.md ROADMAP.md FEATURES.md PARITY.md COMPATIBILITY.md TEST-PLAN.md LICENSE "dist/$pkg/"
           cp -r licenses "dist/$pkg/"
           tar -C dist -czf "dist/$pkg.tar.gz" "$pkg"
           (cd dist && sha256sum "$pkg.tar.gz" > "$pkg.tar.gz.sha256")
+      - name: Verify extracted package and both desktop entry points
+        shell: bash
+        run: |
+          archive=$(find dist -maxdepth 1 -name '*.tar.gz' -printf '%f\n')
+          test -n "$archive"
+          (cd dist && sha256sum -c "$archive.sha256")
+          unpack=$(mktemp -d)
+          export HOME="$(mktemp -d)"
+          tar -C "$unpack" -xzf "dist/$archive"
+          cd "$unpack/${archive%.tar.gz}"
+          ./steamdeck-toolbox --version
+          ./clover-settings --inspect clover --en
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" bash -ceu '
+            launch_and_check() {
+              "./$1" >"$HOME/gui.log" 2>&1 &
+              app=$!
+              local status=0
+              timeout 15s xdotool search --sync --onlyvisible --name "$2" || status=$?
+              kill -0 "$app" || status=1
+              kill "$app" 2>/dev/null || true
+              wait "$app" 2>/dev/null || true
+              cat "$HOME/gui.log"
+              return "$status"
+            }
+            launch_and_check steamos-toolbox "^SteamOS Toolbox$"
+            launch_and_check clover-settings "^SteamOS Toolbox - Clover Settings$"
+          '
       - uses: actions/upload-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.15-linux-x86_64
+          name: steamos-toolbox-0.2.0-beta.16-linux-x86_64
           path: dist/*.tar.gz*

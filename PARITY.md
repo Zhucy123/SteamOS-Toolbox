@@ -10,8 +10,8 @@
 | Decky 与插件 | 已装插件清单；对普通完整 ZIP 做本地校验、安装、更新、移出与恢复；官方稳定目录的精确版本下载和校验；非 root Decky 用户服务安装、启动、停用、卸载 | 系统级 Decky 安装/卸载与已有服务迁移；ToMoon、Freedeck、LSFG-VK、Framegen 安装/更新/卸载；Lossless Scaling |
 | 第三方平台 | 安装或启动 Heroic/Lutris；Ubisoft Connect、Epic Games、Battle.net 官方启动器的独立 Wine 前缀安装、发现、启动、移出和恢复 | 在 SteamOS 实机核验厂商安装与登录；评估无需手装 Wine 的兼容运行时（不复用旧版预制前缀） |
 | 网络/远程 | RustDesk、Remmina 的 Flatpak 路线 | UU、迅游、奇游、Watt Toolkit（含证书操作与回滚）、AnyDesk、ToDesk、AskLink，含相应卸载 |
-| Clover / EFI | 标准挂载只读诊断；两个关键文件备份与恢复演练 | 安装/重装；引导配置与主题、超时、默认项；UEFI 顺序修复；完整备份和实际恢复 |
-| Windows 互通盘 / NTFS | NTFS 枚举、只读挂载方案、fstab 私有备份和恢复副本 | 安装和卸载持久挂载；NTFS 脏标志检测与修复；替代确认与安全回滚 |
+| Clover / EFI | 标准挂载只读诊断；两个关键文件备份与恢复演练；独立 Clover 设置入口及主题、超时、默认卷的私有草稿 | 安装/重装；经验证的草稿写入与回滚；UEFI 顺序修复；完整备份和实际恢复 |
+| Windows 互通盘 / NTFS | Windows 引导证据决定专用 GUI 入口；NTFS 枚举、只读挂载方案、fstab 私有备份和恢复副本 | 安装和卸载持久挂载；NTFS 脏标志检测与修复；替代确认与安全回滚 |
 | 虚拟内存 | Swap/ZRAM 诊断、ZRAM 草稿 | CryoByte 模式、Swap 文件、ZRAM 实际安装/变更、清理与回滚；处理断电、退出和空间不足 |
 | 设备和系统杂项 | — | 摇杆/扳机校准、Hosts 缓存清理 |
 | 工具箱自身 | 双语与深浅色记忆 | 其余主题；自动更新检查、签名验包和可回滚的一键更新 |

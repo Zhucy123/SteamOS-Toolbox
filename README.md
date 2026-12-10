@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.15`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.16`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 ## 运行
 
@@ -54,6 +54,8 @@
 ./steamos-toolbox --action ntfs-rollback ntfs-EXAMPLE
 ./steamos-toolbox --action clover-backup /esp
 ./steamos-toolbox --action clover-rehearse clover-EXAMPLE
+./clover-settings
+./steamos-toolbox --action clover-settings-draft '/esp|10|SteamOS|classic'
 ./steamos-toolbox --action decky-plugin-install 'FOLDER@/absolute/plugin.zip#SHA256'
 ./steamos-toolbox --action decky-plugin-remove 'FOLDER'
 ./steamos-toolbox --action decky-store-install 'ID@VERSION#FOLDER'
@@ -77,9 +79,11 @@ Decky 本地管理仅支持已有、当前用户可维护的标准安装。安�
 
 三个 Windows 启动器需要可用的本机 Wine 与桌面会话，下载源分别来自 [Ubisoft](https://www.ubisoft.com/en-us/ubisoft-connect)、[Epic Games](https://store.epicgames.com/en-US/download) 和 [Battle.net](https://download.battle.net/en-us/desktop)。工具箱只接受已核对的 HTTPS 分发地址、重定向和 Windows EXE 格式，记录实际下载的 SHA-256，不当作厂商签名。独立前缀只隔离配置，不是进程沙盒。卸载会移出并保留整个前缀，已有备份时不会覆盖；恢复也不会覆盖活动前缀。它不会代为登录、安装游戏或导入旧版预制前缀。安装器在云端完成下载检查，未执行，Wine 兼容性需实机验收。
 
+Windows 专用图形入口只在挂载的 EFI 分区有可识别 Windows 引导文件，或 UEFI 启动顺序有指向该文件的活动条目时显示。仅发现 NTFS 不算双系统。固件条目可能过期，检测也不证明 Windows 能启动。诊断仍可读取；不会自动挂载未访问的 EFI 分区。可直接运行包内 `clover-settings`，或运行 `steamos-toolbox --clover-settings` 打开独立配置页；超时、默认卷和主题目前只导出带原始备份的私有草稿，不写 EFI。
+
 ## 开发与验证
 
-Ubuntu 22.04 CI 构建 Linux x86_64 包，执行 Rust 测试和 X11 窗口启动检查。它不能代表所有 SteamOS 设备均已实测。新增模块按[兼容性规则](COMPATIBILITY.md)和[跨设备验收清单](TEST-PLAN.md)验证。
+Ubuntu 22.04 CI 构建 Linux x86_64 包，执行 Rust 测试，并在核验 SHA-256 后解包启动主界面和独立 Clover 界面（X11）。它不能代表所有 SteamOS 设备均已实测。新增模块按[兼容性规则](COMPATIBILITY.md)和[跨设备验收清单](TEST-PLAN.md)验证。
 
 ```sh
 cargo fmt --check

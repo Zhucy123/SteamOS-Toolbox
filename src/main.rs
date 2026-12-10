@@ -1,8 +1,8 @@
 use std::sync::atomic::AtomicBool;
 use std::{env, fmt::Write as _, process::ExitCode};
 use steamdeck_toolbox::{
-    actions::Action, advanced, cache, catalog, clover, decky_store, flatpak, gaming, launchers,
-    ntfs, proton, size, system, zram,
+    actions::Action, advanced, cache, catalog, clover, decky_store, dualboot, flatpak, gaming,
+    launchers, ntfs, proton, size, system, zram,
 };
 
 #[derive(Clone, Copy)]
@@ -14,6 +14,7 @@ enum View {
     Advanced,
     Gaming,
     DeckyStore,
+    Clover,
 }
 
 impl View {
@@ -26,6 +27,7 @@ impl View {
             4 => Self::Advanced,
             5 => Self::Gaming,
             6 => Self::DeckyStore,
+            7 => Self::Clover,
             _ => Self::System,
         }
     }
@@ -236,7 +238,41 @@ fn report(view: View) -> Report {
                 out.line(entry.guide(), entry.guide());
             }
         }
+        View::Clover => {
+            out.line(
+                "Clover 引导设置 · 只读原配置",
+                "Clover boot settings · original configuration is read-only",
+            );
+            match clover::inspect() {
+                Ok(items) if !items.is_empty() => for item in items {
+                    let (zh, en) = if item.config { ("找到配置", "Configuration found") } else { ("未找到可读配置", "No readable configuration") };
+                    out.line(format!("{}：{zh}", item.mount), format!("{}: {en}", item.mount));
+                },
+                _ => out.line("未识别可访问的标准 VFAT 挂载点。也可使用已验证的 clover- 备份。", "No accessible standard VFAT mount. An existing verified clover- backup can also be used."),
+            }
+            out.line("可导出超时、默认卷和主题草稿，不修改 EFI、固件顺序或原始备份。", "Export a timeout, default volume and theme draft without changing EFI, firmware order or the original backup.");
+        }
         View::Advanced => {
+            let (zh, en) = match dualboot::inspect() {
+                dualboot::State::MountedLoader => (
+                    "已找到挂载 EFI 上的 Windows 引导文件",
+                    "Found Windows boot loader on a mounted EFI partition",
+                ),
+                dualboot::State::FirmwareEntry => (
+                    "固件顺序中有 Windows 引导项，未验证能否启动",
+                    "Windows firmware entry is present; bootability unverified",
+                ),
+                dualboot::State::NotDetected => (
+                    "固件顺序未发现 Windows 引导",
+                    "No Windows loader detected in firmware order",
+                ),
+                dualboot::State::Unavailable => (
+                    "可用证据不足，Windows 专用操作已隐藏",
+                    "Windows evidence unavailable; Windows-specific controls are hidden",
+                ),
+            };
+            out.line(zh, en);
+
             let status = advanced::inspect();
             match clover::inspect() {
                 Ok(paths) if paths.is_empty() => out.line(
@@ -521,9 +557,10 @@ fn catalog_state(view: View) -> Option<(flatpak::Status, flatpak::Status)> {
 }
 
 #[cfg(feature = "gui")]
-fn gui() -> Result<(), slint::PlatformError> {
+fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
     use slint::ComponentHandle;
     let app = Toolbox::new()?;
+    app.set_clover_only(clover_only);
     let prefs = steamdeck_toolbox::preferences::read();
     app.on_catalog_contains(|selection, id| selection.split(',').any(|s| s.trim() == id.as_str()));
     app.on_catalog_toggle(|selection, id, selected| {
@@ -577,9 +614,11 @@ fn gui() -> Result<(), slint::PlatformError> {
         app.set_summary_en("Reading…".into());
         let weak = weak.clone();
         std::thread::spawn(move || {
+            let dual = index == 4 && dualboot::inspect().detected();
             let data = report(View::from_index(index));
             let catalog = catalog_state(View::from_index(index));
             let _ = weak.upgrade_in_event_loop(move |app| {
+                app.set_windows_detected(dual);
                 if let Some((system, user)) = catalog {
                     set_catalog(&app, system, user);
                 }
@@ -688,6 +727,7 @@ fn gui() -> Result<(), slint::PlatformError> {
             43 => "catalog-install",
             44 => "online-install",
             45 => "flatpak-shortcut",
+            46 => "clover-settings-draft",
             _ => return,
         };
         let scope = if system {
@@ -777,7 +817,7 @@ fn gui() -> Result<(), slint::PlatformError> {
             slint::CloseRequestResponse::HideWindow
         }
     });
-    app.invoke_load(0);
+    app.invoke_load(if clover_only { 7 } else { 0 });
     app.run()
 }
 
@@ -835,7 +875,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-shortcut|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback|clover-backup|clover-rehearse|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--clover-settings opens the standalone settings window.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store|clover [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-shortcut|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback|clover-backup|clover-rehearse|clover-settings-draft|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--search-flathub") if (2..=3).contains(&args.len()) => {
@@ -871,6 +911,7 @@ fn main() -> ExitCode {
                 "advanced" => View::Advanced,
                 "gaming" => View::Gaming,
                 "decky-store" => View::DeckyStore,
+                "clover" => View::Clover,
                 _ => {
                     eprintln!("Expected system, flatpak, caches, manage, advanced or gaming.");
                     return ExitCode::from(2);
@@ -880,21 +921,35 @@ fn main() -> ExitCode {
             print!("{}", if args.len() == 3 { data.en } else { data.zh });
         }
         None => {
-            #[cfg(feature = "gui")]
-            if let Err(error) = gui() {
-                eprintln!("Unable to open the desktop UI: {error}. Try --inspect system.");
-                return ExitCode::FAILURE;
-            }
-            #[cfg(not(feature = "gui"))]
-            {
-                eprintln!("This build has no desktop UI. Try --inspect system.");
-                return ExitCode::FAILURE;
-            }
+            let alias = env::args_os().next().is_some_and(|arg| {
+                std::path::Path::new(&arg)
+                    .file_name()
+                    .is_some_and(|name| name == "clover-settings")
+            });
+            return run_gui(alias);
         }
+        Some("--clover-settings") if args.len() == 1 => return run_gui(true),
         _ => {
             eprintln!("Unknown arguments. See --help.");
             return ExitCode::from(2);
         }
     }
     ExitCode::SUCCESS
+}
+
+fn run_gui(clover_only: bool) -> ExitCode {
+    #[cfg(feature = "gui")]
+    {
+        if let Err(error) = gui(clover_only) {
+            eprintln!("Unable to open the desktop UI: {error}. Try --inspect system.");
+            return ExitCode::FAILURE;
+        }
+        ExitCode::SUCCESS
+    }
+    #[cfg(not(feature = "gui"))]
+    {
+        let _ = clover_only;
+        eprintln!("This build has no desktop UI. Try --inspect clover.");
+        ExitCode::FAILURE
+    }
 }

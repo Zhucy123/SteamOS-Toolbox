@@ -229,9 +229,171 @@ fn rehearse_copy(source: &Path, home: &Path, uid: u32) -> io::Result<PathBuf> {
 }
 
 #[derive(Clone, Debug)]
+pub struct Settings {
+    source: Source,
+    timeout: Option<u8>,
+    volume: Option<String>,
+    theme: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+enum Source {
+    Mount(&'static str),
+    Backup(String),
+}
+
+fn backup_id(target: &str) -> Result<String, &'static str> {
+    let suffix = target
+        .strip_prefix("clover-")
+        .ok_or("Use a clover- backup folder name.")?;
+    if !(5..=24).contains(&suffix.len()) || !suffix.bytes().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("Use a clover- backup folder name, not a path.");
+    }
+    Ok(target.to_owned())
+}
+
+impl Settings {
+    fn parse(target: &str) -> Result<Self, &'static str> {
+        let fields = target.split('|').map(str::trim).collect::<Vec<_>>();
+        let [source, timeout, volume, theme] = fields.as_slice() else {
+            return Err("Use SOURCE|TIMEOUT|DEFAULT_VOLUME|THEME; use - to keep a value.");
+        };
+        let source = match STANDARD.into_iter().find(|p| p == source) {
+            Some(path) => Source::Mount(path),
+            None => Source::Backup(backup_id(source)?),
+        };
+        let timeout = if *timeout == "-" {
+            None
+        } else {
+            Some(
+                timeout
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|n| (1..=120).contains(n))
+                    .ok_or("Timeout must be 1–120 seconds or - to leave it unchanged.")?,
+            )
+        };
+        let clean = |value: &str, cap: usize, theme: bool| {
+            if value == "-" {
+                return Ok(None);
+            }
+            if value.is_empty()
+                || value.chars().count() > cap
+                || value.chars().any(|c| {
+                    c.is_control()
+                        || (theme && !c.is_ascii_alphanumeric() && !matches!(c, ' ' | '-' | '_'))
+                })
+            {
+                return Err("Invalid default volume or theme name.");
+            }
+            Ok(Some(value.to_owned()))
+        };
+        let volume = clean(volume, 128, false)?;
+        let theme = clean(theme, 48, true)?;
+        if timeout.is_none() && volume.is_none() && theme.is_none() {
+            return Err("Set at least one value.");
+        }
+        Ok(Self {
+            source,
+            timeout,
+            volume,
+            theme,
+        })
+    }
+
+    fn export(&self, home: &Path, uid: u32) -> io::Result<PathBuf> {
+        let bytes = match &self.source {
+            Source::Mount(mount) => {
+                let path = accepted_mount(&fs::read_to_string(MOUNTINFO)?, mount)?;
+                let dir = tree(&path)?;
+                plain(&child(&dir, KEY_FILES[1].0)?, KEY_FILES[1].1)?
+            }
+            Source::Backup(id) => {
+                let folder = drafts(home, uid)?.join(id);
+                private(&folder, uid, 0o077)?;
+                let expected =
+                    serde_json::from_slice::<Digests>(&plain(&folder.join("checks.json"), 4096)?)
+                        .map_err(io::Error::other)?;
+                let data = content(&folder)?;
+                if digests(&data) != expected {
+                    return Err(io::Error::other("Clover backup hash mismatch."));
+                }
+                let [_, config] = data;
+                config
+            }
+        };
+        self.export_from(&bytes, home, uid)
+    }
+
+    fn export_from(&self, bytes: &[u8], home: &Path, uid: u32) -> io::Result<PathBuf> {
+        use plist::{Dictionary, Value};
+        fn section<'a>(tree: &'a mut Dictionary, key: &str) -> io::Result<&'a mut Dictionary> {
+            if !tree.contains_key(key) {
+                tree.insert(key.into(), Value::Dictionary(Dictionary::new()));
+            }
+            tree.get_mut(key)
+                .and_then(Value::as_dictionary_mut)
+                .ok_or_else(|| {
+                    io::Error::other(format!("Clover {key} section is not a dictionary."))
+                })
+        }
+        // Clover's config is XML. Limit complex trees and refuse internal DTDs before parsing.
+        let xml = std::str::from_utf8(bytes).map_err(io::Error::other)?;
+        if xml.matches("<dict").count() + xml.matches("<array").count() > 128
+            || xml.contains("<!ENTITY")
+            || xml.contains("<![")
+        {
+            return Err(io::Error::other(
+                "Unsupported or excessively complex Clover XML.",
+            ));
+        }
+        let mut value = Value::from_reader_xml(bytes).map_err(io::Error::other)?;
+        let root = value
+            .as_dictionary_mut()
+            .ok_or_else(|| io::Error::other("Clover config is not a dictionary."))?;
+        if self.timeout.is_some() || self.volume.is_some() {
+            let boot = section(root, "Boot")?;
+            if let Some(seconds) = self.timeout {
+                boot.insert("Timeout".into(), Value::Integer(i64::from(seconds).into()));
+            }
+            if let Some(volume) = &self.volume {
+                boot.insert("DefaultVolume".into(), Value::String(volume.clone()));
+            }
+        }
+        if let Some(theme) = &self.theme {
+            section(root, "GUI")?.insert("Theme".into(), Value::String(theme.clone()));
+        }
+        let mut out = Vec::new();
+        value.to_writer_xml(&mut out).map_err(io::Error::other)?;
+        if Value::from_reader_xml(out.as_slice()).map_err(io::Error::other)? != value {
+            return Err(io::Error::other(
+                "Could not round-trip the edited Clover XML.",
+            ));
+        }
+        let container = drafts(home, uid)?;
+        let work = tempfile::Builder::new()
+            .prefix("clover-settings-")
+            .tempdir_in(&container)?;
+        file(work.path(), "original-config.plist", bytes)?;
+        file(work.path(), "config.plist", &out)?;
+        let hashes = serde_json::json!({
+            "original_sha512": format!("{:x}", Sha512::digest(bytes)),
+            "draft_sha512": format!("{:x}", Sha512::digest(&out))
+        });
+        file(
+            work.path(),
+            "checks.json",
+            &serde_json::to_vec_pretty(&hashes).map_err(io::Error::other)?,
+        )?;
+        Ok(work.keep())
+    }
+}
+
+#[derive(Clone, Debug)]
 pub enum Request {
     Backup(&'static str),
     Rehearse(String),
+    Settings(Settings),
 }
 
 impl Request {
@@ -242,23 +404,22 @@ impl Request {
                 .find(|&p| p == target)
                 .map(Self::Backup)
                 .ok_or("Use a standard mounted path: /esp, /efi, /boot/efi or /boot."),
-            "clover-rehearse" => {
-                let suffix = target
-                    .strip_prefix("clover-")
-                    .ok_or("Use a clover- backup folder name.")?;
-                if !(5..=24).contains(&suffix.len())
-                    || !suffix.bytes().all(|c| c.is_ascii_alphanumeric())
-                {
-                    return Err("Use a clover- backup folder name, not a path.");
-                }
-                Ok(Self::Rehearse(target.to_owned()))
-            }
+            "clover-rehearse" => backup_id(target).map(Self::Rehearse),
+            "clover-settings-draft" => Settings::parse(target).map(Self::Settings),
             _ => Err("Unknown Clover operation."),
         }
     }
 
     pub fn describe(&self, en: bool) -> String {
         match (self, en) {
+            (Self::Settings(config), true) => format!(
+                "Export a private Clover XML settings draft and verified original. Timeout: {:?}, default volume: {:?}, theme: {:?}. Unspecified values are unchanged. Does not modify EFI or the next boot.",
+                config.timeout, config.volume, config.theme
+            ),
+            (Self::Settings(config), false) => format!(
+                "导出 Clover 配置草稿和经校验的原始文件。超时：{:?}，默认卷：{:?}，主题：{:?}。未填写项保持不变，不写 EFI 或修改下次启动。",
+                config.timeout, config.volume, config.theme
+            ),
             (Self::Backup(m), true) => format!(
                 "Read only config.plist and CLOVERX64.efi from the Clover directory at {m}, if it is a mounted VFAT filesystem. Save privately with SHA-512 checks. This is not a full EFI backup."
             ),
@@ -281,6 +442,7 @@ impl Request {
                 let path = accepted_mount(&fs::read_to_string(MOUNTINFO)?, m)?;
                 backup_tree(&path, &home, uid)
             }
+            Self::Settings(settings) => settings.export(&home, uid),
             Self::Rehearse(id) => rehearse_copy(&drafts(&home, uid)?.join(id), &home, uid),
         }
     }
@@ -290,6 +452,57 @@ impl Request {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn drafts_three_settings_without_changing_unrelated_fields() {
+        use plist::Value;
+        let home = tempfile::tempdir().unwrap();
+        let config = b"<plist version=\"1.0\"><dict><key>Boot</key><dict><key>CustomLogo</key><true/></dict><key>GUI</key><dict><key>TextOnly</key><false/></dict><key>KeepMe</key><integer>5</integer></dict></plist>";
+        let settings = Settings::parse("/esp|12|Windows & SteamOS|Classic").unwrap();
+        let path = settings
+            .export_from(config, home.path(), unsafe { libc::geteuid() })
+            .unwrap();
+        assert_eq!(
+            fs::read(path.join("original-config.plist")).unwrap(),
+            config
+        );
+        let out = Value::from_file(path.join("config.plist")).unwrap();
+        let root = out.as_dictionary().unwrap();
+        let boot = root["Boot"].as_dictionary().unwrap();
+        assert_eq!(boot["Timeout"].as_signed_integer(), Some(12));
+        assert_eq!(boot["DefaultVolume"].as_string(), Some("Windows & SteamOS"));
+        assert_eq!(boot["CustomLogo"].as_boolean(), Some(true));
+        assert_eq!(
+            root["GUI"].as_dictionary().unwrap()["Theme"].as_string(),
+            Some("Classic")
+        );
+        assert_eq!(root["KeepMe"].as_signed_integer(), Some(5));
+        assert!(Settings::parse("/esp|0|-|-").is_err());
+        assert!(Settings::parse("/esp|-|-|../evil").is_err());
+        assert!(Settings::parse("/tmp/esp|5|-|-").is_err());
+    }
+
+    #[test]
+    fn mounted_windows_probe_rejects_plain_files_and_linked_boot_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("efi/Microsoft/boot");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("bootMGFW.efi");
+        fs::write(&file, b"not an EFI image").unwrap();
+        assert!(!windows_loader_at(root.path()));
+        let mut content = [0_u8; 160];
+        content[..2].copy_from_slice(b"MZ");
+        content[60] = 64;
+        content[64..68].copy_from_slice(b"PE\0\0");
+        content[88..90].copy_from_slice(&0x20bu16.to_le_bytes());
+        content[156] = 10;
+        fs::write(&file, content).unwrap();
+        assert!(windows_loader_at(root.path()));
+        let moved = dir.join("external.efi");
+        fs::rename(&file, &moved).unwrap();
+        symlink(&moved, &file).unwrap();
+        assert!(!windows_loader_at(root.path()));
+    }
 
     #[test]
     fn mount_type_and_path_are_exact_and_arbitrary_paths_rejected() {
@@ -320,4 +533,20 @@ mod tests {
         symlink(rest.join("config.plist"), path.join("config.plist")).unwrap();
         assert!(backup_tree(source.path(), home.path(), uid).is_err());
     }
+}
+
+fn windows_loader_at(root: &Path) -> bool {
+    child(root, "EFI")
+        .ok()
+        .and_then(|p| child(&p, "Microsoft").ok())
+        .and_then(|p| child(&p, "Boot").ok())
+        .and_then(|p| child(&p, "bootmgfw.efi").ok())
+        .is_some_and(|p| crate::dualboot::looks_like_efi(&p))
+}
+
+pub(crate) fn windows_loader_mounted() -> io::Result<bool> {
+    let text = fs::read_to_string(MOUNTINFO)?;
+    Ok(STANDARD
+        .into_iter()
+        .any(|mount| accepted_mount(&text, mount).is_ok_and(|p| windows_loader_at(&p))))
 }

@@ -69,10 +69,12 @@ impl Action {
                 ntfs::Rollback::parse(target).map(Self::NtfsRollback)
             }
             "ntfs-draft" | "ntfs-rollback" => Err("NTFS drafting only works on user-owned copies."),
-            "clover-backup" | "clover-rehearse" if matches!(scope, Scope::User) => {
+            "clover-backup" | "clover-rehearse" | "clover-settings-draft"
+                if matches!(scope, Scope::User) =>
+            {
                 clover::Request::parse(op, target).map(Self::Clover)
             }
-            "clover-backup" | "clover-rehearse" => {
+            "clover-backup" | "clover-rehearse" | "clover-settings-draft" => {
                 Err("Clover rehearsal does not write boot state or support --system.")
             }
             "decky-plugin-install"

@@ -6,6 +6,7 @@ pub mod clover;
 pub mod decky;
 pub mod decky_service;
 pub mod decky_store;
+pub mod dualboot;
 pub mod flatpak;
 pub mod gaming;
 pub mod launchers;

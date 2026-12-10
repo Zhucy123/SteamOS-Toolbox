@@ -8,13 +8,15 @@ export struct CatalogRow {
 }
 
 export component Toolbox inherits Window {
-    title: "SteamOS Toolbox";
+    title: root.clover-only ? "SteamOS Toolbox - Clover Settings" : "SteamOS Toolbox";
     preferred-width: 930px;
     preferred-height: 610px;
     min-width: 630px;
     min-height: 470px;
     background: root.light ? #eef3f7 : #101720;
 
+    in property <bool> clover-only;
+    in-out property <bool> windows-detected;
     in-out property <bool> english: false;
     in-out property <bool> light: false;
     callback save-preferences(bool, bool);
@@ -75,7 +77,7 @@ export component Toolbox inherits Window {
                 clicked => { root.english = !root.english; root.save-preferences(root.english, root.light); }
             }
         }
-        if !root.about : HorizontalLayout {
+        if !root.about && !root.clover-only : HorizontalLayout {
             spacing: 8px;
             Button {
                 text: root.english ? "System" : "系统信息";
@@ -128,6 +130,7 @@ export component Toolbox inherits Window {
                   : root.page == 2 ? (root.english ? "LIBRARY SIZE PREVIEW" : "游戏库占用预览")
                   : root.page == 3 ? (root.english ? "APPLICATIONS & GE-PROTON" : "应用与 GE-PROTON")
                   : root.page == 4 ? (root.english ? "SYSTEM CHECKS & DRAFTS" : "高级检查与草稿")
+                  : root.page == 7 ? (root.english ? "CLOVER SETTINGS" : "Clover 引导设置")
                   : (root.english ? "GAME PLATFORMS & DECKY" : "游戏平台与 DECKY"));
             color: root.light ? #095d5b : #73d9d2;
             font-size: 15px;
@@ -385,7 +388,7 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(11, false, profile.current-index == 0 ? "conservative" : "balanced"); }
             }
         }
-        if !root.about && root.page == 4 : HorizontalLayout {
+        if !root.about && root.page == 4 && root.windows-detected : HorizontalLayout {
             spacing: 8px;
             ntfs-input := LineEdit {
                 horizontal-stretch: 1;
@@ -403,7 +406,7 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(13, false, ntfs-input.text); }
             }
         }
-        if !root.about && root.page == 4 : HorizontalLayout {
+        if !root.about && (root.page == 4 || root.page == 7) : HorizontalLayout {
             spacing: 8px;
             clover-input := LineEdit {
                 horizontal-stretch: 1;
@@ -421,7 +424,37 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(15, false, clover-input.text); }
             }
         }
-        if !root.about && (root.page == 3 || root.page == 4 || root.page == 5 || root.page == 6) : VerticalLayout {
+        if !root.about && root.page == 4 : Button {
+            text: root.english ? "Clover settings" : "Clover 引导设置";
+            enabled: !root.busy && !root.confirming;
+            clicked => { root.load(7); }
+        }
+        if !root.about && root.page == 7 : HorizontalLayout {
+            spacing: 8px;
+            settings-source := LineEdit {
+                enabled: !root.busy && !root.confirming;
+                horizontal-stretch: 2;
+                placeholder-text: root.english ? "/esp or clover- backup" : "/esp 或 clover- 备份";
+            }
+            seconds := LineEdit {
+                enabled: !root.busy && !root.confirming;
+                placeholder-text: root.english ? "Seconds or -" : "秒数或 -";
+            }
+            default-volume := LineEdit {
+                enabled: !root.busy && !root.confirming;
+                placeholder-text: root.english ? "Default volume or -" : "默认卷或 -";
+            }
+            theme := LineEdit {
+                enabled: !root.busy && !root.confirming;
+                placeholder-text: root.english ? "Theme or -" : "主题或 -";
+            }
+            Button {
+                text: root.english ? "Preview settings draft" : "预览配置草稿";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(46, false, settings-source.text + "|" + (seconds.text == "" ? "-" : seconds.text) + "|" + (default-volume.text == "" ? "-" : default-volume.text) + "|" + (theme.text == "" ? "-" : theme.text)); }
+            }
+        }
+        if !root.about && (root.page == 3 || root.page == 4 || root.page == 5 || root.page == 6 || root.page == 7) : VerticalLayout {
             spacing: 7px;
             if root.notice-en != "" : TextEdit {
                 read-only: true;

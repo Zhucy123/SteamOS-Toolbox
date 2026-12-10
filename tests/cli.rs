@@ -775,3 +775,80 @@ fn shortcut_cli_uses_user_xdg_folder_and_checks_app_scope() {
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), text);
 }
+
+#[test]
+fn clover_cli_exports_checked_settings_from_private_backup_only() {
+    use sha2::{Digest, Sha512};
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join(".steamos-toolbox-drafts");
+    let folder = root.join("clover-Testing");
+    fs::create_dir_all(&folder).unwrap();
+    for path in [&root, &folder] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let exe = b"MZ test";
+    let config =
+        b"<plist version=\"1.0\"><dict><key>Preserve</key><string>yes</string></dict></plist>";
+    fs::write(folder.join("CLOVERX64.efi"), exe).unwrap();
+    fs::write(folder.join("config.plist"), config).unwrap();
+    let checks = serde_json::json!({"files":[format!("{:x}",Sha512::digest(exe)),format!("{:x}",Sha512::digest(config))]});
+    fs::write(folder.join("checks.json"), checks.to_string()).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .output()
+            .unwrap()
+    };
+    let target = "clover-Testing|9|Windows|classic";
+    assert!(run(&["--inspect", "clover", "--en"]).status.success());
+    assert!(
+        run(&["--action", "clover-settings-draft", target])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+    assert!(
+        !run(&[
+            "--action",
+            "clover-settings-draft",
+            target,
+            "--system",
+            "--apply"
+        ])
+        .status
+        .success()
+    );
+    let result = run(&["--action", "clover-settings-draft", target, "--apply"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let path = fs::read_dir(&root)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("clover-settings-")
+        })
+        .unwrap()
+        .path();
+    assert_eq!(
+        fs::read(path.join("original-config.plist")).unwrap(),
+        config
+    );
+    assert_eq!(fs::read(folder.join("config.plist")).unwrap(), config);
+    let edited = std::fs::read_to_string(path.join("config.plist")).unwrap();
+    assert!(edited.contains("<integer>9</integer>") && edited.contains("<string>yes</string>"));
+    fs::write(folder.join("config.plist"), b"tampered").unwrap();
+    assert!(
+        !run(&["--action", "clover-settings-draft", target, "--apply"])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+}
