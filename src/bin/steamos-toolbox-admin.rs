@@ -1,0 +1,57 @@
+//! Administrator entry point for a small fixed set of persistent system operations.
+use std::{env, process::ExitCode};
+use steamdeck_toolbox::zram_system::Operation;
+
+fn usage() {
+    println!(
+        "SteamOS Toolbox administrator helper\n\nsteamos-toolbox-admin zram set conservative|balanced [--apply|--print-config]\nsteamos-toolbox-admin zram rollback|restore [--apply]\n\nWithout --apply, no changes are made. Only --apply requires an administrator."
+    );
+}
+
+fn main() -> ExitCode {
+    let mut arguments = env::args().skip(1).collect::<Vec<_>>();
+    if arguments.is_empty() || arguments == ["--help"] {
+        usage();
+        return ExitCode::SUCCESS;
+    }
+    if arguments == ["--version"] {
+        println!("SteamOS Toolbox Admin {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+    if arguments.first().map(String::as_str) != Some("zram") {
+        eprintln!("Unknown administrator operation.");
+        return ExitCode::from(2);
+    }
+    let mode = arguments
+        .last()
+        .filter(|s| matches!(s.as_str(), "--apply" | "--print-config"))
+        .cloned();
+    if mode.is_some() {
+        arguments.pop();
+    }
+    let op = match Operation::parse(&arguments[1..]) {
+        Ok(op) => op,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    match mode.as_deref() {
+        Some("--apply") => match op.apply() {
+            Ok(()) => println!("Saved for a future boot. No running swap or service was changed."),
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
+            }
+        },
+        Some("--print-config") => match op.proposed_config() {
+            Some(s) => print!("{s}"),
+            None => {
+                eprintln!("Only zram set can print a proposed configuration.");
+                return ExitCode::from(2);
+            }
+        },
+        _ => println!("Plan: {}\nNo changes made.", op.describe()),
+    }
+    ExitCode::SUCCESS
+}

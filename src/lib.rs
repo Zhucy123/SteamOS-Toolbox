@@ -26,6 +26,7 @@ pub mod system;
 pub mod watt;
 pub mod zram;
 pub mod zram_runtime;
+pub mod zram_system;
 
 pub fn size(bytes: u64) -> String {
     for (threshold, unit) in [

@@ -32,11 +32,20 @@ jobs:
         run: |
           sudo apt-get install -y dosfstools
           bash ci/clover-vfat-smoke.sh target/release/steamos-toolbox verify
+      - name: Verify both ZRAM profiles with the upstream generator in fixture mode
+        run: |
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          (cd "$work" && apt-get download systemd-zram-generator && dpkg-deb -x ./*.deb "$work/unpacked")
+          generator=$(find "$work/unpacked" -type f -name zram-generator -print -quit)
+          test -n "$generator"
+          bash ci/zram-generator-smoke.sh target/release/steamos-toolbox-admin "$generator"
       - name: Package beta
         run: |
-          pkg=steamos-toolbox-0.2.0-beta.29-linux-x86_64
+          pkg=steamos-toolbox-0.2.0-beta.30-linux-x86_64
           mkdir -p "dist/$pkg"
           install -m 755 target/release/steamos-toolbox "dist/$pkg/"
+          install -m 755 target/release/steamos-toolbox-admin "dist/$pkg/"
           ln -s steamos-toolbox "dist/$pkg/steamdeck-toolbox"
           ln -s steamos-toolbox "dist/$pkg/clover-settings"
           "dist/$pkg/steamdeck-toolbox" --version
@@ -55,6 +64,8 @@ jobs:
           tar -C "$unpack" -xzf "dist/$archive"
           cd "$unpack/${archive%.tar.gz}"
           ./steamdeck-toolbox --version
+          ./steamos-toolbox-admin --version
+          ./steamos-toolbox-admin zram set conservative --print-config | grep -F "[zram0]"
           ./clover-settings --inspect clover --en
           xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" bash -ceu '
             launch_and_check() {
@@ -73,7 +84,7 @@ jobs:
           '
       - uses: actions/upload-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.29-linux-x86_64
+          name: steamos-toolbox-0.2.0-beta.30-linux-x86_64
           path: dist/*.tar.gz*
 
 
@@ -85,7 +96,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.29-linux-x86_64
+          name: steamos-toolbox-0.2.0-beta.30-linux-x86_64
           path: dist
       - name: Build clean runtime-only test image
         run: docker build --pull -f ci/Dockerfile.runtime-smoke -t toolbox-runtime-smoke .
