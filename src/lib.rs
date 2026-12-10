@@ -12,6 +12,7 @@ pub mod flatpak;
 pub mod gaming;
 pub mod hosts;
 pub mod launchers;
+pub mod lsfg;
 pub mod maintenance;
 pub mod ntfs;
 pub mod ntfs_persistent;

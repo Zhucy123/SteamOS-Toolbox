@@ -75,7 +75,7 @@ pub fn installed_for(scope: Option<Scope>) -> Status {
     }
 }
 
-fn read_columns(mut command: Command, timeout: Duration) -> io::Result<String> {
+pub(crate) fn read_columns(mut command: Command, timeout: Duration) -> io::Result<String> {
     use std::os::unix::process::CommandExt;
     let mut child = command
         .env("LC_ALL", "C")
@@ -183,7 +183,7 @@ pub fn valid_app(id: &str) -> bool {
         })
 }
 
-fn run(scope: Scope, args: &[&str]) -> Result<(), String> {
+pub(crate) fn run(scope: Scope, args: &[&str]) -> Result<(), String> {
     use std::io::{BufRead, BufReader};
     use std::os::unix::process::CommandExt;
     use std::sync::mpsc;
@@ -612,6 +612,14 @@ fn remote(scope: Scope) -> Result<Remote, String> {
         return Err("Flatpak remote output is too large.".into());
     }
     parse_flathub(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)
+}
+
+pub(crate) fn require_official_flathub(scope: Scope) -> Result<(), String> {
+    let configured = remote(scope)?;
+    if !equal_url(&configured.url, "https://dl.flathub.org/repo/") {
+        return Err("This action uses the official signed Flathub remote only. Select Official Flathub first.".into());
+    }
+    Ok(())
 }
 
 fn equal_url(a: &str, b: &str) -> bool {

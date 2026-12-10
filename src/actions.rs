@@ -1,8 +1,8 @@
 use crate::{
     clover, decky, decky_service, decky_store, device_tools,
     flatpak::{self, Scope},
-    gaming, hosts, launchers, maintenance, ntfs, ntfs_persistent, ntfs_session, proton, shortcuts,
-    zram, zram_runtime,
+    gaming, hosts, launchers, lsfg, maintenance, ntfs, ntfs_persistent, ntfs_session, proton,
+    shortcuts, zram, zram_runtime,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -25,6 +25,7 @@ pub enum Action {
     ZramRuntime(zram_runtime::Request),
     Calibration(device_tools::Calibration),
     HostsDraft,
+    Lsfg(lsfg::Request),
     NtfsDraft(ntfs::Selection),
     NtfsRollback(ntfs::Rollback),
     NtfsSession(ntfs_session::Request),
@@ -105,6 +106,12 @@ impl Action {
                 if matches!(scope, Scope::User) && target.is_empty() =>
             {
                 device_tools::Calibration::parse(op).map(Self::Calibration)
+            }
+            "lsfg-flatpak-install" | "lsfg-flatpak-remove" if matches!(scope, Scope::User) => {
+                lsfg::Request::parse(op, target).map(Self::Lsfg)
+            }
+            "lsfg-flatpak-install" | "lsfg-flatpak-remove" => {
+                Err("LSFG-VK is managed only for user-installed Flatpak Steam.")
             }
             "hosts-steam-draft" if matches!(scope, Scope::User) && target.is_empty() => {
                 Ok(Self::HostsDraft)
@@ -270,6 +277,7 @@ impl Action {
                 draft.id()
             ),
             (Self::Calibration(op), _) => op.describe(en),
+            (Self::Lsfg(op), _) => op.describe(en),
             (Self::HostsDraft, _) => hosts::describe(en),
             (Self::ZramRuntime(op), _) => op.describe(en),
             (Self::ZramDraft(profile), _) => {
@@ -442,6 +450,7 @@ impl Action {
                     .map_err(|e| e.to_string());
             }
             Self::Calibration(op) => return op.launch().map(Some).map_err(|e| e.to_string()),
+            Self::Lsfg(op) => return op.execute().map(Some).map_err(|e| e.to_string()),
             Self::HostsDraft => return hosts::export().map(Some).map_err(|e| e.to_string()),
             Self::ZramRuntime(request) => {
                 return request.execute().map(Some).map_err(|e| e.to_string());

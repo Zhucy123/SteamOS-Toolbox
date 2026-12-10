@@ -1072,3 +1072,71 @@ fi
         .success()
     );
 }
+
+#[test]
+fn lsfg_cli_installs_only_matching_signed_user_runtime_and_removes_own_deployment() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let fake = home.path().join("flatpak");
+    let log = home.path().join("calls");
+    let deployed = home.path().join("installed");
+    fs::write(&fake, r#"#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/calls"
+[ "$1" = --user ] || exit 5
+ref=runtime/org.freedesktop.Platform.VulkanLayer.lsfgvk/x86_64/25.08
+commit=70b5872a8b9d36fa8c9204aed7ea72417b187aa35af5b91066779ad3bd5627cd
+case "$2" in
+ info)
+   case "$3" in
+     --show-runtime) printf 'org.freedesktop.Platform/x86_64/25.08\n';;
+     --show-origin) [ "$4" = "$ref" ] && printf 'flathub\n';;
+     --show-commit) [ "$4" = "$ref" ] && printf '%s\n' "$commit";;
+     *) exit 3;;
+   esac ;;
+ remotes) printf 'flathub\thttps://dl.flathub.org/repo/\t\n';;
+ list) [ ! -f "$HOME/installed" ] || printf '%s\n' "$ref";;
+ remote-info) [ "$3" = --show-commit ] && [ "$4" = flathub ] && [ "$5" = "$ref" ] && printf '%s\n' "$commit";;
+ install) [ "$5" = "$ref" ] && printf yes > "$HOME/installed";;
+ uninstall) [ "$4" = "$ref" ] && /bin/rm "$HOME/installed";;
+ *) exit 4;;
+esac
+"#).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .output()
+            .unwrap()
+    };
+    assert!(run(&["--action", "lsfg-flatpak-install"]).status.success());
+    assert!(!log.exists());
+    assert!(
+        !run(&["--action", "lsfg-flatpak-install", "--system", "--apply"])
+            .status
+            .success()
+    );
+    assert!(
+        !run(&["--action", "lsfg-flatpak-remove", "../25.08"])
+            .status
+            .success()
+    );
+    let install = run(&["--action", "lsfg-flatpak-install", "--apply"]);
+    assert!(
+        install.status.success(),
+        "{}",
+        String::from_utf8_lossy(&install.stderr)
+    );
+    assert!(deployed.exists());
+    let remove = run(&["--action", "lsfg-flatpak-remove", "25.08", "--apply"]);
+    assert!(
+        remove.status.success(),
+        "{}",
+        String::from_utf8_lossy(&remove.stderr)
+    );
+    assert!(!deployed.exists());
+    let log = fs::read_to_string(log).unwrap();
+    assert!(log.contains("--user install --noninteractive flathub runtime/org.freedesktop.Platform.VulkanLayer.lsfgvk/x86_64/25.08"));
+    assert!(log.contains("--user uninstall --noninteractive runtime/org.freedesktop.Platform.VulkanLayer.lsfgvk/x86_64/25.08"));
+}

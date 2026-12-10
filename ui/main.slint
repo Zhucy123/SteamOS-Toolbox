@@ -336,6 +336,21 @@ export component Toolbox inherits Window {
         }
         if !root.about && root.page == 5 : HorizontalLayout {
             spacing: 8px;
+            lsfg-operation := ComboBox {
+                model: root.english ? ["Install LSFG-VK for Flatpak Steam", "Remove own LSFG-VK 24.08", "Remove own LSFG-VK 25.08"]
+                                    : ["为 Flatpak Steam 安装 LSFG-VK", "卸载工具箱安装的 LSFG-VK 24.08", "卸载工具箱安装的 LSFG-VK 25.08"];
+                enabled: !root.busy && !root.confirming;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: root.english ? "Preview graphics layer" : "预览图形扩展操作";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(lsfg-operation.current-index == 0 ? 67 : 68, false,
+                    lsfg-operation.current-index == 0 ? "auto" : lsfg-operation.current-index == 1 ? "24.08" : "25.08"); }
+            }
+        }
+        if !root.about && root.page == 5 : HorizontalLayout {
+            spacing: 8px;
             launcher-vendor := ComboBox {
                 enabled: !root.busy && !root.confirming;
                 model: ["Ubisoft Connect", "Epic Games", "Battle.net"];

@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.23`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.24`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 ## 运行
 
@@ -74,6 +74,8 @@
 ./steamos-toolbox --action decky-plugin-install 'FOLDER@/absolute/plugin.zip#SHA256'
 ./steamos-toolbox --action decky-plugin-remove 'FOLDER'
 ./steamos-toolbox --action decky-store-install 'ID@VERSION#FOLDER'
+./steamos-toolbox --action lsfg-flatpak-install
+./steamos-toolbox --action lsfg-flatpak-remove 25.08
 ./steamos-toolbox --action decky-service-install
 ./steamos-toolbox --action decky-service-remove
 ./steamos-toolbox --action ubisoft-install
@@ -103,6 +105,8 @@ Windows 专用图形入口只在挂载的 EFI 分区有可识别 Windows 引导�
 设备页按硬件启用校准：仅在运行 SteamOS 的 Steam Deck 上，通过 Konsole 打开系统已安装的摇杆或扳机校准程序。工具箱不代为完成校准，也不修改其他设备的控制器。Hosts 清理草稿仅删除旧版明确列出的 Steam 域名，保留同一行的其他别名、localhost 与注释。私有目录内保留原件、候选和 SHA-512 记录；不会替换系统 hosts，不是 DNS 缓存刷新。
 
 原生 Steam 兼容层支持 GE-Proton、[CachyOS Proton SLR](https://github.com/CachyOS/proton-cachyos/releases) 和 [DW Proton 的发布方镜像](https://github.com/dawn-winery/dwproton-mirror/releases) 的稳定 x86_64 版本。CachyOS 不自动使用 v3/v4 或 nightly；DW 下载自其项目链接的 GitHub 发布镜像，不使用第三方代理或种子。先对照发布元数据的摘要再解包，安装不覆盖现有版本，卸载只针对工具箱有记录的同版本。窗口里显式选原生或 Flatpak Steam；CLI 默认原生，加 `-flatpak` 后缀才使用 Flatpak Steam。Flatpak 需已安装 `com.valvesoftware.Steam` 并至少启动一次以初始化用户目录；不会向另一个范围回退。工具箱管理的是各客户端用户目录内的兼容层，不卸载 Flathub 的 Proton 扩展或 Steam 自带版本。
+
+当前用户安装的 Flatpak Steam 可以添加 [Flathub 的 LSFG-VK 扩展](https://github.com/flathub/org.freedesktop.Platform.VulkanLayer.lsfgvk)。工具箱读 Steam 运行时，匹配 24.08 或 25.08 的签名扩展；不接管已装版本，撤销前核对分支、来源和提交。需要已有 Lossless Scaling，按 [LSFG-VK 上游指南](https://lsfg-vk.dev/docs/installation/) 自行配置；不会自动启用游戏参数、购买软件或安装 Decky 插件。此操作不是原生 Steam Vulkan 层安装。
 
 ## 开发与验证
 
