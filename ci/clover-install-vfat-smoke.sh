@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The opt-in Rust fixture runs only in a private namespace on a fresh loop file.
 set -euo pipefail
-[[ $# == 3 && -v GITHUB_ACTIONS && -v GITHUB_WORKSPACE && -v RUNNER_TEMP ]]
+[[ $# == 4 && -v GITHUB_ACTIONS && -v GITHUB_WORKSPACE && -v RUNNER_TEMP ]]
 [[ "$GITHUB_ACTIONS" == true && -n "$RUNNER_TEMP" && $(id -u) != 0 ]]
 binary=$(realpath "$1")
 # Cargo's artifact JSON supplies the executable; rustc may place it in
@@ -19,6 +19,7 @@ scratch=$(mktemp -d "$RUNNER_TEMP/clover-install-fixture.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir -m 700 "$scratch/home"
 cp "$archive" "$scratch/CLOVERX64.efi.zip"
+cp "$(realpath "$4")" "$scratch/CloverV2-5176.zip"
 printf '%s  %s\n' f1b2af31fe66677b4f541fdaa76e926d7fb071c541e4e2991738638eba4bbd1b "$older" | sha256sum -c -
 [[ $(unzip -Z1 "$older") == CLOVERX64.efi ]]
 unzip -p "$older" CLOVERX64.efi > "$scratch/older.efi"
@@ -74,7 +75,7 @@ chmod 644 "/run/udev/data/b$device"
 run_fixture() {
   runuser -u "$user" -- env "GITHUB_ACTIONS=true" "RUNNER_TEMP=$runner" \
     "TOOLBOX_TEST_CLOVER_HOME=$d/home" "TOOLBOX_TEST_CLOVER_ZIP=$d/CLOVERX64.efi.zip" "TOOLBOX_TEST_CLOVER_5175=$d/older.efi" \
-    "TOOLBOX_TEST_CLOVER_PHASE=$1" "$binary" clover::install::tests::real_vfat_first_install_and_exact_rollback --exact --ignored --nocapture
+    "TOOLBOX_TEST_CLOVER_FULL_ZIP=$d/CloverV2-5176.zip" "TOOLBOX_TEST_CLOVER_PHASE=$1" "$binary" clover::install::tests::real_vfat_first_install_and_exact_rollback --exact --ignored --nocapture
 }
 echo "Clover VFAT fixture: calibrated image and isolated udev state for device $device"
 run_fixture update

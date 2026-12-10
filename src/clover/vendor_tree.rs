@@ -15,6 +15,10 @@ const LEN: u64 = 9_558_578;
 const SHA: &str = "bb1949365a3d169ae416603bbba222e509a02509144fad46b2cfe03c39da7036";
 const URL: &str =
     "https://github.com/CloverHackyColor/CloverBootloader/releases/download/5176/CloverV2-5176.zip";
+pub(super) const CANDIDATE_PREFIX: &str = "clover-vendor-";
+// Exact SHA-512 over the sorted snapshot entries from the pinned archive
+// whitelist plus the fixed, menu-only config. Rechecked independently of the receipt.
+pub(super) const CANDIDATE_DIGEST: &str = "c6e4e9a405d8c53069b8d4edad244775a2f50f94f81346d94360b21c9329350638f854470d1542dda4c82b9ae65c28ec3bf9181507881e1c6612ccb303f1c547";
 const ROOT: &str = "CloverV2/EFI/CLOVER/";
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 const MAX_TOTAL: u64 = 24 * 1024 * 1024;
@@ -114,7 +118,7 @@ fn payload(bytes: &[u8]) -> io::Result<BTreeMap<String, Vec<u8>>> {
     Ok(selected)
 }
 
-pub(super) fn stage(path: &Path, home: &Path, uid: u32) -> io::Result<PathBuf> {
+pub(super) fn stage(path: &Path, home: &Path, uid: u32, candidate: bool) -> io::Result<PathBuf> {
     let input = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
@@ -161,6 +165,17 @@ pub(super) fn stage(path: &Path, home: &Path, uid: u32) -> io::Result<PathBuf> {
     }
     for dir in directories.iter().rev() {
         snapshot::open_dir(dir)?.sync_all()?;
+    }
+    if candidate {
+        // Deliberately do not activate the upstream sample or import any old settings.
+        // Keep the old system tree for exact rollback through the independent transaction.
+        file(&base, "config.plist", super::release::VM_CONFIG)?;
+        let candidate = snapshot::open_dir(&base)?;
+        candidate.sync_all()?;
+        if snapshot::clover_digest(&candidate)? != CANDIDATE_DIGEST {
+            return Err(invalid());
+        }
+        return snapshot::save_vendor_candidate(&candidate, &root);
     }
     let receipt = serde_json::json!({
         "release": "5176", "source": URL, "archive_sha256": SHA, "files_sha256": files,

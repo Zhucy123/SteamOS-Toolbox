@@ -93,7 +93,8 @@ impl Operation {
             }),
             ("clover-tree-replace", [mount, source, baseline]) => Ok(Self::ReplaceTree {
                 mount: Request::standard(mount)?,
-                source: local_id(source, "clover-")?,
+                source: local_id(source, "clover-")
+                    .or_else(|_| local_id(source, super::vendor_tree::CANDIDATE_PREFIX))?,
                 baseline: local_id(baseline, "esp-files-")?,
             }),
             ("clover-tree-rollback", [mount, receipt]) => Ok(Self::RollbackTree {
@@ -114,7 +115,7 @@ impl Operation {
                 receipt: local_id(receipt, "clover-install-")?,
             }),
             _ => Err(
-                "Use /esp|clover-release-ID|esp-files-ID, /esp|clover-ID|esp-files-ID, or the appropriate /esp|clover-install-ID, clover-restore-ID, or clover-loader-ID receipt.",
+                "Use /esp|clover-release-ID|esp-files-ID, /esp|clover-ID|esp-files-ID, /esp|clover-vendor-ID|esp-files-ID, or the appropriate /esp|clover-install-ID, clover-restore-ID, or clover-loader-ID receipt.",
             ),
         }
     }
@@ -139,10 +140,10 @@ impl Operation {
                 "只移出本次启动、同一挂载中由所选恢复记录创建且未改动的 Clover 目录（{mount}）。文件仍保留在 EFI 分区，此操作可能暂时使 Clover 无法启动；不改固件。"
             ),
             (Self::ReplaceTree { mount, .. }, true) => format!(
-                "Replace the entire Clover directory on secondary ESP {mount} with your verified local backup. Keep the previous tree, require a matching whole-ESP backup and independent SteamOS boot. No firmware changes; interruption may require recovery."
+                "Replace the entire Clover directory on secondary ESP {mount} with your verified local backup or official menu-only candidate. Keep the previous tree, require a matching whole-ESP backup and independent SteamOS boot. No firmware changes; interruption may require recovery."
             ),
             (Self::ReplaceTree { mount, .. }, false) => format!(
-                "仅在次要 EFI 分区 {mount} 用已核验的本地备份替换整个 Clover 目录，保留旧目录。需要当前全分区备份与另一分区的 SteamOS 启动证据。不改固件，中断可能需要恢复。"
+                "仅在次要 EFI 分区 {mount} 用已核验的本地备份或官方手动菜单候选替换整个 Clover 目录，保留旧目录。需要当前全分区备份与另一分区的 SteamOS 启动证据。不改固件，中断可能需要恢复。"
             ),
             (Self::RollbackTree { mount, .. }, true) => format!(
                 "Restore the archived Clover directory on secondary ESP {mount} without overwriting other data. Requires the original boot and mount and unchanged exact transaction files."
@@ -1035,6 +1036,63 @@ mod tests {
         snapshot::esp_verify(mount, &old_backup, uid).unwrap();
         eprintln!(
             "Replaced the whole Clover directory on a disposable VFAT image and verified exact rollback, including recovery after interruption."
+        );
+
+        let vendor_zip = PathBuf::from(std::env::var_os("TOOLBOX_TEST_CLOVER_FULL_ZIP").unwrap());
+        let candidate = super::super::vendor_tree::stage(&vendor_zip, &home, uid, true).unwrap();
+        let candidate_id = candidate.file_name().unwrap().to_str().unwrap();
+        let apply_vendor = || {
+            replace::replace(
+                &esp,
+                &efi,
+                &data,
+                uid,
+                candidate_id,
+                old_id,
+                current(),
+                || Ok(()),
+            )
+        };
+        let driver = candidate.join("CLOVER/drivers/UEFI/FSInject.efi");
+        let driver_bytes = fs::read(&driver).unwrap();
+        fs::write(&driver, b"impostor driver").unwrap();
+        // Recreate a self-consistent receipt around tampered bytes. A mutable
+        // receipt is not enough to qualify as the official candidate.
+        let bad = snapshot::save_vendor_candidate(
+            &snapshot::open_dir(&candidate.join("CLOVER")).unwrap(),
+            &data,
+        )
+        .unwrap();
+        assert!(
+            replace::replace(
+                &esp,
+                &efi,
+                &data,
+                uid,
+                bad.file_name().unwrap().to_str().unwrap(),
+                old_id,
+                current(),
+                || Ok(()),
+            )
+            .is_err()
+        );
+        snapshot::esp_verify(mount, &old_backup, uid).unwrap();
+        fs::write(&driver, driver_bytes).unwrap();
+        let note = apply_vendor().unwrap();
+        assert_eq!(
+            fs::read(installed.join(CONFIG)).unwrap(),
+            release::VM_CONFIG
+        );
+        assert!(installed.join("drivers/UEFI/FSInject.efi").is_file());
+        assert!(!installed.join("drivers/ignored.efi").exists());
+        assert!(!mount.join("EFI/BOOT").exists());
+        super::super::firmware::checked_loader(&esp).unwrap();
+        replace::rollback(&efi, &note, uid, current()).unwrap();
+        let id = note.file_name().unwrap().to_str().unwrap();
+        fs::remove_dir_all(mount.join("EFI").join(format!(".{id}-replacement"))).unwrap();
+        snapshot::esp_verify(mount, &old_backup, uid).unwrap();
+        eprintln!(
+            "Installed the pinned Clover 5176 UEFI candidate in a disposable VFAT image and restored the exact previous EFI tree."
         );
 
         let second = attempt().unwrap();

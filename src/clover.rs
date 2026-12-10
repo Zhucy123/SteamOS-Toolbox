@@ -432,7 +432,7 @@ pub enum Request {
     Settings(Settings),
     Live(live::Change),
     Release(release::Release),
-    VendorTree(PathBuf),
+    VendorTree(PathBuf, bool),
     Install(install::Operation),
     Image(image::Image),
 }
@@ -464,7 +464,8 @@ impl Request {
             | "clover-loader-rollback" => install::Operation::parse(op, target).map(Self::Install),
             "esp-image-capture" | "esp-image-import" | "esp-image-verify"
             | "esp-image-rehearse" => image::Image::parse(op, target).map(Self::Image),
-            "clover-upstream-stage" => vendor_tree::parse(target).map(Self::VendorTree),
+            "clover-upstream-stage" | "clover-upstream-candidate" => vendor_tree::parse(target)
+                .map(|path| Self::VendorTree(path, op.ends_with("-candidate"))),
             "clover-backup" => Self::standard(target).map(Self::Backup),
             "clover-release-stage" | "clover-release-verify" | "clover-release-rehearse" => {
                 release::Release::parse(op, target).map(Self::Release)
@@ -508,8 +509,10 @@ impl Request {
             }
             (Self::Image(operation), en) => operation.describe(en),
             (Self::Install(operation), en) => operation.describe(en),
-            (Self::VendorTree(_), true) => "Verify the official Clover 5176 ZIP and stage selected x86-64 UEFI files in a private folder. Does not install Clover or write EFI.".into(),
-            (Self::VendorTree(_), false) => "校验 Clover 5176 官方 ZIP，并在私有目录准备 x86-64 UEFI 文件。不安装 Clover，不写入 EFI。".into(),
+            (Self::VendorTree(_, false), true) => "Verify the official Clover 5176 ZIP and stage selected x86-64 UEFI files in a private folder. Does not install Clover or write EFI.".into(),
+            (Self::VendorTree(_, false), false) => "校验 Clover 5176 官方 ZIP，并在私有目录准备 x86-64 UEFI 文件。不安装 Clover，不写入 EFI。".into(),
+            (Self::VendorTree(_, true), true) => "Prepare an exact official Clover 5176 UEFI replacement candidate with a new menu-only configuration. Does not copy old settings or write an EFI partition.".into(),
+            (Self::VendorTree(_, true), false) => "准备官方 Clover 5176 UEFI 替换候选，使用全新的手动启动菜单配置。不复制旧设置，不写入 EFI 分区。".into(),
             (Self::Release(release), en) => release.describe(en),
             (Self::Live(change), en) => change.describe(en),
             (Self::Settings(config), true) => format!(
@@ -555,7 +558,7 @@ impl Request {
             }
             Self::Settings(settings) => settings.export(&home, uid),
             Self::Live(change) => change.run(&home, uid),
-            Self::VendorTree(path) => vendor_tree::stage(path, &home, uid),
+            Self::VendorTree(path, candidate) => vendor_tree::stage(path, &home, uid, *candidate),
             Self::Release(release) => release.run(&home, uid),
             Self::Image(operation) => operation.run(&home, uid),
             Self::Install(operation) => operation.run(&home, uid),

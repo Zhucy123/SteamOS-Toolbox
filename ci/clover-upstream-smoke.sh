@@ -59,4 +59,16 @@ for bad in "$scratch"/{changed,link}/CloverV2-5176.zip; do
   fi
 done
 test "$(find "$root" -mindepth 1 -maxdepth 1 | wc -l)" = 1
+candidate=$("$tool" --action clover-upstream-candidate "$zip" --apply)
+[[ "$candidate" == "Done. $root/clover-vendor-"* ]]
+candidate=${candidate#Done. }
+test -f "$candidate/snapshot-v1.json"
+grep -F '<integer>-1</integer>' "$candidate/CLOVER/config.plist"
+cmp "$candidate/CLOVER/drivers/UEFI/FSInject.efi" "$root"/clover-upstream-*/EFI/CLOVER/drivers/UEFI/FSInject.efi
+id=${candidate##*/}
+"$tool" --action clover-tree-replace "/esp|$id|esp-files-TEST00"
+if "$tool" --action clover-restore-missing "/esp|$id|esp-files-TEST00"; then
+  echo 'Official candidate must not be accepted as a restoration backup' >&2
+  exit 1
+fi
 echo 'Official Clover 5176 UEFI payload staged byte-for-byte without any EFI writes.'

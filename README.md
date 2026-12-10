@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.73`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.74`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -127,7 +127,7 @@ ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不
 
 ### 替换次要 EFI 分区上的完整 Clover 目录
 
-已安装 Clover 时，可用自己的完整 `clover-ID` 备份替换，不是从官网下载完整目录。先备份当前分区，再用 `--action clover-tree-replace '/esp|clover-ID|esp-files-ID'` 预览。只允许已可写的次要 EFI 分区；当前必须通过另一 GPT 分区上的 SteamOS 启动项引导，该项要在 BootOrder 首位且不得有 BootNext，替换时安全启动需关闭。源和目标的加载器必须属于已核验的官方版本，其他自定义文件仅按备份校验。
+已安装 Clover 时，可用自己的完整 `clover-ID` 备份替换，也可使用下文从官方 ZIP 生成的固定候选。先备份当前分区，再用 `--action clover-tree-replace '/esp|clover-ID|esp-files-ID'` 预览。只允许已可写的次要 EFI 分区；当前必须通过另一 GPT 分区上的 SteamOS 启动项引导，该项要在 BootOrder 首位且不得有 BootNext，替换时安全启动需关闭。源和目标的加载器必须属于已核验的官方版本，其他自定义文件仅按备份校验。
 
 确认后加 `--apply`，工具先写私有恢复记录，再保留旧目录并放置新目录，不改固件。FAT 上是两次移动而非一次原子替换。若程序在同次启动、同一挂载中被中断，或想恢复未改动的替换，用 `--action clover-tree-rollback '/esp|clover-tree-ID'` 预览并确认。旧目录和经过核验的替换目录都不删除。操作中断后不要重启，应先核对路径并恢复；断电、重启或重新挂载后不会自动恢复。请仅在有另一条有效启动路径的测试环境先验，不用于当前启动分区。
 
@@ -225,6 +225,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 
 若要查看发行包中的 x86-64 UEFI 驱动和主题，另行下载同一官方发布页的 `CloverV2-5176.zip`，运行 `steamos-toolbox --action clover-upstream-stage /完整路径/CloverV2-5176.zip --apply`。程序先校验整包 SHA-256，再把引导文件、UEFI 驱动（可选驱动仍在 `drivers/off/UEFI`）、主题和配置示例保存到私有 `clover-upstream-…/EFI/CLOVER`，并记录逐文件 SHA-256。不会生成实际启用的配置，也不提取回退引导、Legacy BIOS 内容、EFI Shell、macOS 安装脚本或 kext。此目录不是旧盘备份，不能作为整目录替换输入，不会写入 EFI 或固件。
 
+如需替换次要 EFI 中现有的 Clover，可改用 `--action clover-upstream-candidate /完整路径/CloverV2-5176.zip --apply` 私有生成 `clover-vendor-编号`。候选使用全新菜单配置（不自动启动），不迁入旧设置、主题或自定义驱动。先做整个目标 EFI 的文件备份，再用 `--action clover-tree-replace '/esp|clover-vendor-编号|esp-files-编号'` 预览，确认接受配置变化后再加 `--apply`。仅限符合上文启动条件的次要 EFI；旧树留存供同次启动/挂载回滚，候选不用于在空分区首次安装。
+
 不会运行引导文件、部署其他驱动或脚本、写入 EFI、修改 Secure Boot 或调整启动顺序。暂存成功不代表 Clover 已安装，也不代表实际设备可以引导。
 
 ### Clover 虚拟机引导演练
@@ -249,8 +251,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.73
-archive=steamos-toolbox-0.2.0-beta.73-linux-x86_64.tar.gz
+version=0.2.0-beta.74
+archive=steamos-toolbox-0.2.0-beta.74-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```

@@ -431,6 +431,15 @@ fn save(source: &File, home: &Path, uid: u32, scope: Scope, prefix: &str) -> io:
     save_at(source, &drafts(home, uid)?, scope, prefix)
 }
 
+pub(super) fn save_vendor_candidate(source: &File, root: &Path) -> io::Result<PathBuf> {
+    save_at(
+        source,
+        root,
+        Scope::Clover,
+        super::vendor_tree::CANDIDATE_PREFIX,
+    )
+}
+
 fn save_at(source: &File, root: &Path, scope: Scope, prefix: &str) -> io::Result<PathBuf> {
     let stage = make_folder(root, prefix, scope)?;
     let payload = stage.path().join(scope.payload());
@@ -719,9 +728,24 @@ fn copy_verified(
 
 /// Copy a bounded local Clover snapshot into an existing empty staging directory.
 pub(super) fn stage_clover(folder: &Path, staging: &Path, uid: u32) -> io::Result<String> {
+    stage_pinned_clover(folder, staging, uid, None)
+}
+
+pub(super) fn stage_pinned_clover(
+    folder: &Path,
+    staging: &Path,
+    uid: u32,
+    pinned: Option<&str>,
+) -> io::Result<String> {
     private(folder, uid, 0o077)?;
     let backup = open_dir(folder)?;
     let manifest = expected(&backup, Scope::Clover)?;
+    let digest = clover_manifest_digest(&manifest)?;
+    if pinned.is_some_and(|p| p != digest) {
+        return Err(io::Error::other(
+            "The official Clover candidate tree was changed.",
+        ));
+    }
     let source = named_dir(&backup, PAYLOAD)?;
     // Never copy from a manifest whose payload disagrees with it.
     if walk(&source, None, Scope::Clover)? != manifest {
@@ -737,7 +761,7 @@ pub(super) fn stage_clover(folder: &Path, staging: &Path, uid: u32) -> io::Resul
         return Err(invalid());
     }
     target.sync_all()?;
-    clover_manifest_digest(&manifest)
+    Ok(digest)
 }
 
 pub(super) fn clover_digest(dir: &File) -> io::Result<String> {

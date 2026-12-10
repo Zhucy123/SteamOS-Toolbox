@@ -106,7 +106,10 @@ pub(super) fn replace(
     let work = tempfile::Builder::new()
         .prefix(".toolbox-clover-tree-stage-")
         .tempdir_in(&base)?;
-    let after = snapshot::stage_clover(&root.join(source), work.path(), uid)?;
+    let pinned = source
+        .starts_with(super::super::vendor_tree::CANDIDATE_PREFIX)
+        .then_some(super::super::vendor_tree::CANDIDATE_DIGEST);
+    let after = snapshot::stage_pinned_clover(&root.join(source), work.path(), uid, pinned)?;
     if after != official_tree(&snapshot::open_dir(work.path())?)? || before == after {
         return Err(io::Error::other(
             "The replacement is identical or failed complete directory verification.",
