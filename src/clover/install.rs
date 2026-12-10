@@ -1,6 +1,6 @@
 //! First-time file-only Clover installation. Never installs fallback boot
 //! files, changes a firmware variable, replaces an existing entry, or reboots.
-use super::{Request, drafts, file, live, private, release, snapshot};
+use super::{Request, drafts, file, firmware, live, private, release, snapshot};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -94,10 +94,12 @@ impl Operation {
                 "在 {mount} 只将官方 Clover 5175 x86-64 引导文件替换成已校验的 5176。需要匹配的 EFI 完整备份和已关闭的安全启动。不改其他文件或启动顺序。"
             ),
             (Self::UndoUpdate { mount, .. }, true) => format!(
-                "Restore only the previous verified Clover 5175 loader at {mount} on the same boot and mount, and only if the active file still matches official 5176."
+                "Restore only the previous verified Clover 5175 loader at {mount}. Across mounts or boots require the same confirmed GPT and FAT identifiers and an unchanged ESP file tree."
             ),
             (Self::UndoUpdate { mount, .. }, false) => {
-                format!("同次启动和挂载内，仅在 5176 引导文件仍匹配时恢复官方 5175（{mount}）。")
+                format!(
+                    "仅在引导文件仍匹配时恢复官方 5175（{mount}）。跨挂载或重启还需 GPT、FAT 标识及完整文件树一致。"
+                )
             }
             (Self::Rollback { mount, .. }, true) => format!(
                 "Remove only this exact Toolbox Clover installation at {mount} on the same boot and mount. Refuses changed files. Does not modify boot entries or other loaders."
@@ -363,6 +365,15 @@ fn check_tree(tree: &File, id: &str) -> io::Result<()> {
 struct LoaderReceipt {
     id: String,
     identity: Identity,
+    #[serde(default)]
+    durable: Option<DurableLoader>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DurableLoader {
+    esp: firmware::StableEsp,
+    updated_tree: String,
 }
 
 fn current_clover(efi: &File, binding: &Identity) -> io::Result<File> {
@@ -406,9 +417,28 @@ fn update_loader(
         .and_then(|s| s.strip_prefix('.'))
         .ok_or_else(invalid)?
         .to_owned();
+    let mut before = None;
+    let durable = firmware::stable_esp(esp)
+        .ok()
+        .map(|stable| {
+            let original_tree = snapshot::esp_digest(esp, None)?;
+            let updated_tree = snapshot::esp_digest(esp, Some((&old, &next)))?;
+            // Corroborate the live tree and the same backup immediately again.
+            snapshot::esp_verify(&binding.mount, &root.join(backup), uid)?;
+            if snapshot::esp_digest(esp, None)? != original_tree {
+                return Err(invalid());
+            }
+            before = Some(original_tree);
+            Ok::<_, io::Error>(DurableLoader {
+                esp: stable,
+                updated_tree,
+            })
+        })
+        .transpose()?;
     let record = LoaderReceipt {
         id,
         identity: binding,
+        durable,
     };
     file(draft.path(), PREVIOUS, &old)?;
     file(draft.path(), CURRENT, &next)?;
@@ -422,7 +452,9 @@ fn update_loader(
     let live = current_clover(efi, &record.identity)?;
     let a = clover.metadata()?;
     let b = live.metadata()?;
-    if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+    if (a.dev(), a.ino()) != (b.dev(), b.ino())
+        || before.is_some_and(|old| snapshot::esp_digest(esp, None).as_ref().ok() != Some(&old))
+    {
         return Err(invalid());
     }
     live::install(&live, LOADER, &old, &next).map_err(|error| {
@@ -438,8 +470,24 @@ fn undo_loader(efi: &File, note: &Path, uid: u32, binding: Identity) -> io::Resu
         serde_json::from_slice(&snapshot::bounded(&handle, LOADER_RECEIPT.as_ref(), 4096)?)
             .map_err(io::Error::other)?;
     local_id(&record.id, "clover-loader-").map_err(io::Error::other)?;
-    if note.file_name() != Some(record.id.as_ref()) || record.identity != binding {
+    if note.file_name() != Some(record.id.as_ref()) {
         return Err(invalid());
+    }
+    if record.identity != binding {
+        let Some(durable) = record.durable else {
+            return Err(io::Error::other(
+                "No stable GPT/FAT evidence was recorded; use only the original boot and mount.",
+            ));
+        };
+        let mounted = snapshot::esp_root(&binding.mount)?;
+        if identity(&binding.mount, &mounted)? != binding
+            || firmware::stable_esp(&mounted)? != durable.esp
+            || snapshot::esp_digest(&mounted, None)? != durable.updated_tree
+        {
+            return Err(io::Error::other(
+                "The GPT ESP, FAT volume, or expected post-update file tree does not match; nothing was overwritten.",
+            ));
+        }
     }
     let previous = snapshot::bounded(&handle, PREVIOUS.as_ref(), LOADER_CAP)?;
     let current = snapshot::bounded(&handle, CURRENT.as_ref(), LOADER_CAP)?;
@@ -517,6 +565,33 @@ mod tests {
         assert!(home.starts_with(PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap())));
         let uid = unsafe { libc::geteuid() };
         assert_ne!(uid, 0);
+        let phase = std::env::var("TOOLBOX_TEST_CLOVER_PHASE");
+        if matches!(phase.as_deref(), Ok("new-mount" | "wrong-fat")) {
+            let mount = Path::new("/efi");
+            let esp = snapshot::esp_root(mount).unwrap();
+            let efi = snapshot::named_dir(&esp, "EFI").unwrap();
+            let root = drafts(&home, uid).unwrap();
+            let id = fs::read_to_string(home.join("remount-test-receipt")).unwrap();
+            let current = || identity(mount, &esp).unwrap();
+            if phase.as_deref() == Ok("wrong-fat") {
+                assert!(undo_loader(&efi, &root.join(&id), uid, current()).is_err());
+                super::super::firmware::checked_loader(&esp).unwrap();
+                return;
+            }
+            let config = mount.join("EFI/CLOVER/config.plist");
+            let config_before = fs::read(&config).unwrap();
+            fs::write(&config, b"changed since update").unwrap();
+            assert!(undo_loader(&efi, &root.join(&id), uid, current()).is_err());
+            super::super::firmware::checked_loader(&esp).unwrap();
+            fs::write(&config, config_before).unwrap();
+            undo_loader(&efi, &root.join(&id), uid, current()).unwrap();
+            let older = fs::read(mount.join("EFI/CLOVER").join(LOADER)).unwrap();
+            assert!(release::previous_official_loader(&older));
+            eprintln!(
+                "Clover verified loader rollback passed through a different VFAT mount; the changed ESP tree was refused."
+            );
+            return;
+        }
         let mount = Path::new("/esp");
         let esp = snapshot::esp_root(mount).unwrap();
         let efi = snapshot::named_dir(&esp, "EFI").unwrap();
@@ -598,9 +673,14 @@ mod tests {
         undo_loader(&efi, &note, uid, current()).unwrap();
         assert_eq!(fs::read(&loader_path).unwrap(), older);
         snapshot::esp_verify(mount, &old_backup, uid).unwrap();
-        fs::remove_dir_all(&installed).unwrap();
         eprintln!(
             "Official Clover 5175 to 5176 single-loader replacement and exact rollback passed on VFAT; other files unchanged."
         );
+        let second = attempt().unwrap();
+        fs::write(
+            home.join("remount-test-receipt"),
+            second.file_name().unwrap().as_encoded_bytes(),
+        )
+        .unwrap();
     }
 }

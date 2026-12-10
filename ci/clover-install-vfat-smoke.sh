@@ -32,19 +32,44 @@ user=$3
 uid=$4
 gid=$5
 runner=$6
-[[ ! -e /esp && ! -L /esp && -f "$d/blank.img" && ! -L "$d/blank.img" ]]
-mkdir /esp
+[[ ! -e /efi && ! -L /efi && ! -e /esp && ! -L /esp && -f "$d/blank.img" && ! -L "$d/blank.img" ]]
+mkdir /esp /efi
 cleanup() {
+  if mountpoint -q /run/udev/data; then umount /run/udev/data; fi
+  if mountpoint -q /efi; then umount /efi; fi
   if mountpoint -q /esp; then umount /esp; fi
-  rmdir /esp
+  rmdir /esp /efi
 }
 trap cleanup EXIT
 mount -i -t vfat -o loop,nodev,nosuid,noexec,uid="$uid",gid="$gid",umask=077,utf8=1 -- "$d/blank.img" /esp
 mkdir -p /esp/EFI/SteamOS
 printf 'disposable first-install fixture\n' > /esp/EFI/SteamOS/steam.efi
-runuser -u "$user" -- env "GITHUB_ACTIONS=true" "RUNNER_TEMP=$runner" \
-  "TOOLBOX_TEST_CLOVER_HOME=$d/home" "TOOLBOX_TEST_CLOVER_ZIP=$d/CLOVERX64.efi.zip" "TOOLBOX_TEST_CLOVER_5175=$d/older.efi" \
-  "$binary" clover::install::tests::real_vfat_first_install_and_exact_rollback --exact --ignored --nocapture
-test ! -e /esp/EFI/CLOVER && test ! -e /esp/EFI/BOOT
-test "$(find /esp -type f | wc -l)" = 1
+# Simulate udev in this private namespace; the loop VFAT and two mounts
+# are real, but the GPT ID is a fixture rather than actual firmware state.
+[[ -d /run/udev/data ]]
+mkdir -m 755 "$d/udev"
+mount --bind "$d/udev" /run/udev/data
+device=$(findmnt -n -o MAJ:MIN --mountpoint /esp)
+[[ "$device" =~ ^[0-9]+:[0-9]+$ ]]
+cat > "/run/udev/data/b$device" <<'UDEV'
+E:ID_PART_ENTRY_SCHEME=gpt
+E:ID_PART_ENTRY_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
+E:ID_PART_ENTRY_UUID=7ae05710-01b7-41e5-acab-e0bdd04174a7
+E:ID_FS_TYPE=vfat
+E:ID_FS_UUID=5555-AA01
+UDEV
+chmod 644 "/run/udev/data/b$device"
+run_fixture() {
+  runuser -u "$user" -- env "GITHUB_ACTIONS=true" "RUNNER_TEMP=$runner" \
+    "TOOLBOX_TEST_CLOVER_HOME=$d/home" "TOOLBOX_TEST_CLOVER_ZIP=$d/CLOVERX64.efi.zip" "TOOLBOX_TEST_CLOVER_5175=$d/older.efi" \
+    "TOOLBOX_TEST_CLOVER_PHASE=$1" "$binary" clover::install::tests::real_vfat_first_install_and_exact_rollback --exact --ignored --nocapture
+}
+run_fixture update
+mount --bind /esp /efi
+sed -i 's/5555-AA01/5555-BB01/' "/run/udev/data/b$device"
+run_fixture wrong-fat
+sed -i 's/5555-BB01/5555-AA01/' "/run/udev/data/b$device"
+run_fixture new-mount
+cmp /efi/EFI/CLOVER/CLOVERX64.efi "$d/older.efi"
+test ! -e /esp/EFI/BOOT
 FIXTURE

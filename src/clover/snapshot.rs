@@ -448,6 +448,29 @@ pub(super) fn esp_verify(mount: &Path, folder: &Path, uid: u32) -> io::Result<Pa
     Ok(mount.to_path_buf())
 }
 
+/// Digest the exact canonical ESP snapshot, optionally projecting one pinned
+/// loader replacement. Never applies the projection to the mounted filesystem.
+pub(super) fn esp_digest(esp: &File, replacement: Option<(&[u8], &[u8])>) -> io::Result<String> {
+    let mut entries = walk(esp, None, Scope::Esp)?;
+    if let Some((old, new)) = replacement {
+        let old_hash = format!("{:x}", Sha512::digest(old));
+        let entry = entries
+            .iter_mut()
+            .find(|entry| entry.path.eq_ignore_ascii_case("EFI/CLOVER/CLOVERX64.efi"))
+            .and_then(|entry| entry.file.as_mut())
+            .ok_or_else(invalid)?;
+        if entry.size != old.len() as u64 || entry.sha512 != old_hash {
+            return Err(invalid());
+        }
+        *entry = FileInfo {
+            size: new.len() as u64,
+            sha512: format!("{:x}", Sha512::digest(new)),
+        };
+    }
+    let bytes = serde_json::to_vec(&entries).map_err(io::Error::other)?;
+    Ok(format!("{:x}", Sha512::digest(&bytes)))
+}
+
 fn verify_esp(target: &File, payload: &File, expected: &[Entry]) -> io::Result<()> {
     if walk(payload, None, Scope::Esp)? != expected || walk(target, None, Scope::Esp)? != expected {
         return Err(io::Error::other(
@@ -516,6 +539,24 @@ mod tests {
         fs::create_dir_all(root.path().join("drivers/UEFI")).unwrap();
         fs::write(root.path().join("drivers/UEFI/Example.efi"), b"abc").unwrap();
         root
+    }
+
+    #[test]
+    fn projected_esp_digest_matches_only_the_exact_new_tree() {
+        let root = tempfile::tempdir().unwrap();
+        let clover = root.path().join("EFI/CLOVER");
+        fs::create_dir_all(&clover).unwrap();
+        let path = clover.join("CLOVERX64.efi");
+        fs::write(&path, b"old release").unwrap();
+        fs::write(clover.join("config.plist"), b"configuration").unwrap();
+        let esp = open_dir(root.path()).unwrap();
+        let projected = esp_digest(&esp, Some((b"old release", b"new release"))).unwrap();
+        assert_ne!(projected, esp_digest(&esp, None).unwrap());
+        assert!(esp_digest(&esp, Some((b"wrong old", b"new release"))).is_err());
+        fs::write(path, b"new release").unwrap();
+        assert_eq!(projected, esp_digest(&esp, None).unwrap());
+        fs::write(clover.join("config.plist"), b"changed").unwrap();
+        assert_ne!(projected, esp_digest(&esp, None).unwrap());
     }
 
     #[test]

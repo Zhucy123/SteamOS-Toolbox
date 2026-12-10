@@ -278,7 +278,7 @@ fn certified_esp_record(text: &str) -> io::Result<String> {
     Ok(id.to_ascii_lowercase())
 }
 
-fn esp_id(esp: &File) -> io::Result<String> {
+fn esp_udev(esp: &File) -> io::Result<String> {
     let device = esp.metadata()?.dev();
     let name = format!(
         "/run/udev/data/b{}:{}",
@@ -298,7 +298,51 @@ fn esp_id(esp: &File) -> io::Result<String> {
     if text.len() > 32 * 1024 {
         return Err(invalid());
     }
-    certified_esp_record(&text)
+    Ok(text)
+}
+
+fn esp_id(esp: &File) -> io::Result<String> {
+    certified_esp_record(&esp_udev(esp)?)
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct StableEsp {
+    partition: String,
+    fat_volume: String,
+}
+
+fn stable_esp_record(text: &str) -> io::Result<StableEsp> {
+    let get = |key: &str| {
+        let mut values = text.lines().filter_map(|line| line.strip_prefix(key));
+        let result = values.next().ok_or_else(invalid)?;
+        if values.next().is_some() {
+            return Err(invalid());
+        }
+        Ok(result)
+    };
+    let fat = get("E:ID_FS_UUID=")?;
+    if get("E:ID_FS_TYPE=")? != "vfat"
+        || fat.len() != 9
+        || fat == "0000-0000"
+        || !fat.bytes().enumerate().all(|(i, b)| {
+            if i == 4 {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(StableEsp {
+        partition: certified_esp_record(text)?,
+        fat_volume: fat.to_ascii_uppercase(),
+    })
+}
+
+pub(super) fn stable_esp(esp: &File) -> io::Result<StableEsp> {
+    stable_esp_record(&esp_udev(esp)?)
 }
 
 pub(super) fn checked_loader(esp: &File) -> io::Result<()> {
@@ -370,6 +414,29 @@ pub fn plan_first(mount: &str) -> io::Result<OrderPlan> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn stable_esp_requires_independent_nonzero_gpt_and_fat_identifiers() {
+        let record = "E:ID_PART_ENTRY_SCHEME=gpt\nE:ID_PART_ENTRY_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b\nE:ID_PART_ENTRY_UUID=7ae05710-01b7-41e5-acab-e0bdd04174a7\nE:ID_FS_TYPE=vfat\nE:ID_FS_UUID=ab12-34CF\n";
+        let id = stable_esp_record(record).unwrap();
+        assert_eq!(id.fat_volume, "AB12-34CF");
+        assert_eq!(
+            id,
+            stable_esp_record(&record.replace("ab12-34CF", "AB12-34CF")).unwrap()
+        );
+        assert_ne!(
+            id,
+            stable_esp_record(&record.replace("ab12-34CF", "ab12-34ce")).unwrap()
+        );
+        for invalid in [
+            record.replace("ab12-34CF", "0000-0000"),
+            record.replace("vfat", "ntfs"),
+            format!("{record}E:ID_FS_UUID=0123-ABCD\n"),
+            record.replace("gpt", "dos"),
+        ] {
+            assert!(stable_esp_record(&invalid).is_err());
+        }
+    }
 
     fn boot_option(path: &str, active: bool) -> Vec<u8> {
         let path: Vec<_> = path
