@@ -291,3 +291,50 @@ fn clover_rehearses_only_verified_private_files() {
             .success()
     );
 }
+
+#[test]
+fn flathub_mirror_changes_one_scope_and_reverts_on_failed_refresh() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let app = home.path().join("flatpak");
+    let state = home.path().join("url");
+    fs::write(&state, "https://dl.flathub.org/repo/\n").unwrap();
+    fs::write(&app,r#"#!/bin/sh
+case "$1" in --user) ;; *) exit 7;; esac
+case "$2" in
+  remotes) read -r url < "$HOME/url"; printf 'flathub\t%s\tuser\n' "$url" ;;
+  remote-modify) [ "$4" = flathub ] || exit 9; case "$3" in --url=https://*) printf '%s\n' "${3#--url=}" > "$HOME/url";; *) exit 9;; esac;;
+  update) [ "$3:$4:$5" = "--noninteractive:--appstream:flathub" ] || exit 9; [ ! -e "$HOME/fail" ];;
+  *) exit 9;;
+esac
+"#).unwrap();
+    fs::set_permissions(&app, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |key: &str, apply: bool| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_steamdeck-toolbox"));
+        c.args(["--action", "flathub-mirror", key])
+            .env("HOME", home.path())
+            .env("PATH", home.path());
+        if apply {
+            c.arg("--apply");
+        }
+        c.output().unwrap()
+    };
+    assert!(run("ustc", false).status.success());
+    assert_eq!(
+        fs::read_to_string(&state).unwrap().trim(),
+        "https://dl.flathub.org/repo/"
+    );
+    assert!(run("ustc", true).status.success());
+    assert_eq!(
+        fs::read_to_string(&state).unwrap().trim(),
+        "https://mirrors.ustc.edu.cn/flathub/"
+    );
+    fs::write(home.path().join("fail"), "").unwrap();
+    let failed = run("official", true);
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("previous URL restored"));
+    assert_eq!(
+        fs::read_to_string(&state).unwrap().trim(),
+        "https://mirrors.ustc.edu.cn/flathub/"
+    );
+}

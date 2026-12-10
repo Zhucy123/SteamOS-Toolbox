@@ -301,3 +301,198 @@ mod action_tests {
         }
     }
 }
+
+#[derive(Debug, Clone, Copy)]
+pub struct Mirror {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub url: &'static str,
+}
+
+pub const MIRRORS: [Mirror; 5] = [
+    Mirror {
+        key: "official",
+        label: "Official Flathub",
+        url: "https://dl.flathub.org/repo/",
+    },
+    Mirror {
+        key: "ustc",
+        label: "USTC",
+        url: "https://mirrors.ustc.edu.cn/flathub/",
+    },
+    Mirror {
+        key: "ustc-unicom",
+        label: "USTC Unicom",
+        url: "https://unicom.mirrors.ustc.edu.cn/flathub/",
+    },
+    Mirror {
+        key: "ustc-mobile",
+        label: "USTC Mobile",
+        url: "https://mobile.mirrors.ustc.edu.cn/flathub/",
+    },
+    Mirror {
+        key: "cernet",
+        label: "CERNET",
+        url: "https://mirrors.cernet.edu.cn/flathub/",
+    },
+];
+
+pub fn mirror(key: &str) -> Result<Mirror, &'static str> {
+    MIRRORS
+        .iter()
+        .find(|m| m.key == key)
+        .copied()
+        .ok_or("Choose official, ustc, ustc-unicom, ustc-mobile or cernet.")
+}
+
+struct Remote {
+    url: String,
+    options: String,
+}
+
+fn parse_flathub(text: &str) -> Result<Remote, String> {
+    let mut rows = text.lines().filter_map(|line| {
+        let mut fields = line.split('\t');
+        (fields.next()?.trim() == "flathub").then_some(fields)
+    });
+    let mut fields = rows
+        .next()
+        .ok_or("Flathub is not configured in this installation.")?;
+    if rows.next().is_some() {
+        return Err("More than one Flathub remote found.".into());
+    }
+    let url = fields.next().unwrap_or_default().trim();
+    // Only a web URL can be saved/restored as part of this workflow; never an
+    // option, file URL, or a credential-bearing custom URL.
+    let secure_web = url.starts_with("https://")
+        && !url.bytes().any(|b| {
+            b.is_ascii_whitespace() || b.is_ascii_control() || matches!(b, b'@' | b'?' | b'#')
+        })
+        && url.len() <= 2048;
+    if !secure_web {
+        return Err("Flathub has a nonstandard URL; refusing to replace it automatically.".into());
+    }
+    let options = fields.next().unwrap_or_default().trim();
+    if options
+        .split(|c: char| c == ',' || c.is_ascii_whitespace())
+        .any(|x| x == "no-gpg-verify")
+    {
+        return Err("Signature verification is disabled for this Flathub remote. Fix its trust configuration first.".into());
+    }
+    Ok(Remote {
+        url: url.to_owned(),
+        options: options.to_owned(),
+    })
+}
+
+fn remote(scope: Scope) -> Result<Remote, String> {
+    use std::io::Read;
+    let mut child = Command::new("flatpak")
+        .args([scope.flag(), "remotes", "--columns=name:f,url:f,options:f"])
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Flatpak: {e}"))?;
+    let out = child.stdout.take().ok_or("Cannot read Flatpak remotes.")?;
+    let cap = 512 * 1024;
+    let join = thread::spawn(move || {
+        let mut buf = Vec::new();
+        out.take(cap + 1).read_to_end(&mut buf).map(|_| buf)
+    });
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        match child.try_wait() {
+            Ok(Some(exit)) if exit.success() => break,
+            Ok(Some(exit)) => return Err(format!("Flatpak remotes: {exit}")),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Flatpak remote lookup failed or timed out.".into());
+            }
+        }
+    }
+    while !join.is_finished() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    if !join.is_finished() {
+        return Err("Flatpak remote output timed out.".into());
+    }
+    let bytes = join
+        .join()
+        .map_err(|_| "Flatpak remote output could not be read.")?
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > cap {
+        return Err("Flatpak remote output is too large.".into());
+    }
+    parse_flathub(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)
+}
+
+fn equal_url(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/') == b.trim_end_matches('/')
+}
+
+pub fn set_mirror(scope: Scope, selected: Mirror) -> Result<(), String> {
+    // An added or existing remote must have a trusted key. Never import keys
+    // from a mirror, disable signature checks, or touch another remote.
+    let old = remote(scope)?;
+    if equal_url(&old.url, selected.url) {
+        return Ok(());
+    }
+    let new_url = format!("--url={}", selected.url);
+    run(scope, &["remote-modify", &new_url, "flathub"])?;
+    let refreshed = (|| {
+        let now = remote(scope)?;
+        if !equal_url(&now.url, selected.url) || now.options != old.options {
+            return Err("Unexpected Flathub URL or trust options after switching.".into());
+        }
+        run(
+            scope,
+            &["update", "--noninteractive", "--appstream", "flathub"],
+        )
+    })();
+    if let Err(error) = refreshed {
+        // Do not overwrite a concurrent remote edit. Restore just the original
+        // URL when the attempted change can still be attributed to this call.
+        if remote(scope).is_ok_and(|r| equal_url(&r.url, selected.url) && r.options == old.options)
+        {
+            let original = format!("--url={}", old.url);
+            if run(scope, &["remote-modify", &original, "flathub"]).is_ok()
+                && remote(scope)
+                    .is_ok_and(|r| equal_url(&r.url, &old.url) && r.options == old.options)
+            {
+                return Err(format!(
+                    "Mirror refresh failed; previous URL restored. {error}"
+                ));
+            }
+        }
+        return Err(format!(
+            "Mirror refresh failed and automatic rollback could not be verified. Review Flathub before retrying. {error}"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod mirror_tests {
+    use super::*;
+    #[test]
+    fn mirror_allows_only_known_sources_and_preserves_secure_remotes() {
+        assert_eq!(
+            mirror("ustc").unwrap().url,
+            "https://mirrors.ustc.edu.cn/flathub/"
+        );
+        assert!(mirror("https://other.example").is_err());
+        assert!(
+            parse_flathub("flathub\thttps://dl.flathub.org/repo/\tsystem,no-gpg-verify").is_err()
+        );
+        assert!(parse_flathub("flathub\thttps://someone:secret@example.com/\tuser").is_err());
+        let remote = parse_flathub(
+            "custom\thttps://example.com/\tsystem\nflathub\thttps://dl.flathub.org/repo/\tuser",
+        )
+        .unwrap();
+        assert_eq!(remote.options, "user");
+    }
+}

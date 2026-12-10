@@ -145,6 +145,27 @@ export component Toolbox inherits Window {
                         operation.current-index == 0 || operation.current-index == 3 ? "" : target.text); }
                 }
             }
+            HorizontalLayout {
+                spacing: 8px;
+                source := ComboBox {
+                    horizontal-stretch: 1;
+                    enabled: !root.busy && !root.confirming;
+                    model: root.english
+                        ? ["Official Flathub", "USTC", "USTC Unicom", "USTC Mobile", "CERNET"]
+                        : ["Flathub 官方", "中科大", "中科大联通", "中科大移动", "教育网"];
+                }
+                mirror-system := CheckBox {
+                    text: root.english ? "System-wide" : "系统范围";
+                    enabled: !root.busy && !root.confirming;
+                }
+                Button {
+                    text: root.english ? "Preview mirror change" : "预览换源";
+                    enabled: !root.busy && !root.confirming;
+                    clicked => { root.preview(16, mirror-system.checked,
+                       source.current-index == 1 ? "ustc" : source.current-index == 2 ? "ustc-unicom" :
+                       source.current-index == 3 ? "ustc-mobile" : source.current-index == 4 ? "cernet" : "official"); }
+                }
+            }
             if operation.current-index == 1 : HorizontalLayout {
                 spacing: 8px;
                 choices := ComboBox {

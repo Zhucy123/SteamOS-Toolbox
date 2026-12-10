@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicBool;
 #[derive(Debug, Clone)]
 pub enum Action {
     Flathub(Scope),
+    Mirror(Scope, flatpak::Mirror),
     Install(Scope, Vec<String>),
     Uninstall(Scope, Vec<String>),
     Update(Scope),
@@ -28,6 +29,7 @@ impl Action {
         let target = target.trim();
         match op {
             "flathub" if target.is_empty() => Ok(Self::Flathub(scope)),
+            "flathub-mirror" => flatpak::mirror(target).map(|m| Self::Mirror(scope, m)),
             "install" => flatpak::app_ids(target).map(|ids| Self::Install(scope, ids)),
             "uninstall" => flatpak::app_ids(target).map(|ids| Self::Uninstall(scope, ids)),
             "update" if target.is_empty() => Ok(Self::Update(scope)),
@@ -71,18 +73,28 @@ impl Action {
 
     pub fn plan(&self, en: bool) -> String {
         let scope = match self {
-            Self::Flathub(s) | Self::Install(s, _) | Self::Uninstall(s, _) | Self::Update(s) => {
-                Some(match (s, en) {
-                    (Scope::User, false) => "当前用户",
-                    (Scope::User, true) => "current user",
-                    (Scope::System, false) => "系统范围；可能需要系统授权",
-                    (Scope::System, true) => "system-wide; system authorization may be required",
-                })
-            }
+            Self::Flathub(s)
+            | Self::Mirror(s, _)
+            | Self::Install(s, _)
+            | Self::Uninstall(s, _)
+            | Self::Update(s) => Some(match (s, en) {
+                (Scope::User, false) => "当前用户",
+                (Scope::User, true) => "current user",
+                (Scope::System, false) => "系统范围；可能需要系统授权",
+                (Scope::System, true) => "system-wide; system authorization may be required",
+            }),
             _ => None,
         };
         let detail = match (self, en) {
             (Self::Gaming(request), _) => request.describe(en),
+            (Self::Mirror(_, m), true) => format!(
+                "Switch only the existing Flathub URL to {} ({}) and refresh metadata. Keep existing GPG verification and restore the old URL after a failed refresh when it is safe to do so.",
+                m.label, m.url
+            ),
+            (Self::Mirror(_, m), false) => format!(
+                "仅将已配置的 Flathub 地址切换为 {}（{}）并刷新索引，保留签名校验；刷新失败时在可确认未被并发修改的情况下恢复原地址。",
+                m.label, m.url
+            ),
             (Self::Clover(request), _) => request.describe(en),
             (Self::NtfsDraft(selection), true) => format!(
                 "Validate the unmounted NTFS UUID and export a private backup and candidate of fstab under your home. Do not mount or modify the system.\n\n{}",
@@ -175,6 +187,7 @@ impl Action {
     pub fn execute(&self, cancel: &AtomicBool) -> Result<Option<String>, String> {
         match self {
             Self::Flathub(scope) => flatpak::add_flathub(*scope),
+            Self::Mirror(scope, m) => flatpak::set_mirror(*scope, *m),
             Self::Install(scope, id) => flatpak::install(*scope, id),
             Self::Uninstall(scope, id) => flatpak::uninstall(*scope, id),
             Self::Update(scope) => flatpak::update(*scope),

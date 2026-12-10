@@ -1,6 +1,6 @@
 # SteamOS Toolbox
 
-SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.5 是整合测试版，不是旧版的完整替代。** 原 Python 仓库不受影响。
+SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.6 是整合测试版，不是旧版的完整替代。** 原 Python 仓库不受影响。
 
 ## 启动
 
@@ -9,14 +9,14 @@ SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.5 是整�
 ## 当前可用
 
 - **系统和缓存**：系统、设备、内核、内存；识别主盘和已挂载 SD 卡 Steam 库，显示着色器与兼容数据占用。
-- **Flatpak**：用户与系统清单分开；添加 Flathub、从目录选多个应用或按 ID 安装、卸载、按范围更新。默认当前用户；系统范围可能需要系统授权。卸载不删除应用数据。
+- **Flatpak**：用户与系统清单分开；添加 Flathub、切换四种镜像或恢复官方源、从目录选多个应用或按 ID 安装、卸载、按范围更新。默认当前用户；系统范围可能需要系统授权。卸载不删除应用数据。
 - **GE-Proton**：原生 Steam 最新版或指定标签；从官方 GitHub 下载、验证上游 SHA-512 并暂存解包，不覆盖已有版本。仅卸载由本工具安装的版本。暂不支持 Flatpak Steam 的 GE 安装。
 - **着色器缓存**：退出 Steam 后可把某个 App ID 的缓存移出并恢复；已重新生成的缓存不会被覆盖。不触碰 Proton 前缀或存档。备份位于同一库的 `steamapps/.steamos-toolbox-shader-backups`，不会释放磁盘空间。
 - **游戏平台与 Decky**：为当前用户安装或打开 Heroic（Epic）、Lutris（Ubisoft/Battle.net）；Decky 显示常见安装文件与插件元数据，提供上游指南，不负责提权安装。
 - **高级检查**：UEFI、EFI 变量可见性、NTFS 挂载和 fstab 条目、Swap、ZRAM；可预览和导出 ZRAM 草稿。NTFS 可按 UUID 生成私有 fstab 备份、只读挂载候选和回滚副本。不执行系统写入、挂载或修盘。从已挂载标准 VFAT 路径只读识别 Clover，并备份和校验两个关键文件、演练恢复。
 - **设置**：中英文、深浅色记忆。应用不以 root 运行。每项更改都要先预览再确认。
 
-旧版功能的迁移状态见 [FEATURES.md](FEATURES.md)。建议在备用 Steam Deck 或测试用户上按 [TEST-PLAN.md](TEST-PLAN.md) 验收。
+旧版功能的迁移状态见 [FEATURES.md](FEATURES.md)，完整替换验收项见 [PARITY.md](PARITY.md)。建议在备用 Steam Deck 或测试用户上按 [TEST-PLAN.md](TEST-PLAN.md) 验收。
 
 ## CLI
 
@@ -32,6 +32,7 @@ SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.5 是整�
 ./steamdeck-toolbox --action install org.mozilla.firefox
 ./steamdeck-toolbox --action ge-install latest
 ./steamdeck-toolbox --action game-install epic
+./steamdeck-toolbox --action flathub-mirror official
 ./steamdeck-toolbox --action zram-export balanced
 ./steamdeck-toolbox --action ntfs-draft 0123456789ABCDEF
 ./steamdeck-toolbox --action ntfs-rollback ntfs-EXAMPLE
