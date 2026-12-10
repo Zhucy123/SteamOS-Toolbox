@@ -131,7 +131,10 @@ fn state(root: &Path, create: bool) -> io::Result<File> {
     let parent = root.parent().ok_or_else(invalid)?;
     let m = fs::symlink_metadata(parent)?;
     if !m.is_dir() || m.uid() != 0 || m.mode() & 0o022 != 0 || parent.canonicalize()? != parent {
-        return Err(invalid());
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "UEFI recovery requires a real root-owned /var/lib directory that other users cannot write.",
+        ));
     }
     if create {
         match fs::DirBuilder::new().mode(0o700).create(root) {

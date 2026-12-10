@@ -36,6 +36,7 @@ dd if="$fat" of="$image" bs=512 seek=2048 conv=notrunc,fsync status=none
 
 root="$work/initramfs"
 mkdir -p "$root"/{dev,proc,sys,run,esp,var/lib,bin,modules}
+chmod 755 "$root/var" "$root/var/lib"
 install -m 755 "$(command -v busybox)" "$root/bin/busybox"
 if ldd "$root/bin/busybox" 2>/dev/null | grep -q '=>'; then
   echo 'A static BusyBox is required.' >&2
@@ -113,21 +114,27 @@ root=/sys/firmware/efi/efivars
 cat "$root/BootOrder-$guid" > /run/bootorder-before
 cat "$root/BootNext-$guid" > /run/bootnext-before
 cat "$root/Boot$clover-$guid" > /run/clover-before
+cat "$root/Boot$steam-$guid" > /run/steam-before
+test "$(stat -c '%u:%g:%a' /var/lib)" = 0:0:755
 helper clover-order first /esp --apply
 efibootmgr | grep -F "BootOrder: $clover,$steam"
 cmp "/run/bootnext-before" "$root/BootNext-$guid"
 cmp "/run/clover-before" "$root/Boot$clover-$guid"
+cmp "/run/steam-before" "$root/Boot$steam-$guid"
 helper clover-order rollback --apply
 cmp "/run/bootorder-before" "$root/BootOrder-$guid"
 cmp "/run/bootnext-before" "$root/BootNext-$guid"
 cmp "/run/clover-before" "$root/Boot$clover-$guid"
+cmp "/run/steam-before" "$root/Boot$steam-$guid"
 test ! -e /var/lib/steamos-toolbox-uefi/boot-order-v1.json
 echo TOOLBOX_UEFI_TEST_PASSED
 trap - EXIT
 poweroff -f
 GUEST
 chmod 755 "$root/init"
-(cd "$root" && find . -print0 | cpio --null --quiet -o -H newc | gzip -n > "$work/guest.cpio.gz")
+# cpio otherwise preserves the unprivileged runner UID in the guest, where
+# the real helper correctly rejects an administrator state parent not owned by root.
+(cd "$root" && find . -print0 | cpio --null --quiet --owner=0:0 -o -H newc | gzip -n > "$work/guest.cpio.gz")
 code=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
 vars=/usr/share/OVMF/OVMF_VARS_4M.fd
 test -r "$code" && test -r "$vars"
