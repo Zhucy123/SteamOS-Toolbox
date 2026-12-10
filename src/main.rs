@@ -589,6 +589,49 @@ fn gui() -> Result<(), slint::PlatformError> {
             });
         });
     });
+    let search_epoch = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let weak = app.as_weak();
+    let epoch_for_search = search_epoch.clone();
+    app.on_online_search(move |system, query| {
+        let Some(app) = weak.upgrade() else { return };
+        let ticket = epoch_for_search.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let epoch = epoch_for_search.clone();
+        app.set_online_query(query.clone());
+        app.set_online_system(system);
+        app.set_online_state(1);
+        app.set_online_rows(Default::default());
+        let weak = weak.clone();
+        std::thread::spawn(move || {
+            let scope = if system {
+                flatpak::Scope::System
+            } else {
+                flatpak::Scope::User
+            };
+            let result = flatpak::search_online(scope, &query);
+            let _ = weak.upgrade_in_event_loop(move |app| {
+                if epoch.load(std::sync::atomic::Ordering::Relaxed) != ticket {
+                    return;
+                }
+                match result {
+                    Ok(rows) => {
+                        let empty = rows.is_empty();
+                        let rows = rows
+                            .into_iter()
+                            .map(|row| CatalogRow {
+                                id: row.id.into(),
+                                name_en: row.name.clone().into(),
+                                name_zh: row.name.into(),
+                                installed: row.installed,
+                            })
+                            .collect::<Vec<_>>();
+                        app.set_online_rows(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                        app.set_online_state(if empty { 3 } else { 2 });
+                    }
+                    Err(_) => app.set_online_state(4),
+                }
+            });
+        });
+    });
     let pending = std::rc::Rc::new(std::cell::RefCell::new(None::<Action>));
     let cancel = std::sync::Arc::new(AtomicBool::new(false));
     let weak = app.as_weak();
@@ -643,6 +686,8 @@ fn gui() -> Result<(), slint::PlatformError> {
             41 => "compat-restore",
             42 => "compat-purge",
             43 => "catalog-install",
+            44 => "online-install",
+            45 => "flatpak-shortcut",
             _ => return,
         };
         let scope = if system {
@@ -685,6 +730,8 @@ fn gui() -> Result<(), slint::PlatformError> {
             return;
         }
         app.set_confirming(false);
+        search_epoch.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        app.set_online_state(0);
         app.set_busy(true);
         app.set_operation_running(true);
         app.set_cancellable(action.can_cancel());
@@ -788,9 +835,32 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store [--en]\n--action flathub|flathub-mirror|install|catalog-install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback|clover-backup|clover-rehearse|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-shortcut|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback|clover-backup|clover-rehearse|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
+        Some("--search-flathub") if (2..=3).contains(&args.len()) => {
+            let scope = match args.get(2).map(String::as_str) {
+                None | Some("--user") => flatpak::Scope::User,
+                Some("--system") => flatpak::Scope::System,
+                _ => return ExitCode::from(2),
+            };
+            match flatpak::search_online(scope, &args[1]) {
+                Ok(rows) => {
+                    for row in rows {
+                        println!(
+                            "{}\t{}{}",
+                            row.id,
+                            row.name,
+                            if row.installed { " [installed]" } else { "" }
+                        );
+                    }
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         Some("--action") => return action_cli(&args[1..]),
         Some("--inspect") if args.len() == 2 || (args.len() == 3 && args[2] == "--en") => {
             let view = match args[1].as_str() {

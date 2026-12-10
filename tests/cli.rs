@@ -661,3 +661,117 @@ esac
     );
     assert!(!read_reset().contains(" install "));
 }
+
+#[test]
+fn remote_flatpak_lookup_is_read_only_and_install_pins_the_selected_id() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let fake = home.path().join("flatpak");
+    let log = home.path().join("calls");
+    fs::write(&fake, r#"#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/calls"
+[ "$1" = --system ] || exit 1
+case "$2" in
+ remote-ls)
+   case "$*" in
+     *application,name,branch*) printf 'com.qq.weixin\tWeChat Vendor\tstable\ncom.tencent.WeChat\tWeChat Beta\tbeta\n' ;;
+     *) printf 'com.qq.weixin\tstable\ncom.tencent.WeChat\tstable\n' ;;
+   esac ;;
+ list) printf 'com.qq.weixin\tWeChat\t1.0\tsystem\n';;
+ install) [ "$5" = 'app/com.qq.weixin//stable' ];;
+ *) exit 1;;
+esac
+"#).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .output()
+            .unwrap()
+    };
+    let query = run(&["--search-flathub", "WeChat", "--system"]);
+    assert!(
+        query.status.success(),
+        "{}",
+        String::from_utf8_lossy(&query.stderr)
+    );
+    let rows = String::from_utf8(query.stdout).unwrap();
+    assert!(rows.contains("com.qq.weixin\tWeChat Vendor [installed]") && !rows.contains("Beta"));
+    assert!(!fs::read_to_string(&log).unwrap().contains(" install "));
+    assert!(
+        run(&["--action", "online-install", "com.qq.weixin", "--system"])
+            .status
+            .success()
+    );
+    assert!(!fs::read_to_string(&log).unwrap().contains(" install "));
+    assert!(
+        run(&[
+            "--action",
+            "online-install",
+            "com.qq.weixin",
+            "--system",
+            "--apply"
+        ])
+        .status
+        .success()
+    );
+    let calls = fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("--system install --noninteractive flathub app/com.qq.weixin//stable"));
+    assert!(!calls.contains("install --noninteractive flathub app/com.tencent.WeChat"));
+}
+
+#[test]
+fn shortcut_cli_uses_user_xdg_folder_and_checks_app_scope() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let fake = home.path().join("flatpak");
+    let config = home.path().join("Config");
+    let desktop = home.path().join("中文 桌面");
+    fs::create_dir(&config).unwrap();
+    fs::create_dir(&desktop).unwrap();
+    fs::write(
+        config.join("user-dirs.dirs"),
+        "XDG_DESKTOP_DIR=\"$HOME/中文 桌面\"\n",
+    )
+    .unwrap();
+    fs::write(&fake, "#!/bin/sh\n[ \"$2\" = list ] || exit 4\n[ \"$1\" != --system ] || printf 'org.mozilla.firefox\\tFirefox\\t4\\tsystem\\n'\n").unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .env("XDG_CONFIG_HOME", &config)
+            .output()
+            .unwrap()
+    };
+    let id = "org.mozilla.firefox";
+    let path = desktop.join("org.mozilla.firefox.toolbox-system.desktop");
+    assert!(
+        run(&["--action", "flatpak-shortcut", id, "--system"])
+            .status
+            .success()
+    );
+    assert!(!path.exists());
+    assert!(
+        !run(&["--action", "flatpak-shortcut", id, "--apply"])
+            .status
+            .success()
+    );
+    let created = run(&["--action", "flatpak-shortcut", id, "--system", "--apply"]);
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("Exec=/usr/bin/flatpak run --system org.mozilla.firefox\n"));
+    assert!(
+        !run(&["--action", "flatpak-shortcut", id, "--system", "--apply"])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+}

@@ -315,6 +315,79 @@ fn stable_refs(scope: Scope, runtime: bool) -> Result<std::collections::BTreeSet
     Ok(refs)
 }
 
+#[derive(Debug)]
+pub struct SearchHit {
+    pub id: String,
+    pub name: String,
+    pub installed: bool,
+}
+
+pub fn search_online(scope: Scope, query: &str) -> Result<Vec<SearchHit>, String> {
+    let query = query.trim();
+    if !(2..=80).contains(&query.chars().count()) || query.chars().any(char::is_control) {
+        return Err("Enter 2–80 search characters.".into());
+    }
+    let mut cmd = Command::new("flatpak");
+    let architecture = format!("--arch={}", std::env::consts::ARCH);
+    cmd.args([
+        scope.flag(),
+        "remote-ls",
+        "--app",
+        &architecture,
+        "--columns=application,name,branch",
+        "flathub",
+    ]);
+    let rows = read_columns(cmd, Duration::from_secs(30))
+        .map_err(|e| format!("Could not read Flathub catalogue: {e}"))?;
+    let query = query.to_lowercase();
+    let installed = match installed_for(Some(scope)) {
+        Status::Available(apps) => apps,
+        _ => return Err("Could not verify installed apps in the selected scope.".into()),
+    };
+    let mut found = std::collections::BTreeMap::new();
+    for line in rows.lines() {
+        let [id, name, "stable"] = line.split('\t').collect::<Vec<_>>()[..] else {
+            continue;
+        };
+        if !valid_app(id)
+            || (!id.to_lowercase().contains(&query) && !name.to_lowercase().contains(&query))
+        {
+            continue;
+        }
+        let label = name
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(160)
+            .collect::<String>();
+        let key = (id.to_lowercase() != query, id.to_owned());
+        found.entry(key).or_insert_with(|| SearchHit {
+            id: id.to_owned(),
+            name: if label.trim().is_empty() {
+                id.to_owned()
+            } else {
+                label
+            },
+            installed: installed.iter().any(|app| app.id == id),
+        });
+    }
+    Ok(found.into_values().take(30).collect())
+}
+
+pub fn online_install(scope: Scope, id: &str) -> Result<(), String> {
+    if !valid_app(id) || !stable_refs(scope, false)?.contains(id) {
+        return Err("This exact stable app is not available in the selected Flathub scope.".into());
+    }
+    run(
+        scope,
+        &[
+            "install",
+            "--noninteractive",
+            "flathub",
+            &format!("app/{id}//stable"),
+        ],
+    )
+}
+
 pub fn catalog_install(scope: Scope, ids: &[String]) -> Result<String, String> {
     if ids.is_empty() || !ids.iter().all(|id| valid_app(id)) {
         return Err("Invalid Flatpak application ID.".into());

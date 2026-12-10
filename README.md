@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.14`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.15`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 ## 运行
 
@@ -37,6 +37,9 @@
 ./steamos-toolbox --inspect decky-store
 
 # 默认只预览；确认目标后加 --apply 才执行。
+./steamos-toolbox --search-flathub Firefox --user
+./steamos-toolbox --action online-install org.mozilla.firefox
+./steamos-toolbox --action flatpak-shortcut org.mozilla.firefox
 ./steamos-toolbox --action install org.mozilla.firefox
 ./steamos-toolbox --action catalog-install 'com.tencent.WeChat,org.fcitx.Fcitx5'
 ./steamos-toolbox --action flathub-mirror official
@@ -65,6 +68,8 @@
 Flatpak 操作默认当前用户，可显式传 `--user` 或 `--system`。退回流程必须先确认目标和影响；应用不会以 root 身份启动。高级草稿放在 `~/.steamos-toolbox-drafts`，不改 `/etc`、活动 Swap、EFI 或 NVRAM。NTFS 私有备份可能包含机器的挂载参数，请勿公开分享。
 
 应用页可以搜索内置软件库，按当前用户或系统范围隐藏已安装项，勾选多个应用后统一预览；也能按同一范围筛选并批量卸载已装应用。软件库安装先查询所选范围的 Flathub 稳定版清单，只在首选 ID 不存在时选择同一软件的其他 ID，每种软件只选一个。不会把 Chromium 当成 Chrome 的替代品，也不会在网络或安装失败后擅自改装。Fcitx 5 的中文附加包与主包一起核验并安装。CLI `install` 仍只使用明确指定的 ID，`catalog-install` 使用软件库规则。
+
+联网搜索明确触发，按所选范围读取 Flathub 稳定版，搜索不会安装应用。结果行的预览只会安装所示的确切 ID。已装应用可另外预览并在当前用户的 XDG 桌面目录创建快捷方式，系统范围也只写当前用户的桌面。仅支持 HOME 下真实且存在的目录，不覆盖已有文件，不复制第三方启动命令。
 
 Steam 缓存操作只在已识别、当前用户拥有的游戏库内执行，先退出 Steam 和游戏。备份是在同一文件系统移出目录，不立即释放空间。永久清理只允许已验证的工具箱备份，不会删除活动缓存或前缀；旧版无凭据的着色器备份可先恢复再备份。删除 Proton 备份可能永久丢失其中的本地存档、模组和设置，必须额外输入 `#DELETE-SAVES`，再确认执行。需要保留已生成的新前缀时，不要覆盖它；应用会拒绝恢复。
 

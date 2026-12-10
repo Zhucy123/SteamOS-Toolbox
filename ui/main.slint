@@ -37,6 +37,11 @@ export component Toolbox inherits Window {
     pure callback catalog-contains(string, string) -> bool;
     callback catalog-toggle(string, string, bool) -> string;
     pure callback catalog-match(string, string, string) -> bool;
+    in-out property <string> online-query;
+    in-out property <bool> online-system;
+    in-out property <int> online-state;
+    in property <[CatalogRow]> online-rows;
+    callback online-search(bool, string);
     callback load(int);
     callback preview(int, bool, string);
     callback confirm();
@@ -188,6 +193,8 @@ export component Toolbox inherits Window {
                 property <[CatalogRow]> rows: install-mode
                     ? (system-scope.checked ? root.catalog-system-rows : root.catalog-user-rows)
                     : (system-scope.checked ? root.installed-system-rows : root.installed-user-rows);
+                property <bool> show-online: install-mode && root.online-query == catalog-search.text
+                    && root.online-system == system-scope.checked && root.online-state > 0;
                 property <bool> installed-known: system-scope.checked ? root.catalog-system-known : root.catalog-user-known;
                 HorizontalLayout {
                     spacing: 8px;
@@ -195,6 +202,16 @@ export component Toolbox inherits Window {
                         horizontal-stretch: 1;
                         enabled: !root.busy && !root.confirming;
                         placeholder-text: install-mode ? (root.english ? "Search software catalog" : "搜索内置软件库") : (root.english ? "Search installed applications" : "搜索已安装应用");
+                    }
+                    if install-mode : Button {
+                        text: root.english ? "Search Flathub" : "联网搜索 Flathub";
+                        enabled: !root.busy && !root.confirming && catalog-search.text != "" && !(show-online && root.online-state == 1);
+                        clicked => { root.online-search(system-scope.checked, catalog-search.text); }
+                    }
+                    if !install-mode : Button {
+                        text: root.english ? "Preview desktop shortcut" : "预览桌面快捷方式";
+                        enabled: !root.busy && !root.confirming && target.text != "";
+                        clicked => { root.preview(45, system-scope.checked, target.text); }
                     }
                     hide-installed := CheckBox {
                         visible: install-mode;
@@ -207,6 +224,12 @@ export component Toolbox inherits Window {
                     text: root.english ? "Installed status unavailable in this scope." : "无法读取此范围的已安装状态。";
                     color: root.light ? #264965 : #a0b9cc;
                 }
+                if show-online && root.online-state != 2 : Text {
+                    text: root.online-state == 1 ? (root.english ? "Reading Flathub…" : "正在查询 Flathub…")
+                        : root.online-state == 3 ? (root.english ? "No stable matches on Flathub." : "Flathub 未找到匹配的稳定版。")
+                        : (root.english ? "Search failed. Check Flathub, network and query." : "搜索失败：请检查 Flathub、网络和搜索词。");
+                    color: root.light ? #264965 : #a0b9cc;
+                }
                 scroll := ScrollView {
                     height: 105px;
                     viewport-width: self.width;
@@ -214,8 +237,23 @@ export component Toolbox inherits Window {
                         padding: 4px;
                         spacing: 3px;
                         width: scroll.viewport-width;
+                        for result in root.online-rows : VerticalLayout {
+                            if show-online && root.online-state == 2 && (!hide-installed.checked || !result.installed) : HorizontalLayout {
+                                Text {
+                                    text: result.name-en + " (" + result.id + ")" + (result.installed ? (root.english ? " · installed" : " · 已安装") : "");
+                                    color: root.light ? #264965 : #a0b9cc;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                Button {
+                                    text: root.english ? "Preview install" : "预览安装";
+                                    enabled: !root.busy && !root.confirming && !result.installed;
+                                    clicked => { root.preview(44, root.online-system, result.id); }
+                                }
+                            }
+                        }
                         for item in rows : VerticalLayout {
-                            if (!install-mode || !installed-known || !hide-installed.checked || !item.installed)
+                            if !(show-online && root.online-state == 2) && (!install-mode || !installed-known || !hide-installed.checked || !item.installed)
                                 && root.catalog-match(item.name-zh + " " + item.name-en, item.id, catalog-search.text) : CheckBox {
                                 text: (root.english ? item.name-en : item.name-zh) + " (" + item.id + ")"
                                     + (item.installed ? (root.english ? " · installed" : " · 已安装") : "");

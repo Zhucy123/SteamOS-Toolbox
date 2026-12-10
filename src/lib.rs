@@ -14,6 +14,7 @@ pub mod ntfs;
 pub mod preferences;
 pub mod proton;
 mod safe_fs;
+pub mod shortcuts;
 pub mod system;
 pub mod zram;
 

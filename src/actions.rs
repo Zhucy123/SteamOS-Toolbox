@@ -1,7 +1,7 @@
 use crate::{
     clover, decky, decky_service, decky_store,
     flatpak::{self, Scope},
-    gaming, launchers, maintenance, ntfs, proton, zram,
+    gaming, launchers, maintenance, ntfs, proton, shortcuts, zram,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -11,6 +11,8 @@ pub enum Action {
     Mirror(Scope, flatpak::Mirror),
     Install(Scope, Vec<String>),
     CatalogInstall(Scope, Vec<String>),
+    OnlineInstall(Scope, String),
+    Shortcut(Scope, String),
     Uninstall(Scope, Vec<String>),
     Update(Scope),
     ProtonInstall(String),
@@ -33,6 +35,13 @@ impl Action {
         match op {
             "flathub" if target.is_empty() => Ok(Self::Flathub(scope)),
             "flathub-mirror" => flatpak::mirror(target).map(|m| Self::Mirror(scope, m)),
+            "online-install" | "flatpak-shortcut" if flatpak::valid_app(target) => {
+                Ok(if op == "online-install" {
+                    Self::OnlineInstall(scope, target.into())
+                } else {
+                    Self::Shortcut(scope, target.into())
+                })
+            }
             "catalog-install" => {
                 flatpak::app_ids(target).map(|ids| Self::CatalogInstall(scope, ids))
             }
@@ -141,6 +150,8 @@ impl Action {
             | Self::Mirror(s, _)
             | Self::Install(s, _)
             | Self::CatalogInstall(s, _)
+            | Self::OnlineInstall(s, _)
+            | Self::Shortcut(s, _)
             | Self::Uninstall(s, _)
             | Self::Update(s) => Some(match (s, en) {
                 (Scope::User, false) => "当前用户",
@@ -201,6 +212,18 @@ impl Action {
             (Self::SteamCache(request), _) => request.describe(en),
             (Self::Flathub(_), true) => "Add the official Flathub remote if missing.".to_owned(),
             (Self::Flathub(_), false) => "仅在缺失时添加官方 Flathub 软件源。".to_owned(),
+            (Self::OnlineInstall(_, id), true) => format!(
+                "Recheck then install only this exact stable app from Flathub: {id}. No substitute will be installed."
+            ),
+            (Self::OnlineInstall(_, id), false) => {
+                format!("重新核对并安装 Flathub 上这个确切的稳定版：{id}。不会替换成其他软件。")
+            }
+            (Self::Shortcut(_, id), true) => format!(
+                "Create a shortcut for {id} on the current user's Desktop. The app must already be installed in the selected scope. Existing files are not overwritten."
+            ),
+            (Self::Shortcut(_, id), false) => format!(
+                "在当前用户桌面为 {id} 创建快捷方式。应用必须已安装在所选范围，不覆盖已有文件。"
+            ),
             (Self::CatalogInstall(_, ids), true) => format!(
                 "Check the selected scope and resolve each of {} to one stable Flathub package. Same-product aliases may be used only if the preferred ID is absent. Fcitx 5 includes its Chinese add-on. Do not retry through an alias if installation fails.",
                 ids.join(", ")
@@ -251,6 +274,12 @@ impl Action {
             Self::Flathub(scope) => flatpak::add_flathub(*scope),
             Self::Mirror(scope, m) => flatpak::set_mirror(*scope, *m),
             Self::Install(scope, id) => flatpak::install(*scope, id),
+            Self::OnlineInstall(scope, id) => flatpak::online_install(*scope, id),
+            Self::Shortcut(scope, id) => {
+                return shortcuts::create(*scope, id)
+                    .map(|p| Some(p.display().to_string()))
+                    .map_err(|e| e.to_string());
+            }
             Self::CatalogInstall(scope, ids) => {
                 return flatpak::catalog_install(*scope, ids).map(Some);
             }
