@@ -90,6 +90,19 @@ xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24"   bash -ceu '
     launch clover-settings "^SteamOS Toolbox - Clover Settings$" zh "$1"
   ' bash "$output"
 
+# Before font bundling this crop contained only the separator dot (about 32 lit pixels).
+# Check the subtitle, not the English title or any chrome, to catch missing CJK glyphs.
+convert "$output/steamos-toolbox-x11-zh.xwd" -crop 282x24+24+49 +repage \
+  -colorspace gray -threshold 35% -format '%[fx:mean*w*h]\n' info: > "$output/zh-subtitle-ink.txt"
+awk 'NR==1 && $1 >= 105 { ok=1 } END { exit !ok }' "$output/zh-subtitle-ink.txt" || {
+  echo "Chinese subtitle did not render enough glyph pixels." >&2
+  exit 1
+}
+for screenshot in "$output"/*.xwd; do
+  convert "$screenshot" "${screenshot%.xwd}.png"
+  rm -- "$screenshot"
+done
+
 # Prefer the native Wayland backend, with no DISPLAY from which to fall back to X11.
 export WAYLAND_DISPLAY=toolbox-smoke
 printf 'language=zh\nappearance=dark\n' > "$XDG_CONFIG_HOME/steamos-toolbox/preferences"

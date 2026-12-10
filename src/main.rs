@@ -810,6 +810,9 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
             66 => "dw-remove-flatpak",
             67 => "lsfg-flatpak-install",
             68 => "lsfg-flatpak-remove",
+            69 => "lsfg-native-install",
+            70 => "lsfg-native-remove",
+            71 => "lsfg-native-restore",
             _ => return,
         };
         let scope = if system {
@@ -957,7 +960,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\nProton actions accept a -flatpak suffix to select Flatpak Steam.\n--clover-settings opens the standalone settings window.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store|clover|device [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-shortcut|uninstall|update|ge-install|ge-remove|cachy-install|cachy-remove|dw-install|dw-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|zram-export|zram-pause|zram-resume|deck-calibrate-sticks|deck-calibrate-triggers|hosts-steam-draft|ntfs-draft|ntfs-rollback|ntfs-mount-ro|ntfs-unmount|ntfs-check|ntfs-register-ro|ntfs-unregister|clover-backup|clover-rehearse|clover-settings-draft|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|lsfg-flatpak-install|lsfg-flatpak-remove|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\nProton actions accept a -flatpak suffix to select Flatpak Steam.\n--clover-settings opens the standalone settings window.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store|clover|device [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-shortcut|uninstall|update|ge-install|ge-remove|cachy-install|cachy-remove|dw-install|dw-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|zram-export|zram-pause|zram-resume|deck-calibrate-sticks|deck-calibrate-triggers|hosts-steam-draft|ntfs-draft|ntfs-rollback|ntfs-mount-ro|ntfs-unmount|ntfs-check|ntfs-register-ro|ntfs-unregister|clover-backup|clover-rehearse|clover-settings-draft|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|lsfg-flatpak-install|lsfg-flatpak-remove|lsfg-native-install|lsfg-native-remove|lsfg-native-restore|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--search-flathub") if (2..=3).contains(&args.len()) => {
@@ -1034,5 +1037,57 @@ fn run_gui(clover_only: bool) -> ExitCode {
         let _ = clover_only;
         eprintln!("This build has no desktop UI. Try --inspect clover.");
         ExitCode::FAILURE
+    }
+}
+
+#[cfg(all(test, feature = "gui"))]
+mod render_tests {
+    use super::*;
+    use slint::{
+        ComponentHandle, PhysicalSize, Rgb8Pixel,
+        platform::{
+            Platform, PlatformError, WindowAdapter, set_platform,
+            software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+        },
+    };
+    use std::rc::Rc;
+
+    struct Headless(Rc<MinimalSoftwareWindow>);
+    impl Platform for Headless {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn bundled_font_renders_the_chinese_subtitle_without_a_display() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        if set_platform(Box::new(Headless(window.clone()))).is_err() {
+            panic!("could not initialize test software renderer");
+        }
+        let gui = Toolbox::new().unwrap();
+        gui.set_english(false);
+        gui.set_light(false);
+        gui.show().unwrap();
+        const WIDTH: usize = 930;
+        const HEIGHT: usize = 610;
+        window.set_size(PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
+        window.request_redraw();
+        let mut pixels = vec![Rgb8Pixel::default(); WIDTH * HEIGHT];
+        assert!(window.draw_if_needed(|renderer| {
+            renderer.render(&mut pixels, WIDTH);
+        }));
+        let ink = (49..73)
+            .map(|y| {
+                pixels[y * WIDTH + 24..y * WIDTH + 306]
+                    .iter()
+                    .filter(|p| p.r > 90 && p.g > 90 && p.b > 90)
+                    .count()
+            })
+            .sum::<usize>();
+        assert!(
+            ink >= 105,
+            "Chinese subtitle rendered only {ink} pixels in its expected crop"
+        );
     }
 }

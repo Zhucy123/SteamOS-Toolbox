@@ -13,6 +13,7 @@ pub mod gaming;
 pub mod hosts;
 pub mod launchers;
 pub mod lsfg;
+pub mod lsfg_native;
 pub mod maintenance;
 pub mod ntfs;
 pub mod ntfs_persistent;

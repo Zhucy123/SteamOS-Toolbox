@@ -1,8 +1,8 @@
 use crate::{
     clover, decky, decky_service, decky_store, device_tools,
     flatpak::{self, Scope},
-    gaming, hosts, launchers, lsfg, maintenance, ntfs, ntfs_persistent, ntfs_session, proton,
-    shortcuts, zram, zram_runtime,
+    gaming, hosts, launchers, lsfg, lsfg_native, maintenance, ntfs, ntfs_persistent, ntfs_session,
+    proton, shortcuts, zram, zram_runtime,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -26,6 +26,7 @@ pub enum Action {
     Calibration(device_tools::Calibration),
     HostsDraft,
     Lsfg(lsfg::Request),
+    NativeLsfg(lsfg_native::Request),
     NtfsDraft(ntfs::Selection),
     NtfsRollback(ntfs::Rollback),
     NtfsSession(ntfs_session::Request),
@@ -106,6 +107,14 @@ impl Action {
                 if matches!(scope, Scope::User) && target.is_empty() =>
             {
                 device_tools::Calibration::parse(op).map(Self::Calibration)
+            }
+            "lsfg-native-install" | "lsfg-native-remove" | "lsfg-native-restore"
+                if matches!(scope, Scope::User) && target.is_empty() =>
+            {
+                lsfg_native::Request::parse(op).map(Self::NativeLsfg)
+            }
+            "lsfg-native-install" | "lsfg-native-remove" | "lsfg-native-restore" => {
+                Err("Native LSFG-VK is a private user action with no target.")
             }
             "lsfg-flatpak-install" | "lsfg-flatpak-remove" if matches!(scope, Scope::User) => {
                 lsfg::Request::parse(op, target).map(Self::Lsfg)
@@ -218,6 +227,7 @@ impl Action {
             self,
             Self::ProtonInstall(_, _)
                 | Self::ProtonXzInstall(_, _, _)
+                | Self::NativeLsfg(lsfg_native::Request::Stage)
                 | Self::DeckyStore(_)
                 | Self::Launcher(launchers::Request {
                     op: launchers::Operation::Install,
@@ -277,6 +287,7 @@ impl Action {
                 draft.id()
             ),
             (Self::Calibration(op), _) => op.describe(en),
+            (Self::NativeLsfg(op), _) => op.describe(en),
             (Self::Lsfg(op), _) => op.describe(en),
             (Self::HostsDraft, _) => hosts::describe(en),
             (Self::ZramRuntime(op), _) => op.describe(en),
@@ -450,6 +461,7 @@ impl Action {
                     .map_err(|e| e.to_string());
             }
             Self::Calibration(op) => return op.launch().map(Some).map_err(|e| e.to_string()),
+            Self::NativeLsfg(op) => return op.execute(cancel).map(Some).map_err(|e| e.to_string()),
             Self::Lsfg(op) => return op.execute().map(Some).map_err(|e| e.to_string()),
             Self::HostsDraft => return hosts::export().map(Some).map_err(|e| e.to_string()),
             Self::ZramRuntime(request) => {

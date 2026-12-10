@@ -1140,3 +1140,34 @@ esac
     assert!(log.contains("--user install --noninteractive flathub runtime/org.freedesktop.Platform.VulkanLayer.lsfgvk/x86_64/25.08"));
     assert!(log.contains("--user uninstall --noninteractive runtime/org.freedesktop.Platform.VulkanLayer.lsfgvk/x86_64/25.08"));
 }
+
+#[test]
+fn native_lsfg_actions_only_preview_private_stage_and_reject_other_inputs() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .output()
+            .unwrap()
+    };
+    for op in [
+        "lsfg-native-install",
+        "lsfg-native-remove",
+        "lsfg-native-restore",
+    ] {
+        assert!(run(&["--action", op]).status.success());
+        assert!(
+            !run(&["--action", op, "https://example.org/other.tar.xz"])
+                .status
+                .success()
+        );
+        assert!(
+            !run(&["--action", op, "--system", "--apply"])
+                .status
+                .success()
+        );
+    }
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+}

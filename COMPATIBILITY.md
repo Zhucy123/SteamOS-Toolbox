@@ -10,7 +10,7 @@
 | SteamOS 其他架构 | 当前没有对应预编译包，不能将 x86_64 构建当作通用二进制。 |
 | Bazzite、其他 Linux | 部分通用操作可能可用；不作为 SteamOS 本身，也不是当前主要验收目标。 |
 
-设备能否安装 SteamOS 由 Valve 说明，不由工具箱决定。参见 [Valve 的 SteamOS 安装与修复说明](https://help.steampowered.com/en/faqs/view/65B4-2AA3-5F37-4227)。Wayland 与 X11 取决于本机图形环境。发版 CI 用实际归档在独立运行环境测试两种图形会话，并生成中文截图，具体结果以对应版本运行记录为准。
+设备能否安装 SteamOS 由 Valve 说明，不由工具箱决定。参见 [Valve 的 SteamOS 安装与修复说明](https://help.steampowered.com/en/faqs/view/65B4-2AA3-5F37-4227)。Wayland 与 X11 取决于本机图形环境。发版 CI 用实际归档在独立运行环境测试两种图形会话，并生成中文截图，具体结果以对应版本运行记录为准。内置简体中文界面字形，无需另外安装中文字体以显示固定界面。
 
 ## 功能按什么判断
 
