@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Examine official release contents without executing or mounting any of them.
+set -euo pipefail
+[[ $# == 2 && $(id -u) != 0 ]]
+tool=$(realpath "$1")
+zip=$(realpath "$2")
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+export HOME="$scratch/home"
+mkdir -m 700 "$HOME"
+"$tool" --action clover-upstream-stage "$zip"
+root="$HOME/.steamos-toolbox-drafts"
+test ! -e "$root"
+"$tool" --action clover-upstream-stage "$zip" --apply
+python3 - "$zip" "$root" <<'PY'
+import hashlib
+import json
+import pathlib
+import sys
+import zipfile
+
+zip_path, root = map(pathlib.Path, sys.argv[1:])
+stage, = root.glob('clover-upstream-*')
+assert stage.stat().st_mode & 0o777 == 0o700
+tree = stage / 'EFI' / 'CLOVER'
+names = {
+    p.relative_to(tree).as_posix(): p
+    for p in tree.rglob('*')
+    if p.is_file()
+}
+assert not (stage / 'EFI' / 'BOOT').exists()
+assert not (tree / 'config.plist').exists()
+assert {'CLOVERX64.efi', 'drivers/UEFI/FSInject.efi', 'config-sample.plist'} <= names.keys()
+assert len(names) > 10
+prefix = 'CloverV2/EFI/CLOVER/'
+receipt = json.loads((stage / 'clover-upstream-v1.json').read_bytes())
+assert receipt['archive_sha256'] == hashlib.sha256(zip_path.read_bytes()).hexdigest()
+with zipfile.ZipFile(zip_path) as f:
+    upstream = {
+        n[len(prefix):] for n in f.namelist()
+        if n.startswith(prefix) and not n.endswith('/')
+    }
+    excluded = ('drivers/BIOS/', 'drivers/off/BIOS/', 'tools/', 'OEM/')
+    assert set(names) == {n for n in upstream if not n.startswith(excluded)}
+    for name, path in names.items():
+        assert not path.is_symlink() and path.stat().st_mode & 0o777 == 0o600
+        assert path.read_bytes() == f.read(prefix + name)
+        assert receipt['files_sha256'][name] == hashlib.sha256(path.read_bytes()).hexdigest()
+assert sorted(receipt['files_sha256']) == sorted(names)
+PY
+mkdir "$scratch/changed" "$scratch/link"
+cp "$zip" "$scratch/changed/CloverV2-5176.zip"
+printf '\000' | dd of="$scratch/changed/CloverV2-5176.zip" bs=1 conv=notrunc status=none
+ln -s "$zip" "$scratch/link/CloverV2-5176.zip"
+for bad in "$scratch"/{changed,link}/CloverV2-5176.zip; do
+  if "$tool" --action clover-upstream-stage "$bad" --apply; then
+    echo 'Modified ZIP or symlink must not stage' >&2
+    exit 1
+  fi
+done
+test "$(find "$root" -mindepth 1 -maxdepth 1 | wc -l)" = 1
+echo 'Official Clover 5176 UEFI payload staged byte-for-byte without any EFI writes.'

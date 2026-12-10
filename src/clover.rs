@@ -6,6 +6,7 @@ mod install;
 mod live;
 mod release;
 mod snapshot;
+mod vendor_tree;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
 use std::{
@@ -431,6 +432,7 @@ pub enum Request {
     Settings(Settings),
     Live(live::Change),
     Release(release::Release),
+    VendorTree(PathBuf),
     Install(install::Operation),
     Image(image::Image),
 }
@@ -462,6 +464,7 @@ impl Request {
             | "clover-loader-rollback" => install::Operation::parse(op, target).map(Self::Install),
             "esp-image-capture" | "esp-image-import" | "esp-image-verify"
             | "esp-image-rehearse" => image::Image::parse(op, target).map(Self::Image),
+            "clover-upstream-stage" => vendor_tree::parse(target).map(Self::VendorTree),
             "clover-backup" => Self::standard(target).map(Self::Backup),
             "clover-release-stage" | "clover-release-verify" | "clover-release-rehearse" => {
                 release::Release::parse(op, target).map(Self::Release)
@@ -505,6 +508,8 @@ impl Request {
             }
             (Self::Image(operation), en) => operation.describe(en),
             (Self::Install(operation), en) => operation.describe(en),
+            (Self::VendorTree(_), true) => "Verify the official Clover 5176 ZIP and stage selected x86-64 UEFI files in a private folder. Does not install Clover or write EFI.".into(),
+            (Self::VendorTree(_), false) => "校验 Clover 5176 官方 ZIP，并在私有目录准备 x86-64 UEFI 文件。不安装 Clover，不写入 EFI。".into(),
             (Self::Release(release), en) => release.describe(en),
             (Self::Live(change), en) => change.describe(en),
             (Self::Settings(config), true) => format!(
@@ -550,6 +555,7 @@ impl Request {
             }
             Self::Settings(settings) => settings.export(&home, uid),
             Self::Live(change) => change.run(&home, uid),
+            Self::VendorTree(path) => vendor_tree::stage(path, &home, uid),
             Self::Release(release) => release.run(&home, uid),
             Self::Image(operation) => operation.run(&home, uid),
             Self::Install(operation) => operation.run(&home, uid),

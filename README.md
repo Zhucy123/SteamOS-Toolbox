@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.72`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.73`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -223,6 +223,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 
 从 [Clover 官方 5176 发布页](https://github.com/CloverHackyColor/CloverBootloader/releases/tag/5176) 下载 `CLOVERX64.efi.zip`。用图形界面的 Clover 准备项，或运行 `steamos-toolbox --action clover-release-stage /完整路径/CLOVERX64.efi.zip --apply`。工具校验 ZIP 与其中唯一的 x86-64 UEFI 引导文件，将其保存到私有 `clover-release-…` 目录；`--action clover-release-verify clover-release-编号 --apply` 可重新校验。
 
+若要查看发行包中的 x86-64 UEFI 驱动和主题，另行下载同一官方发布页的 `CloverV2-5176.zip`，运行 `steamos-toolbox --action clover-upstream-stage /完整路径/CloverV2-5176.zip --apply`。程序先校验整包 SHA-256，再把引导文件、UEFI 驱动（可选驱动仍在 `drivers/off/UEFI`）、主题和配置示例保存到私有 `clover-upstream-…/EFI/CLOVER`，并记录逐文件 SHA-256。不会生成实际启用的配置，也不提取回退引导、Legacy BIOS 内容、EFI Shell、macOS 安装脚本或 kext。此目录不是旧盘备份，不能作为整目录替换输入，不会写入 EFI 或固件。
+
 不会运行引导文件、部署其他驱动或脚本、写入 EFI、修改 Secure Boot 或调整启动顺序。暂存成功不代表 Clover 已安装，也不代表实际设备可以引导。
 
 ### Clover 虚拟机引导演练
@@ -247,8 +249,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.72
-archive=steamos-toolbox-0.2.0-beta.72-linux-x86_64.tar.gz
+version=0.2.0-beta.73
+archive=steamos-toolbox-0.2.0-beta.73-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```
