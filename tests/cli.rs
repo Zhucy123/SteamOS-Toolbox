@@ -852,3 +852,32 @@ fn clover_cli_exports_checked_settings_from_private_backup_only() {
     );
     assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
 }
+
+#[test]
+fn ntfs_live_operations_preview_without_contacting_udisks_or_changing_system() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .output()
+            .unwrap()
+    };
+    for op in ["ntfs-mount-ro", "ntfs-unmount", "ntfs-check"] {
+        let plan = run(&["--action", op, "0123456789ABCDEF"]);
+        assert!(
+            plan.status.success(),
+            "{}",
+            String::from_utf8_lossy(&plan.stderr)
+        );
+        assert!(String::from_utf8_lossy(&plan.stdout).contains("No changes made."));
+        assert!(!run(&["--action", op, "/dev/sda1"]).status.success());
+        assert!(
+            !run(&["--action", op, "0123456789ABCDEF", "--system", "--apply"])
+                .status
+                .success()
+        );
+    }
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+}

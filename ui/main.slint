@@ -395,15 +395,15 @@ export component Toolbox inherits Window {
                 enabled: !root.busy && !root.confirming;
                 placeholder-text: root.english ? "NTFS UUID or ntfs- draft folder name" : "NTFS UUID 或 ntfs- 草稿目录名";
             }
-            Button {
-                text: root.english ? "NTFS draft" : "NTFS 草稿";
+            ntfs-operation := ComboBox {
                 enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(12, false, ntfs-input.text); }
+                model: root.english ? ["Mount read-only", "Unmount", "Check without repair", "Persistent mount draft", "Rollback copy"]
+                                    : ["临时只读挂载", "卸载本工具挂载", "只读检查，不修复", "持久挂载草稿", "恢复副本"];
             }
             Button {
-                text: root.english ? "Rollback copy" : "回滚副本";
+                text: root.english ? "Preview NTFS action" : "预览 NTFS 操作";
                 enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(13, false, ntfs-input.text); }
+                clicked => { root.preview(ntfs-operation.current-index < 3 ? 47 + ntfs-operation.current-index : 9 + ntfs-operation.current-index, false, ntfs-input.text); }
             }
         }
         if !root.about && (root.page == 4 || root.page == 7) : HorizontalLayout {

@@ -69,6 +69,10 @@ impl Selection {
         Ok(Self(value.to_ascii_uppercase()))
     }
 
+    pub(crate) fn uuid(&self) -> &str {
+        &self.0
+    }
+
     pub fn preview_line(&self) -> String {
         let (uid, gid) = user_ids();
         mount_line(&self.0, uid, gid)
@@ -143,6 +147,32 @@ pub fn discover() -> io::Result<Vec<Volume>> {
     }
     let items: Devices = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
     Ok(items.blockdevices.into_iter().filter(usable).collect())
+}
+
+pub(crate) fn exact_volume(uuid: &str) -> io::Result<Volume> {
+    let mut matching = discover()?
+        .into_iter()
+        .filter(|v| v.uuid().eq_ignore_ascii_case(uuid));
+    let one = matching
+        .next()
+        .ok_or_else(|| io::Error::other("Exact NTFS UUID not found."))?;
+    if matching.next().is_some() {
+        return Err(io::Error::other("Duplicate NTFS UUID."));
+    }
+    Ok(one)
+}
+
+pub(crate) fn ensure_no_fstab_entry(volume: &Volume) -> io::Result<()> {
+    let original = read_plain(Path::new(FSTAB), CAP)?;
+    let (uid, gid) = user_ids();
+    proposed(
+        &original,
+        std::slice::from_ref(volume),
+        volume.uuid(),
+        uid,
+        gid,
+    )
+    .map(drop)
 }
 
 fn mount_point(tag: &str) -> String {

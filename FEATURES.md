@@ -3,7 +3,7 @@
 目标是把常用能力做成可维护、可验证的模块，不把旧版的中英 Bash 脚本重新包进二进制。
 适配对象为 SteamOS 系统，而非单一 Steam Deck。硬件相关能力以设备检测与实测记录为准。
 
-| 旧版功能 | 0.2.0-beta.16 状态 |
+| 旧版功能 | 0.2.0-beta.17 状态 |
 |---|---|
 | 系统概览、识别多个 Steam 游戏库 | 已迁移，SD 卡路径需实机验收。 |
 | 常用 Flatpak 软件、列表、更新与卸载 | 软件库支持按范围搜索、隐藏已安装项、勾选批量安装与卸载、同产品 ID 回退和 Fcitx 中文附加包。已加入 Flathub 稳定版在线搜索及已装应用的安全桌面快捷方式。 |
@@ -14,7 +14,7 @@
 | 游戏平台 | 游戏平台页可为当前用户从 Flathub 安装、打开 Heroic 和 Lutris，并打开上游设置指南；Ubisoft Connect、Epic Games、Battle.net 可通过本机 Wine 安装官方启动器，并启动、移出或恢复各自的独立前缀；不代为登录，厂商安装器仍需在 SteamOS 实机验收。 |
 | Decky 与 ToMoon/Freedeck/LSFG-VK/Framegen、小黄鸭 | Decky 常见安装位置和插件清单已迁移；可对已有安装中的普通插件从已校验本地 ZIP 或官方稳定目录安装、更新，也可移出与恢复。支持非 root Decky 用户服务安装、启动、停用和卸载；不含系统级 Decky 安装迁移、自定义商店或需要提权与额外二进制的插件。Decky 可按[项目原始说明](https://github.com/SteamDeckHomebrew/decky-loader)安装；工具箱不会执行第三方安装脚本。 |
 | 网络加速器、Watt Toolkit 证书、远程工具 | 目录含 RustDesk/Remmina；未迁移厂商安装器或系统证书写入。 |
-| Clover / 引导修复、共享盘 fstab、NTFS 修复 | 有只读检查。NTFS 共享盘支持 UUID 识别和 fstab 私有副本演练；Clover 可检查常见挂载位置，备份两个关键文件并演练恢复；Clover 安装/引导顺序写入、实际 fstab 写入与 NTFS 修复均未迁移。独立设置支持超时、默认卷、主题草稿；不写入 EFI。未识别 Windows 引导时隐藏专用操作。 |
+| Clover / 引导修复、共享盘 fstab、NTFS 修复 | 有只读检查。NTFS 共享盘支持 UUID 识别、UDisks 会话只读挂载、受控卸载、只读检查和 fstab 私有副本演练；Clover 可检查常见挂载位置，备份两个关键文件并演练恢复；Clover 安装/引导顺序写入、实际 fstab 写入与 NTFS 修复均未迁移。独立设置支持超时、默认卷、主题草稿；不写入 EFI。未识别 Windows 引导时隐藏专用操作。 |
 | Swap/ZRAM、设备与扳机校准、Hosts 清理 | Swap/ZRAM 状态可读，ZRAM 可导出保守/均衡草稿。实际应用、校准与清理尚未迁移。 |
 
 旧版入口在确认替代方案之前保留。

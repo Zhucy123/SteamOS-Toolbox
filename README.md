@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.16`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.17`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 ## 运行
 
@@ -50,6 +50,9 @@
 ./steamos-toolbox --action compat-restore 'APPID@/absolute/path/to/steamapps'
 ./steamos-toolbox --action compat-purge 'APPID#DELETE-SAVES@/absolute/path/to/steamapps'
 ./steamos-toolbox --action zram-export balanced
+./steamos-toolbox --action ntfs-mount-ro 0123456789ABCDEF
+./steamos-toolbox --action ntfs-unmount 0123456789ABCDEF
+./steamos-toolbox --action ntfs-check 0123456789ABCDEF
 ./steamos-toolbox --action ntfs-draft 0123456789ABCDEF
 ./steamos-toolbox --action ntfs-rollback ntfs-EXAMPLE
 ./steamos-toolbox --action clover-backup /esp
@@ -78,6 +81,8 @@ Steam 缓存操作只在已识别、当前用户拥有的游戏库内执行，�
 Decky 本地管理仅支持已有、当前用户可维护的标准安装。安装/更新需要可信上游 ZIP 与单独核对的 SHA-256；官方商店入口按 ID 和确切版本解析下载，只接受上游标准 CDN 和目录 SHA-256，不支持任意下载地址。可在原生 Steam 的 x86_64 SteamOS 安装或卸载单独的非 root Decky 用户服务；不覆盖既有官方服务，不支持 root 插件或 ZIP 之外的二进制。安装会为当前用户启用 Steam CEF 本地调试，需重启 Steam；卸载只撤销本工具箱创建且未被改动的标记，并保留插件与设置。用户服务暂不使用 Decky 内置更新器。退出 Decky 后才允许操作；更新与卸载都会保留插件目录备份，不删除设置。恢复可交换同一插件的两份版本；已有备份时不再覆盖，请先自行归档旧副本。
 
 三个 Windows 启动器需要可用的本机 Wine 与桌面会话，下载源分别来自 [Ubisoft](https://www.ubisoft.com/en-us/ubisoft-connect)、[Epic Games](https://store.epicgames.com/en-US/download) 和 [Battle.net](https://download.battle.net/en-us/desktop)。工具箱只接受已核对的 HTTPS 分发地址、重定向和 Windows EXE 格式，记录实际下载的 SHA-256，不当作厂商签名。独立前缀只隔离配置，不是进程沙盒。卸载会移出并保留整个前缀，已有备份时不会覆盖；恢复也不会覆盖活动前缀。它不会代为登录、安装游戏或导入旧版预制前缀。安装器在云端完成下载检查，未执行，Wine 兼容性需实机验收。
+
+NTFS 会话挂载用系统 UDisks2 与桌面授权，不需要 sudo。工具箱只允许按唯一 UUID 挂载未配置、未挂载的分区，使用只读、不恢复、禁执行的参数；不支持这些参数时不会改用较宽松的挂载。卸载前复核当前会话记录以及挂载 ID，不接管已有或后来替换的挂载，不强制卸载。只读一致性检查由 UDisks 执行，不等同于 Windows chkdsk 或修复。持久挂载仍只生成草稿，不写 fstab。
 
 Windows 专用图形入口只在挂载的 EFI 分区有可识别 Windows 引导文件，或 UEFI 启动顺序有指向该文件的活动条目时显示。仅发现 NTFS 不算双系统。固件条目可能过期，检测也不证明 Windows 能启动。诊断仍可读取；不会自动挂载未访问的 EFI 分区。可直接运行包内 `clover-settings`，或运行 `steamos-toolbox --clover-settings` 打开独立配置页；超时、默认卷和主题目前只导出带原始备份的私有草稿，不写 EFI。
 

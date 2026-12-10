@@ -1,7 +1,7 @@
 use crate::{
     clover, decky, decky_service, decky_store,
     flatpak::{self, Scope},
-    gaming, launchers, maintenance, ntfs, proton, shortcuts, zram,
+    gaming, launchers, maintenance, ntfs, ntfs_session, proton, shortcuts, zram,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -22,6 +22,7 @@ pub enum Action {
     ZramDraft(zram::Profile),
     NtfsDraft(ntfs::Selection),
     NtfsRollback(ntfs::Rollback),
+    NtfsSession(ntfs_session::Request),
     Clover(clover::Request),
     Decky(decky::Request),
     DeckyStore(decky_store::Request),
@@ -62,6 +63,12 @@ impl Action {
                 zram::Profile::parse(target).map(Self::ZramDraft)
             }
             "zram-export" => Err("ZRAM draft export only writes to the current user's home."),
+            "ntfs-mount-ro" | "ntfs-unmount" | "ntfs-check" if matches!(scope, Scope::User) => {
+                ntfs_session::Request::parse(op, target).map(Self::NtfsSession)
+            }
+            "ntfs-mount-ro" | "ntfs-unmount" | "ntfs-check" => {
+                Err("NTFS session actions do not support --system.")
+            }
             "ntfs-draft" if matches!(scope, Scope::User) => {
                 ntfs::Selection::parse(target).map(Self::NtfsDraft)
             }
@@ -178,6 +185,7 @@ impl Action {
             (Self::DeckyService(op), _) => op.describe(en),
             (Self::Launcher(op), _) => op.describe(en),
             (Self::DeckyStore(request), _) => request.describe(en),
+            (Self::NtfsSession(op), _) => op.describe(en),
             (Self::NtfsDraft(selection), true) => format!(
                 "Validate the unmounted NTFS UUID and export a private backup and candidate of fstab under your home. Do not mount or modify the system.\n\n{}",
                 selection.preview_line()
@@ -323,6 +331,9 @@ impl Action {
                     .execute()
                     .map(|p| Some(p.display().to_string()))
                     .map_err(|e| e.to_string());
+            }
+            Self::NtfsSession(request) => {
+                return request.execute().map(Some).map_err(|e| e.to_string());
             }
             Self::NtfsDraft(selection) => {
                 return selection
