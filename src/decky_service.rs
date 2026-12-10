@@ -563,6 +563,66 @@ pub(crate) fn state(user: bool, unit: &str) -> io::Result<UnitState> {
         _ => Err(io::Error::other("Cannot determine Decky service state.")),
     }
 }
+/// Migration data is writable only for our exact inactive user unit and
+/// only after both legacy service registrations are absent.
+pub(crate) fn state_migration_ready(home: &Path, uid: u32) -> io::Result<()> {
+    let config = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join(".config"));
+    let paths = Paths::new(home, &config, uid)?;
+    paths.receipt()?;
+    let show = |user, name| {
+        systemctl_at(
+            "/usr/bin/systemctl",
+            user,
+            &[
+                "--no-ask-password",
+                "--no-pager",
+                "show",
+                "--all",
+                "--property=LoadState,ActiveState,FragmentPath,DropInPaths,NeedDaemonReload",
+                name,
+            ],
+        )
+    };
+    let field = |text: &str, name: &str, expected: &str| {
+        let mut hits = text
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .filter(|(key, _)| *key == name);
+        hits.next().is_some_and(|(_, value)| value == expected) && hits.next().is_none()
+    };
+    for user in [false, true] {
+        let (_, legacy) = show(user, "plugin_loader.service")?;
+        if !field(&legacy, "LoadState", "not-found") || !field(&legacy, "ActiveState", "inactive") {
+            return Err(io::Error::other(
+                "Retire the legacy Decky system and user units first; no service was changed.",
+            ));
+        }
+    }
+    let (ok, managed) = show(true, UNIT)?;
+    if !ok
+        || !field(&managed, "LoadState", "loaded")
+        || !field(&managed, "ActiveState", "inactive")
+        || !field(
+            &managed,
+            "FragmentPath",
+            paths
+                .unit
+                .to_str()
+                .ok_or_else(|| io::Error::other("Invalid user unit path."))?,
+        )
+        || !field(&managed, "DropInPaths", "")
+        || !field(&managed, "NeedDaemonReload", "no")
+    {
+        return Err(io::Error::other(
+            "An exact stopped Toolbox-managed Decky unit is required.",
+        ));
+    }
+    Ok(())
+}
+
 fn control(action: &str) -> io::Result<()> {
     let args: &[&str] = match action {
         "daemon-reload" => &["daemon-reload"],

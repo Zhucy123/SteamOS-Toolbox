@@ -39,3 +39,7 @@ if "$tool" --decky-state-backup --apply; then exit 1; fi
 grep -Fxq 'runtime fixture' "$HOME/homebrew/data/example/stored"
 grep -Fxq 'excluded fixture' "$HOME/homebrew/services/PluginLoader"
 echo 'Decky settings and runtime data backed up and rehearsed; loader, plugins, logs and live files untouched.'
+for op in --decky-state-restore --decky-state-park; do
+  "$tool" "$op" "$backup" settings | grep -F 'No changes made.'
+  if "$tool" "$op" "$backup" logs --apply; then exit 1; fi
+done

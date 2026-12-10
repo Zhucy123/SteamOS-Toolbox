@@ -570,6 +570,18 @@ pub fn decky_state_snapshot(receipt: Option<&str>) -> io::Result<PathBuf> {
     }
 }
 
+pub fn decky_state_restore(id: &str, group: &str, park: bool) -> io::Result<PathBuf> {
+    let (home, uid) = input_home()?;
+    if !valid_decky_state_id(id) {
+        return Err(io::Error::other(
+            "Use the exact decky-state-ID directory name.",
+        ));
+    }
+    snapshot::decky_restore(id, group, &home, uid, park, || {
+        crate::decky_service::state_migration_ready(&home, uid)
+    })
+}
+
 pub fn valid_decky_state_id(id: &str) -> bool {
     id.strip_prefix("decky-state-").is_some_and(|tail| {
         (5..=24).contains(&tail.len()) && tail.bytes().all(|b| b.is_ascii_alphanumeric())
