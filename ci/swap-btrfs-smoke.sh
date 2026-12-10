@@ -40,6 +40,8 @@ err=$("$tool" swap prepare-btrfs 1g --apply 2>&1) && exit 1
 grep -F 'contains unexpected data' <<< "$err"
 [[ ! -e "$swap" && $(cat "$target/foreign.txt") == 'foreign data' ]]
 rm "$target/foreign.txt"
+error=$("$tool" swap prepare-btrfs 16g --apply 2>&1) && exit 1
+grep -F 'Not enough free space' <<< "$error"
 "$tool" swap prepare-btrfs 1g --apply
 [[ $(stat -c '%a:%s' "$swap") == '600:1073741824' ]]
 [[ $(blkid -p -s TYPE -o value "$swap") == swap ]]

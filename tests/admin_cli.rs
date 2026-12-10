@@ -154,3 +154,34 @@ fn clover_order_admin_previews_only_fixed_existing_variables() {
         assert!(String::from_utf8_lossy(&result.stderr).contains("Only an administrator"));
     }
 }
+
+#[test]
+fn cryo_style_memory_profile_and_16g_previews_do_not_apply_settings() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_steamos-toolbox-admin"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let config = run(&["cryo-memory", "stage", "--print-config"]);
+    assert!(config.status.success());
+    let text = String::from_utf8_lossy(&config.stdout);
+    assert!(text.contains("vm.swappiness=1") && text.contains("vm.dirty_ratio=50"));
+    assert!(run(&["cryo-memory", "stage"]).status.success());
+    assert!(run(&["cryo-memory", "rollback"]).status.success());
+    assert!(
+        !run(&["cryo-memory", "stage", "/etc/other.conf"])
+            .status
+            .success()
+    );
+    assert!(
+        !run(&["cryo-memory", "rollback", "--print-config"])
+            .status
+            .success()
+    );
+    for command in ["prepare", "prepare-btrfs"] {
+        let plan = run(&["swap", command, "16g"]);
+        assert!(plan.status.success());
+        assert!(String::from_utf8_lossy(&plan.stdout).contains("16 GiB"));
+    }
+}

@@ -57,7 +57,7 @@ copy_binary "$(command -v efibootmgr)" efibootmgr
 kernel=$(uname -r)
 [[ "$kernel" =~ ^[0-9A-Za-z.+_-]+$ && -d /lib/modules/$kernel ]]
 sudo install -m 644 -o "$(id -u)" -g "$(id -g)" "/boot/vmlinuz-$kernel" "$work/kernel"
-for driver in efivarfs virtio_pci virtio_blk vfat; do
+for driver in efivarfs virtio_pci virtio_blk nls_cp437 nls_iso8859-1 vfat; do
   modprobe -S "$kernel" --show-depends "$driver" > "$work/modules"
   while read -r op path _; do
     [[ "$op" == insmod ]] || continue
@@ -91,7 +91,7 @@ for _ in 1 2 3 4 5; do
   sleep 1
 done
 test -b /dev/vda1
-mount -t vfat -o ro /dev/vda1 /esp
+mount -t vfat -o ro,codepage=437,iocharset=iso8859-1 /dev/vda1 /esp
 test -f /esp/EFI/CLOVER/CLOVERX64.efi
 mkdir -p /run/udev/data
 major=$(printf '%d' "0x$(stat -c '%t' /dev/vda1)")

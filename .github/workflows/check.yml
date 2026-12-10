@@ -77,11 +77,14 @@ jobs:
       - name: Test real disk-swap staging on an ext4 fixture without swapon
         if: github.event_name == 'push'
         run: bash ci/swap-ext4-smoke.sh target/release/steamos-toolbox-admin
+      - name: Stage and remove the next-boot Cryo memory profile in synthetic etc
+        if: github.event_name == 'push'
+        run: bash ci/cryo-memory-smoke.sh target/release/steamos-toolbox-admin
       - name: Test scoped system hosts cleanup on synthetic etc
         run: bash ci/hosts-smoke.sh target/release/steamos-toolbox-admin
       - name: Package beta
         run: |
-          pkg=steamos-toolbox-0.2.0-beta.49-linux-x86_64
+          pkg=steamos-toolbox-0.2.0-beta.50-linux-x86_64
           mkdir -p "dist/$pkg"
           install -m 755 target/release/steamos-toolbox "dist/$pkg/"
           install -m 755 target/release/steamos-toolbox-admin "dist/$pkg/"
@@ -123,7 +126,7 @@ jobs:
           '
       - uses: actions/upload-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.49-linux-x86_64
+          name: steamos-toolbox-0.2.0-beta.50-linux-x86_64
           path: dist/*.tar.gz*
 
 
@@ -135,7 +138,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.49-linux-x86_64
+          name: steamos-toolbox-0.2.0-beta.50-linux-x86_64
           path: dist
       - name: Build clean runtime-only test image
         run: docker build --pull -f ci/Dockerfile.runtime-smoke -t toolbox-runtime-smoke .
@@ -165,13 +168,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.49-linux-x86_64
+          name: steamos-toolbox-0.2.0-beta.50-linux-x86_64
           path: dist
       - name: Check preparation, registration and rollback on a disposable Btrfs device
         shell: bash
         run: |
           sudo apt-get update && sudo apt-get install -y btrfs-progs
-          pkg=steamos-toolbox-0.2.0-beta.49-linux-x86_64
+          pkg=steamos-toolbox-0.2.0-beta.50-linux-x86_64
           (cd dist && sha256sum --check "$pkg.tar.gz.sha256")
           unpack=$(mktemp -d "$RUNNER_TEMP/toolbox-btrfs-bin.XXXXXXXX")
           trap 'rm -rf -- "$unpack"' EXIT
@@ -187,13 +190,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.49-linux-x86_64
+          name: steamos-toolbox-0.2.0-beta.50-linux-x86_64
           path: dist
       - name: Verify BootOrder update and exact rollback inside isolated OVMF
         run: |
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
-          pkg=steamos-toolbox-0.2.0-beta.49-linux-x86_64
+          pkg=steamos-toolbox-0.2.0-beta.50-linux-x86_64
           (cd dist && sha256sum --check "$pkg.tar.gz.sha256")
           tar --no-same-owner -C "$work" -xzf "dist/$pkg.tar.gz"
           install -Dm755 "$work/$pkg/steamos-toolbox" target/release/steamos-toolbox

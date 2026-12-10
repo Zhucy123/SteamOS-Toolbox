@@ -19,6 +19,7 @@ const UNIT: &str = "var-lib-steamos_toolbox-ready-swapfile.swap";
 const LINK_TARGET: &str = "../var-lib-steamos_toolbox-ready-swapfile.swap";
 const LABEL: &str = "STOS_TOOLBOX";
 const GIB: u64 = 1024 * 1024 * 1024;
+const SIZES: [u64; 3] = [GIB, 2 * GIB, 16 * GIB];
 const UNIT_TEXT: &str = "# Managed by SteamOS Toolbox\n[Unit]\nDescription=SteamOS Toolbox disk swap\nConditionPathExists=/var/lib/steamos_toolbox/ready/swapfile\n\n[Swap]\nWhat=/var/lib/steamos_toolbox/ready/swapfile\nPriority=10\n\n[Install]\nWantedBy=swap.target\n";
 
 const BTRFS_UNIT_TEXT: &str = "# Managed by SteamOS Toolbox\n[Unit]\nDescription=SteamOS Toolbox disk swap\nRequiresMountsFor=/var/lib/steamos_toolbox\nConditionPathIsMountPoint=/var/lib/steamos_toolbox\nConditionPathExists=/var/lib/steamos_toolbox/ready/swapfile\n\n[Swap]\nWhat=/var/lib/steamos_toolbox/ready/swapfile\nPriority=10\n\n[Install]\nWantedBy=swap.target\n";
@@ -51,12 +52,14 @@ impl Operation {
         match args {
             [op, n] if op == "prepare" && n == "1g" => Ok(Self::Prepare(GIB)),
             [op, n] if op == "prepare" && n == "2g" => Ok(Self::Prepare(2 * GIB)),
+            [op, n] if op == "prepare" && n == "16g" => Ok(Self::Prepare(16 * GIB)),
             [op, n] if op == "prepare-btrfs" && n == "1g" => Ok(Self::PrepareBtrfs(GIB)),
             [op, n] if op == "prepare-btrfs" && n == "2g" => Ok(Self::PrepareBtrfs(2 * GIB)),
+            [op, n] if op == "prepare-btrfs" && n == "16g" => Ok(Self::PrepareBtrfs(16 * GIB)),
             [op] if op == "arm" => Ok(Self::Arm),
             [op] if op == "rollback" => Ok(Self::Rollback),
             _ => Err(
-                "Use prepare or prepare-btrfs with 1g|2g, arm, or rollback. No custom paths are accepted.",
+                "Use prepare or prepare-btrfs with 1g|2g|16g, arm, or rollback. No custom paths are accepted.",
             ),
         }
     }
@@ -80,7 +83,7 @@ impl Operation {
         let root = Path::new("/");
         match self {
             Self::Prepare(size) => {
-                if ![GIB, 2 * GIB].contains(&size) {
+                if !SIZES.contains(&size) {
                     return Err(invalid());
                 }
                 let base = root.join("var/lib");
@@ -98,7 +101,7 @@ impl Operation {
                 prepare(&directory, uid, size, &find_mkswap()?, None)
             }
             Self::PrepareBtrfs(size) => {
-                if ![GIB, 2 * GIB].contains(&size) {
+                if !SIZES.contains(&size) {
                     return Err(invalid());
                 }
                 let directory = data(root, uid, false)?;
@@ -535,7 +538,7 @@ fn validate_ready(directory: &Path, uid: u32, production: bool) -> io::Result<()
     let f = owned_file(&ready.join("receipt-v1.json"), uid, 0o600)?;
     let receipt: Receipt = serde_json::from_reader(f.take(512)).map_err(io::Error::other)?;
     let observed = inspect_file(owned_file(&ready.join("swapfile"), uid, 0o600)?)?;
-    if observed != receipt || production && ![GIB, 2 * GIB].contains(&observed.bytes) {
+    if observed != receipt || production && !SIZES.contains(&observed.bytes) {
         return Err(invalid());
     }
     Ok(())

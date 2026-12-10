@@ -3,6 +3,7 @@ pub mod advanced;
 pub mod cache;
 pub mod catalog;
 pub mod clover;
+pub mod cryo_memory;
 pub mod decky;
 pub mod decky_service;
 pub mod decky_store;

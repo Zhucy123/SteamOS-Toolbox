@@ -33,6 +33,8 @@ swap_state > "$fixture/live-swaps-before"
 toolbox="/var/lib/steamos_toolbox/ready/swapfile"
 unit=$(systemd-escape --path --suffix=swap "$toolbox")
 wants="/etc/systemd/system/swap.target.wants/$unit"
+error=$("$tool" swap prepare 16g --apply 2>&1) && exit 1
+grep -F 'Not enough free space' <<< "$error"
 "$tool" swap prepare 1g --apply
 test "$(stat -c '%a:%s' "$toolbox")" = "600:1073741824"
 test "$(blkid -p -s TYPE -o value "$toolbox")" = swap

@@ -1,12 +1,13 @@
 //! Administrator entry point for a small fixed set of persistent system operations.
 use std::{env, process::ExitCode};
 use steamdeck_toolbox::{
-    clover::firmware::OrderOperation, hosts_system, swap_system, zram_system::Operation,
+    clover::firmware::OrderOperation, cryo_memory, hosts_system, swap_system,
+    zram_system::Operation,
 };
 
 fn usage() {
     println!(
-        "SteamOS Toolbox administrator helper\n\nsteamos-toolbox-admin zram set|bootstrap conservative|balanced [--apply|--print-config]\nsteamos-toolbox-admin zram rollback|restore [--apply]\nsteamos-toolbox-admin swap prepare|prepare-btrfs 1g|2g [--apply]\nsteamos-toolbox-admin swap arm|rollback [--apply]\nsteamos-toolbox-admin hosts clean|rollback [--apply]\nsteamos-toolbox-admin clover-order first MOUNT [--apply]\nsteamos-toolbox-admin clover-order rollback [--apply]\n\nWithout --apply, no changes are made. Only --apply requires an administrator."
+        "SteamOS Toolbox administrator helper\n\nsteamos-toolbox-admin zram set|bootstrap conservative|balanced [--apply|--print-config]\nsteamos-toolbox-admin zram rollback|restore [--apply]\nsteamos-toolbox-admin swap prepare|prepare-btrfs 1g|2g|16g [--apply]\nsteamos-toolbox-admin swap arm|rollback [--apply]\nsteamos-toolbox-admin hosts clean|rollback [--apply]\nsteamos-toolbox-admin cryo-memory stage|rollback [--apply|--print-config]\nsteamos-toolbox-admin clover-order first MOUNT [--apply]\nsteamos-toolbox-admin clover-order rollback [--apply]\n\nWithout --apply, no changes are made. Only --apply requires an administrator."
     );
 }
 
@@ -50,6 +51,48 @@ fn main() -> ExitCode {
             Err(error) => {
                 eprintln!("{error}");
                 ExitCode::FAILURE
+            }
+        };
+    }
+    if arguments.first().map(String::as_str) == Some("cryo-memory") {
+        let mode = arguments
+            .last()
+            .filter(|s| matches!(s.as_str(), "--apply" | "--print-config"))
+            .cloned();
+        if mode.is_some() {
+            arguments.pop();
+        }
+        let op = match cryo_memory::Operation::parse(&arguments[1..]) {
+            Ok(op) => op,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(2);
+            }
+        };
+        return match mode.as_deref() {
+            Some("--apply") => match op.apply() {
+                Ok(()) => {
+                    println!("Updated the next-boot profile. Running settings were not changed.");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            },
+            Some("--print-config") => match op.config() {
+                Some(config) => {
+                    print!("{config}");
+                    ExitCode::SUCCESS
+                }
+                None => {
+                    eprintln!("Use stage to print a configuration.");
+                    ExitCode::from(2)
+                }
+            },
+            _ => {
+                println!("Plan: {}\nNo changes made.", op.describe());
+                ExitCode::SUCCESS
             }
         };
     }
