@@ -1,3 +1,4 @@
+use crate::catalog;
 use std::{
     io,
     process::{Command, Stdio},
@@ -46,61 +47,21 @@ fn parse(text: &str) -> Vec<App> {
 }
 
 pub fn installed() -> Status {
-    let mut child = match Command::new("flatpak")
-        .args([
-            "list",
-            "--app",
-            "--columns=application,name,version,installation",
-        ])
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .stdout(Stdio::piped())
-        .spawn()
-    {
-        Ok(child) => child,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Status::Missing,
-        Err(_) => return Status::Failed,
-    };
-    let Some(stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Status::Failed;
-    };
-    // Drain concurrently; otherwise a full pipe could keep the child from exiting.
-    let drain = thread::spawn(move || {
-        use io::Read;
-        let mut output = Vec::new();
-        stdout
-            .take(4 * 1024 * 1024 + 1)
-            .read_to_end(&mut output)
-            .map(|_| output)
-    });
-    let deadline = Instant::now() + Duration::from_secs(8);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    let Some(status) = status else {
-        return Status::TimedOut;
-    };
-    // Wait only until the same deadline, even if a descendant keeps stdout open.
-    while !drain.is_finished() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(10));
+    installed_for(None)
+}
+
+pub fn installed_for(scope: Option<Scope>) -> Status {
+    let mut command = Command::new("flatpak");
+    if let Some(scope) = scope {
+        command.arg(scope.flag());
     }
-    if !drain.is_finished() {
-        return Status::TimedOut;
-    }
-    match (status.success(), drain.join()) {
-        (true, Ok(Ok(output))) if output.len() <= 4 * 1024 * 1024 => {
-            let text = String::from_utf8_lossy(&output);
+    command.args([
+        "list",
+        "--app",
+        "--columns=application,name,version,installation",
+    ]);
+    match read_columns(command, Duration::from_secs(8)) {
+        Ok(text) => {
             let apps = parse(&text);
             if apps.is_empty() && !text.trim().is_empty() {
                 Status::Failed
@@ -108,8 +69,74 @@ pub fn installed() -> Status {
                 Status::Available(apps)
             }
         }
-        _ => Status::Failed,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Status::Missing,
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => Status::TimedOut,
+        Err(_) => Status::Failed,
     }
+}
+
+fn read_columns(mut command: Command, timeout: Duration) -> io::Result<String> {
+    use std::os::unix::process::CommandExt;
+    let mut child = command
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .process_group(0)
+        .spawn()?;
+    let stdout = child.stdout.take().expect("piped stdout");
+    let limit = 4 * 1024 * 1024;
+    let drain = thread::spawn(move || {
+        use io::Read;
+        let mut output = Vec::new();
+        stdout
+            .take(limit + 1)
+            .read_to_end(&mut output)
+            .map(|_| output)
+    });
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(status)) => {
+                return Err(io::Error::other(format!("Flatpak lookup failed: {status}")));
+            }
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
+            result => {
+                // Timeout applies to this lookup group, not unrelated Flatpak operations.
+                unsafe {
+                    libc::kill(-(child.id() as i32), libc::SIGKILL);
+                }
+                let _ = child.wait();
+                return match result {
+                    Err(e) => Err(e),
+                    _ => Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "Flatpak lookup timed out",
+                    )),
+                };
+            }
+        }
+    }
+    while !drain.is_finished() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    if !drain.is_finished() {
+        unsafe {
+            libc::kill(-(child.id() as i32), libc::SIGKILL);
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Flatpak output timed out",
+        ));
+    }
+    let output = drain
+        .join()
+        .map_err(|_| io::Error::other("Could not read Flatpak output"))??;
+    if output.len() as u64 > limit {
+        return Err(io::Error::other("Flatpak lookup exceeded the output limit"));
+    }
+    String::from_utf8(output).map_err(io::Error::other)
 }
 
 #[cfg(test)]
@@ -255,6 +282,90 @@ pub fn install(scope: Scope, ids: &[String]) -> Result<(), String> {
     let mut args = vec!["install", "--noninteractive", "--app", "flathub"];
     args.extend(ids.iter().map(String::as_str));
     run(scope, &args)
+}
+
+fn stable_refs(scope: Scope, runtime: bool) -> Result<std::collections::BTreeSet<String>, String> {
+    let architecture = format!("--arch={}", std::env::consts::ARCH);
+    let mut cmd = Command::new("flatpak");
+    cmd.args([
+        scope.flag(),
+        "remote-ls",
+        if runtime { "--runtime" } else { "--app" },
+        &architecture,
+        "--columns=application,branch",
+        "flathub",
+    ]);
+    let rows = read_columns(cmd, Duration::from_secs(30))
+        .map_err(|e| format!("Could not verify the selected Flathub catalogue: {e}"))?;
+    let mut refs = std::collections::BTreeSet::new();
+    for row in rows.lines().filter(|s| !s.trim().is_empty()) {
+        let Some((id, branch)) = row.split_once('\t') else {
+            return Err("Unexpected Flathub catalogue row; nothing was installed.".into());
+        };
+        if id == "Application ID" && branch == "Branch" {
+            continue;
+        }
+        if !id.contains('.') || id.chars().any(char::is_whitespace) || branch.is_empty() {
+            return Err("Unexpected Flathub catalogue row; nothing was installed.".into());
+        }
+        if branch == "stable" && valid_app(id) {
+            refs.insert(id.to_owned());
+        }
+    }
+    Ok(refs)
+}
+
+pub fn catalog_install(scope: Scope, ids: &[String]) -> Result<String, String> {
+    if ids.is_empty() || !ids.iter().all(|id| valid_app(id)) {
+        return Err("Invalid Flatpak application ID.".into());
+    }
+    let Status::Available(installed) = installed_for(Some(scope)) else {
+        return Err(
+            "Could not verify applications already installed in the selected scope.".into(),
+        );
+    };
+    let selected: std::collections::BTreeSet<&str> =
+        ids.iter().map(|id| catalog::canon(id)).collect();
+    let already = |primary: &str| {
+        installed
+            .iter()
+            .any(|app| catalog::matches_id(primary, &app.id))
+    };
+    let needs_addon = selected.iter().any(|id| catalog::has_addon(id));
+    let remote_apps = if selected.iter().any(|id| !already(id)) {
+        stable_refs(scope, false)?
+    } else {
+        Default::default()
+    };
+    let mut changes = Vec::new();
+    for id in selected {
+        if already(id) {
+            continue;
+        }
+        let available = std::iter::once(id)
+            .chain(catalog::candidates(id).iter().copied())
+            .find(|candidate| remote_apps.contains(*candidate))
+            .ok_or_else(|| {
+                format!("No verified stable Flatpak for {id}; nothing was installed.")
+            })?;
+        changes.push(format!("app/{available}//stable"));
+    }
+    if needs_addon {
+        if !stable_refs(scope, true)?.contains(catalog::FCITX_ADDON) {
+            return Err(
+                "The stable Fcitx 5 Chinese add-on is unavailable; nothing was installed.".into(),
+            );
+        }
+        changes.push(format!("runtime/{}//stable", catalog::FCITX_ADDON));
+    }
+    if changes.is_empty() {
+        return Ok("The selected apps are already installed in this scope.".into());
+    }
+    // Exact refs in a single transaction. A failed install never triggers an alias retry.
+    let mut args = vec!["install", "--noninteractive", "flathub"];
+    args.extend(changes.iter().map(String::as_str));
+    run(scope, &args)?;
+    Ok(changes.join(", "))
 }
 
 pub fn uninstall(scope: Scope, ids: &[String]) -> Result<(), String> {

@@ -10,6 +10,7 @@ pub enum Action {
     Flathub(Scope),
     Mirror(Scope, flatpak::Mirror),
     Install(Scope, Vec<String>),
+    CatalogInstall(Scope, Vec<String>),
     Uninstall(Scope, Vec<String>),
     Update(Scope),
     ProtonInstall(String),
@@ -32,6 +33,9 @@ impl Action {
         match op {
             "flathub" if target.is_empty() => Ok(Self::Flathub(scope)),
             "flathub-mirror" => flatpak::mirror(target).map(|m| Self::Mirror(scope, m)),
+            "catalog-install" => {
+                flatpak::app_ids(target).map(|ids| Self::CatalogInstall(scope, ids))
+            }
             "install" => flatpak::app_ids(target).map(|ids| Self::Install(scope, ids)),
             "uninstall" => flatpak::app_ids(target).map(|ids| Self::Uninstall(scope, ids)),
             "update" if target.is_empty() => Ok(Self::Update(scope)),
@@ -136,6 +140,7 @@ impl Action {
             Self::Flathub(s)
             | Self::Mirror(s, _)
             | Self::Install(s, _)
+            | Self::CatalogInstall(s, _)
             | Self::Uninstall(s, _)
             | Self::Update(s) => Some(match (s, en) {
                 (Scope::User, false) => "当前用户",
@@ -196,6 +201,14 @@ impl Action {
             (Self::SteamCache(request), _) => request.describe(en),
             (Self::Flathub(_), true) => "Add the official Flathub remote if missing.".to_owned(),
             (Self::Flathub(_), false) => "仅在缺失时添加官方 Flathub 软件源。".to_owned(),
+            (Self::CatalogInstall(_, ids), true) => format!(
+                "Check the selected scope and resolve each of {} to one stable Flathub package. Same-product aliases may be used only if the preferred ID is absent. Fcitx 5 includes its Chinese add-on. Do not retry through an alias if installation fails.",
+                ids.join(", ")
+            ),
+            (Self::CatalogInstall(_, ids), false) => format!(
+                "核对所选安装范围，从 Flathub 为 {} 各选一个稳定版包。仅首选 ID 不存在时采用同一软件的候选；Fcitx 5 含中文附加包。安装失败时不会改用其他候选重试。",
+                ids.join(", ")
+            ),
             (Self::Install(_, ids), true) => format!(
                 "Install {} from the configured Flathub remote; required runtimes may also be installed.",
                 ids.join(", ")
@@ -238,6 +251,9 @@ impl Action {
             Self::Flathub(scope) => flatpak::add_flathub(*scope),
             Self::Mirror(scope, m) => flatpak::set_mirror(*scope, *m),
             Self::Install(scope, id) => flatpak::install(*scope, id),
+            Self::CatalogInstall(scope, ids) => {
+                return flatpak::catalog_install(*scope, ids).map(Some);
+            }
             Self::Uninstall(scope, id) => flatpak::uninstall(*scope, id),
             Self::Update(scope) => flatpak::update(*scope),
             Self::ProtonInstall(tag) => {

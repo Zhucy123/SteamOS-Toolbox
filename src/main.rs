@@ -458,31 +458,94 @@ fn report(view: View) -> Report {
 slint::include_modules!();
 
 #[cfg(feature = "gui")]
+fn set_catalog(app: &Toolbox, system: flatpak::Status, user: flatpak::Status) {
+    fn model(
+        status: flatpak::Status,
+    ) -> (slint::ModelRc<CatalogRow>, slint::ModelRc<CatalogRow>, bool) {
+        let known = matches!(status, flatpak::Status::Available(_));
+        let installed = match status {
+            flatpak::Status::Available(apps) => apps,
+            _ => Vec::new(),
+        };
+        let rows = catalog::APPS
+            .iter()
+            .map(|&(zh, en, id)| CatalogRow {
+                id: id.into(),
+                name_zh: zh.into(),
+                name_en: en.into(),
+                installed: installed.iter().any(|app| catalog::matches_id(id, &app.id)),
+            })
+            .collect::<Vec<_>>();
+        let actual = installed
+            .into_iter()
+            .filter(|app| flatpak::valid_app(&app.id))
+            .map(|app| {
+                let name = if app.name.is_empty() {
+                    app.id.clone()
+                } else {
+                    app.name
+                };
+                CatalogRow {
+                    id: app.id.into(),
+                    name_zh: name.clone().into(),
+                    name_en: name.into(),
+                    installed: true,
+                }
+            })
+            .collect::<Vec<_>>();
+        (
+            std::rc::Rc::new(slint::VecModel::from(rows)).into(),
+            std::rc::Rc::new(slint::VecModel::from(actual)).into(),
+            known,
+        )
+    }
+
+    let (rows, installed, known) = model(system);
+    app.set_installed_system_rows(installed);
+    app.set_catalog_system_rows(rows);
+    app.set_catalog_system_known(known);
+    let (rows, installed, known) = model(user);
+    app.set_installed_user_rows(installed);
+    app.set_catalog_user_rows(rows);
+    app.set_catalog_user_known(known);
+}
+
+#[cfg(feature = "gui")]
+fn catalog_state(view: View) -> Option<(flatpak::Status, flatpak::Status)> {
+    if !matches!(view, View::Manage) {
+        return None;
+    }
+    let task = std::thread::spawn(|| flatpak::installed_for(Some(flatpak::Scope::System)));
+    let user = flatpak::installed_for(Some(flatpak::Scope::User));
+    Some((task.join().unwrap_or(flatpak::Status::Failed), user))
+}
+
+#[cfg(feature = "gui")]
 fn gui() -> Result<(), slint::PlatformError> {
     use slint::ComponentHandle;
     let app = Toolbox::new()?;
     let prefs = steamdeck_toolbox::preferences::read();
-    let catalog_model = catalog::APPS
-        .iter()
-        .map(|(_, name, id)| slint::SharedString::from(format!("{name} ({id})")))
-        .collect::<Vec<_>>();
-    app.set_catalog(std::rc::Rc::new(slint::VecModel::from(catalog_model)).into());
-    app.on_add_catalog(|index, current| {
-        let Some((_, _, id)) = usize::try_from(index)
-            .ok()
-            .and_then(|idx| catalog::APPS.get(idx))
-        else {
-            return current;
-        };
-        if current.split(',').any(|existing| existing.trim() == *id) {
-            return current;
+    app.on_catalog_contains(|selection, id| selection.split(',').any(|s| s.trim() == id.as_str()));
+    app.on_catalog_toggle(|selection, id, selected| {
+        let mut ids: Vec<_> = selection
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        ids.retain(|existing| *existing != id.as_str());
+        if selected && ids.len() < 40 {
+            ids.push(id.as_str());
         }
-        let text = current.trim();
-        if text.is_empty() {
-            (*id).into()
-        } else {
-            format!("{text}, {id}").into()
-        }
+        ids.join(", ").into()
+    });
+    app.on_catalog_match(|label, id, query| {
+        let query = query.trim().to_lowercase();
+        query.is_empty()
+            || label.to_lowercase().contains(&query)
+            || id.to_lowercase().contains(&query)
+            || catalog::candidates(&id)
+                .iter()
+                .any(|alias| alias.to_lowercase().contains(&query))
     });
     app.set_english(prefs.english);
     app.set_light(prefs.light);
@@ -515,7 +578,11 @@ fn gui() -> Result<(), slint::PlatformError> {
         let weak = weak.clone();
         std::thread::spawn(move || {
             let data = report(View::from_index(index));
+            let catalog = catalog_state(View::from_index(index));
             let _ = weak.upgrade_in_event_loop(move |app| {
+                if let Some((system, user)) = catalog {
+                    set_catalog(&app, system, user);
+                }
                 app.set_summary_zh(data.zh.into());
                 app.set_summary_en(data.en.into());
                 app.set_busy(false);
@@ -575,6 +642,7 @@ fn gui() -> Result<(), slint::PlatformError> {
             40 => "compat-backup",
             41 => "compat-restore",
             42 => "compat-purge",
+            43 => "catalog-install",
             _ => return,
         };
         let scope = if system {
@@ -627,8 +695,12 @@ fn gui() -> Result<(), slint::PlatformError> {
         let view = View::from_index(app.get_page());
         std::thread::spawn(move || {
             let result = action.execute(&cancel);
+            let catalog = catalog_state(view);
             let data = report(view);
             let _ = weak.upgrade_in_event_loop(move |app| {
+                if let Some((system, user)) = catalog {
+                    set_catalog(&app, system, user);
+                }
                 let (zh, en) = match result {
                     Ok(Some(detail)) => (format!("完成：{detail}"), format!("Done: {detail}")),
                     Ok(None) => ("完成。".into(), "Done.".into()),
@@ -716,7 +788,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store [--en]\n--action flathub|flathub-mirror|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback|clover-backup|clover-rehearse|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store [--en]\n--action flathub|flathub-mirror|install|catalog-install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback|clover-backup|clover-rehearse|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--action") => return action_cli(&args[1..]),

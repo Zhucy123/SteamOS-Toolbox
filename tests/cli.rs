@@ -549,3 +549,115 @@ fn cache_cli_operates_only_on_selected_library_and_acknowledged_backup() {
     assert!(base.join("shadercache/7/data").exists() && base.join("compatdata/7/save").exists());
     assert!(other.join("shadercache/7/data").exists() && other.join("compatdata/7/save").exists());
 }
+
+#[test]
+fn curated_flatpak_catalog_resolves_one_stable_candidate_and_never_retries_failed_installs() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let log = home.path().join("calls");
+    let fake = home.path().join("flatpak");
+    fs::write(
+        &fake,
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/calls"
+case "$2" in
+ list)
+   [ "$1" != --system ] || printf 'com.qq.weixin\tWeChat\t1.0\tsystem\n'
+   ;;
+ remote-ls)
+   [ "$TEST_MODE" != remote-fail ] || exit 10
+   if [ "$3" = --runtime ]; then
+      printf 'org.fcitx.Fcitx5.Addon.ChineseAddons\tstable\n'
+   else
+      printf 'com.tencent.WeChat\tbeta\ncom.qq.weixin\tstable\norg.fcitx.Fcitx5\tstable\n'
+      [ "$TEST_MODE" != both ] || printf 'com.tencent.WeChat\tstable\n'
+   fi
+   ;;
+ install)
+   [ "$TEST_MODE" != install-fail ] || { echo "permission denied" >&2; exit 5; }
+   ;;
+ *) exit 50 ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let invoke = |args: &[&str], mode: &str| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("PATH", home.path())
+            .env("HOME", home.path())
+            .env("TEST_MODE", mode)
+            .output()
+            .unwrap()
+    };
+    let read_reset = || {
+        let contents = fs::read_to_string(&log).unwrap();
+        fs::remove_file(&log).unwrap();
+        contents
+    };
+    let op = "--action";
+    let install = "catalog-install";
+    let wechat = "com.tencent.WeChat";
+    assert!(invoke(&[op, install, wechat], "").status.success());
+    assert!(!log.exists());
+
+    let response = invoke(
+        &[
+            op,
+            install,
+            "com.tencent.WeChat,com.qq.weixin,org.fcitx.Fcitx5",
+            "--apply",
+        ],
+        "",
+    );
+    assert!(
+        response.status.success(),
+        "{}",
+        String::from_utf8_lossy(&response.stderr)
+    );
+    let calls = read_reset();
+    assert!(calls.contains("--user list"));
+    assert!(calls.contains("--user remote-ls --app"));
+    assert!(calls.contains("--user remote-ls --runtime"));
+    assert!(calls.contains("--user install --noninteractive flathub app/com.qq.weixin//stable app/org.fcitx.Fcitx5//stable runtime/org.fcitx.Fcitx5.Addon.ChineseAddons//stable"));
+    assert_eq!(calls.matches(" install ").count(), 1);
+    assert_eq!(calls.matches("app/com.qq.weixin").count(), 1);
+
+    assert!(
+        invoke(&[op, install, wechat, "--system", "--apply"], "")
+            .status
+            .success()
+    );
+    let calls = read_reset();
+    assert!(calls.starts_with("--system list"));
+    assert!(!calls.contains("remote-ls") && !calls.contains(" install "));
+
+    assert!(
+        invoke(&[op, install, wechat, "--apply"], "both")
+            .status
+            .success()
+    );
+    let calls = read_reset();
+    assert!(
+        calls.contains("app/com.tencent.WeChat//stable") && !calls.contains("app/com.qq.weixin")
+    );
+    assert!(
+        !invoke(&[op, install, wechat, "--apply"], "remote-fail")
+            .status
+            .success()
+    );
+    assert!(!read_reset().contains(" install "));
+    assert!(
+        !invoke(&[op, install, wechat, "--apply"], "install-fail")
+            .status
+            .success()
+    );
+    assert_eq!(read_reset().matches(" install ").count(), 1);
+    assert!(
+        !invoke(&[op, install, "com.google.Chrome", "--apply"], "")
+            .status
+            .success()
+    );
+    assert!(!read_reset().contains(" install "));
+}

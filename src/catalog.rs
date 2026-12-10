@@ -10,6 +10,7 @@ pub const APPS: &[(&str, &str, &str)] = &[
     ("Discord", "Discord", "com.discordapp.Discord"),
     ("Edge浏览器", "Microsoft Edge", "com.microsoft.Edge"),
     ("Google浏览器", "Google Chrome", "com.google.Chrome"),
+    ("Chromium 浏览器", "Chromium", "org.chromium.Chromium"),
     ("Firefox", "Firefox", "org.mozilla.firefox"),
     ("QQ音乐", "QQ音乐", "com.qq.QQmusic"),
     (
@@ -46,3 +47,31 @@ pub const APPS: &[(&str, &str, &str)] = &[
     ("Flatseal", "Flatseal", "com.github.tchx84.Flatseal"),
     ("Fcitx 5", "Fcitx 5", "org.fcitx.Fcitx5"),
 ];
+
+pub const FCITX_ADDON: &str = "org.fcitx.Fcitx5.Addon.ChineseAddons";
+
+/// Aliases retained only for the same product. Chromium is a separate listing.
+pub fn candidates(id: &str) -> &[&str] {
+    match id {
+        "com.wps.Office" => &["com.wps.Office", "cn.wps.wps-office", "com.kingsoft.wps"],
+        "com.tencent.WeChat" => &["com.tencent.WeChat", "com.qq.weixin"],
+        "com.qq.QQ" => &["com.qq.QQ", "com.tencent.qq"],
+        "com.qq.QQmusic" => &["com.qq.QQmusic", "com.tencent.QQmusic"],
+        "com.baidu.NetDisk" => &["com.baidu.NetDisk", "com.baidu.pan"],
+        _ => &[],
+    }
+}
+
+pub fn canon(id: &str) -> &str {
+    APPS.iter()
+        .find_map(|&(_, _, primary)| candidates(primary).contains(&id).then_some(primary))
+        .unwrap_or(id)
+}
+
+pub fn matches_id(primary: &str, installed: &str) -> bool {
+    primary == installed || candidates(primary).contains(&installed)
+}
+
+pub fn has_addon(id: &str) -> bool {
+    id == "org.fcitx.Fcitx5"
+}
