@@ -48,7 +48,8 @@ jobs:
           curl --fail --silent --show-error --location --max-time 45 https://github.com/CloverHackyColor/CloverBootloader/releases/download/5176/CLOVERX64.efi.zip -o "$work/CLOVERX64.efi.zip"
           bash ci/clover-release-smoke.sh target/release/steamos-toolbox "$work/CLOVERX64.efi.zip"
           runner=$(cargo test --locked --no-default-features --lib --no-run --message-format=json | python3 -c 'import json,sys; rows=[json.loads(x) for x in sys.stdin]; print(next(x["executable"] for x in rows if x.get("target",{}).get("kind")==["lib"] and x.get("executable")))')
-          bash ci/clover-install-vfat-smoke.sh "$runner" "$work/CLOVERX64.efi.zip"
+          curl --fail --silent --show-error --location --max-time 45 https://github.com/CloverHackyColor/CloverBootloader/releases/download/5175/CLOVERX64.efi.zip -o "$work/older.zip"
+          bash ci/clover-install-vfat-smoke.sh "$runner" "$work/CLOVERX64.efi.zip" "$work/older.zip"
           sudo apt-get install -y qemu-system-x86 ovmf mtools tesseract-ocr dosfstools
           bash ci/clover-ovmf-smoke.sh target/release/steamos-toolbox "$work/CLOVERX64.efi.zip"
       - name: Preserve failed Clover VM display
@@ -84,7 +85,7 @@ jobs:
         run: bash ci/hosts-smoke.sh target/release/steamos-toolbox-admin
       - name: Package beta
         run: |
-          pkg=steamos-toolbox-0.2.0-beta.56-linux-x86_64
+          pkg=steamos-toolbox-0.2.0-beta.57-linux-x86_64
           mkdir -p "dist/$pkg"
           install -m 755 target/release/steamos-toolbox "dist/$pkg/"
           install -m 755 target/release/steamos-toolbox-admin "dist/$pkg/"
@@ -96,7 +97,7 @@ jobs:
           tar --format=ustar -C dist -czf "dist/$pkg.tar.gz" "$pkg"
           (cd dist && sha256sum "$pkg.tar.gz" > "$pkg.tar.gz.sha256")
       - name: Verify the actual release archive against an ephemeral Ed25519 signature
-        run: bash ci/release-verify-smoke.sh target/release/steamos-toolbox dist/steamos-toolbox-0.2.0-beta.56-linux-x86_64.tar.gz
+        run: bash ci/release-verify-smoke.sh target/release/steamos-toolbox dist/steamos-toolbox-0.2.0-beta.57-linux-x86_64.tar.gz
       - name: Verify extracted package and both desktop entry points
         shell: bash
         run: |
@@ -128,7 +129,7 @@ jobs:
           '
       - uses: actions/upload-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.56-linux-x86_64
+          name: steamos-toolbox-0.2.0-beta.57-linux-x86_64
           path: dist/*.tar.gz*
 
 
@@ -140,7 +141,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.56-linux-x86_64
+          name: steamos-toolbox-0.2.0-beta.57-linux-x86_64
           path: dist
       - name: Build clean runtime-only test image
         run: docker build --pull -f ci/Dockerfile.runtime-smoke -t toolbox-runtime-smoke .
@@ -170,13 +171,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.56-linux-x86_64
+          name: steamos-toolbox-0.2.0-beta.57-linux-x86_64
           path: dist
       - name: Check preparation, registration and rollback on a disposable Btrfs device
         shell: bash
         run: |
           sudo apt-get update && sudo apt-get install -y btrfs-progs
-          pkg=steamos-toolbox-0.2.0-beta.56-linux-x86_64
+          pkg=steamos-toolbox-0.2.0-beta.57-linux-x86_64
           (cd dist && sha256sum --check "$pkg.tar.gz.sha256")
           unpack=$(mktemp -d "$RUNNER_TEMP/toolbox-btrfs-bin.XXXXXXXX")
           trap 'rm -rf -- "$unpack"' EXIT
@@ -192,13 +193,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.56-linux-x86_64
+          name: steamos-toolbox-0.2.0-beta.57-linux-x86_64
           path: dist
       - name: Verify BootOrder update and exact rollback inside isolated OVMF
         run: |
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
-          pkg=steamos-toolbox-0.2.0-beta.56-linux-x86_64
+          pkg=steamos-toolbox-0.2.0-beta.57-linux-x86_64
           (cd dist && sha256sum --check "$pkg.tar.gz.sha256")
           tar --no-same-owner -C "$work" -xzf "dist/$pkg.tar.gz"
           install -Dm755 "$work/$pkg/steamos-toolbox" target/release/steamos-toolbox

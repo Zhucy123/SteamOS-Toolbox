@@ -152,6 +152,14 @@ pub(super) fn official_loader(bytes: &[u8]) -> bool {
     bytes.len() as u64 == LOADER_LEN && hex(bytes) == LOADER_SHA && pe(bytes)
 }
 
+// Official 5175 standalone x86-64 bootloader (not an installer).
+// https://github.com/CloverHackyColor/CloverBootloader/releases/tag/5175
+pub(super) fn previous_official_loader(bytes: &[u8]) -> bool {
+    bytes.len() == 1_571_904
+        && hex(bytes) == "aece0c67800e97ddd2ea0480a17199dced42a4e5243d9e4c67afa349064e7968"
+        && pe(bytes)
+}
+
 fn verified_loader(archive: &[u8]) -> io::Result<Vec<u8>> {
     if archive.len() as u64 != ARCHIVE_LEN || hex(archive) != ZIP_SHA {
         return Err(invalid());

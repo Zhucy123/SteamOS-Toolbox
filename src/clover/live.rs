@@ -68,7 +68,7 @@ fn require_bytes(dir: &File, name: &str, expected: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn install(dir: &File, name: &str, expected: &[u8], desired: &[u8]) -> io::Result<()> {
+pub(super) fn install(dir: &File, name: &str, expected: &[u8], desired: &[u8]) -> io::Result<()> {
     require_bytes(dir, name, expected)?;
     let pinned = snapshot::fd_path(dir);
     let mut temp = tempfile::Builder::new()

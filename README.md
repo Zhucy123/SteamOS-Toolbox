@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.56`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.57`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -217,8 +217,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.56
-archive=steamos-toolbox-0.2.0-beta.56-linux-x86_64.tar.gz
+version=0.2.0-beta.57
+archive=steamos-toolbox-0.2.0-beta.57-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```
@@ -227,3 +227,5 @@ sha256=<压缩包的 SHA-256>
 如需准备更新，可用 `--stage-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to /绝对路径/新目录`。仅普通用户可用，父目录须已经存在、归自己所有且他人不可写；目标目录必须不存在。它从同一份已验证的私有副本只提取两个 x86-64 ELF 程序，不安装、不运行、不创建链接、不触及现有版本。管理员程序仍须按管理员自己的可信部署流程处理，不要从普通用户可写的暂存路径直接用 sudo 运行。
 
 如需在专用用户目录内切换版本，先创建一个由你所有、权限为 `0700` 的空目录，再使用 `--select-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR`。它只在目录中放置 `selected-steamos-toolbox`，不会启动桌面或改动已有安装。切换时追加 `--replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE`，对两个包重新验签，并确认当前程序与当前包完全一致才原子切换。回滚时把新旧包参数对调即可；请保留两个原包及签名。整个操作使用同一个独立可信公钥；不支持自动下载、自动迁移系统安装或更新管理员程序。
+
+已有 Clover 的迁移仅支持将官方 [5175](https://github.com/CloverHackyColor/CloverBootloader/releases/tag/5175) x86-64 单引导文件升级为已校验的 [5176](https://github.com/CloverHackyColor/CloverBootloader/releases/tag/5176)。选择已挂载可写的 ESP，保存并核对整个分区的文件备份，暂存 5176，然后用 `--action clover-loader-update '/esp|clover-release-ID|esp-files-ID' --apply`。仅在已关闭 Secure Boot 时允许应用；不覆盖配置、驱动、其他启动器或改 BootOrder。输出的回滚目录可在同次启动、同一挂载内用 `--action clover-loader-rollback '/esp|clover-loader-ID' --apply` 恢复原引导文件。非原版、已被改动的版本以及跨重启均拒绝操作；这不是整目录重装。

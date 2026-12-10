@@ -1310,6 +1310,11 @@ fn clover_install_and_rollback_preview_without_changing_boot_state() {
             "/esp|clover-release-abc123|esp-files-abc123",
         ),
         ("clover-install-rollback", "/esp|clover-install-abc123"),
+        (
+            "clover-loader-update",
+            "/esp|clover-release-abc123|esp-files-abc123",
+        ),
+        ("clover-loader-rollback", "/esp|clover-loader-abc123"),
     ] {
         let out = run(&["--action", op, target]);
         assert!(out.status.success());

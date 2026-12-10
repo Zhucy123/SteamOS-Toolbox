@@ -1,6 +1,6 @@
 //! First-time file-only Clover installation. Never installs fallback boot
 //! files, changes a firmware variable, replaces an existing entry, or reboots.
-use super::{Request, drafts, file, private, release, snapshot};
+use super::{Request, drafts, file, live, private, release, snapshot};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -16,6 +16,10 @@ const LOADER: &str = "CLOVERX64.efi";
 const CONFIG: &str = "config.plist";
 const MARKER: &str = "toolbox-install-id.txt";
 const RECEIPT: &str = "install-v1.json";
+const LOADER_RECEIPT: &str = "loader-change-v1.json";
+const PREVIOUS: &str = "previous-loader.efi";
+const CURRENT: &str = "updated-loader.efi";
+const LOADER_CAP: u64 = 2 * 1024 * 1024;
 const SECURE_BOOT: &str = "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
 
 #[derive(Clone, Debug)]
@@ -24,6 +28,15 @@ pub enum Operation {
         mount: &'static str,
         release: String,
         backup: String,
+    },
+    Update {
+        mount: &'static str,
+        release: String,
+        backup: String,
+    },
+    UndoUpdate {
+        mount: &'static str,
+        receipt: String,
     },
     Rollback {
         mount: &'static str,
@@ -48,12 +61,21 @@ impl Operation {
                 release: local_id(release, "clover-release-")?,
                 backup: local_id(backup, "esp-files-")?,
             }),
+            ("clover-loader-update", [mount, release, backup]) => Ok(Self::Update {
+                mount: Request::standard(mount)?,
+                release: local_id(release, "clover-release-")?,
+                backup: local_id(backup, "esp-files-")?,
+            }),
+            ("clover-loader-rollback", [mount, receipt]) => Ok(Self::UndoUpdate {
+                mount: Request::standard(mount)?,
+                receipt: local_id(receipt, "clover-loader-")?,
+            }),
             ("clover-install-rollback", [mount, receipt]) => Ok(Self::Rollback {
                 mount: Request::standard(mount)?,
                 receipt: local_id(receipt, "clover-install-")?,
             }),
             _ => Err(
-                "Use /esp|clover-release-ID|esp-files-ID, or /esp|clover-install-ID for rollback.",
+                "Use /esp|clover-release-ID|esp-files-ID; for rollback use /esp|clover-install-ID or /esp|clover-loader-ID.",
             ),
         }
     }
@@ -65,6 +87,18 @@ impl Operation {
             (Self::Install { mount, .. }, false) => format!(
                 "在 {mount} 新建 EFI/CLOVER，仅写入已校验的引导文件和配置。需要完整备份、可写分区及关闭安全启动。不会覆盖已有文件或修改启动顺序。"
             ),
+            (Self::Update { mount, .. }, true) => format!(
+                "Replace only the exact official Clover 5175 x86-64 loader with the verified 5176 loader at {mount}. Requires a matching whole-ESP backup and Secure Boot off. No other files, firmware settings, or boot order change."
+            ),
+            (Self::Update { mount, .. }, false) => format!(
+                "在 {mount} 只将官方 Clover 5175 x86-64 引导文件替换成已校验的 5176。需要匹配的 EFI 完整备份和已关闭的安全启动。不改其他文件或启动顺序。"
+            ),
+            (Self::UndoUpdate { mount, .. }, true) => format!(
+                "Restore only the previous verified Clover 5175 loader at {mount} on the same boot and mount, and only if the active file still matches official 5176."
+            ),
+            (Self::UndoUpdate { mount, .. }, false) => {
+                format!("同次启动和挂载内，仅在 5176 引导文件仍匹配时恢复官方 5175（{mount}）。")
+            }
             (Self::Rollback { mount, .. }, true) => format!(
                 "Remove only this exact Toolbox Clover installation at {mount} on the same boot and mount. Refuses changed files. Does not modify boot entries or other loaders."
             ),
@@ -75,7 +109,10 @@ impl Operation {
     }
     pub(super) fn run(&self, home: &Path, uid: u32) -> io::Result<PathBuf> {
         let mount = match self {
-            Self::Install { mount, .. } | Self::Rollback { mount, .. } => Path::new(mount),
+            Self::Install { mount, .. }
+            | Self::Update { mount, .. }
+            | Self::UndoUpdate { mount, .. }
+            | Self::Rollback { mount, .. } => Path::new(mount),
         };
         let esp = snapshot::esp_root(mount)?;
         require_writable(&esp)?;
@@ -96,6 +133,16 @@ impl Operation {
             } => {
                 secure_boot_off()?;
                 install(mount, &esp, &efi, &root, uid, release, backup, identity)
+            }
+            Self::Update {
+                release, backup, ..
+            } => {
+                secure_boot_off()?;
+                update_loader(&esp, &efi, &root, uid, release, backup, identity)
+            }
+            Self::UndoUpdate { receipt, .. } => {
+                secure_boot_off()?;
+                undo_loader(&efi, &root.join(receipt), uid, identity)
             }
             Self::Rollback { receipt, .. } => undo(&efi, &root.join(receipt), uid, identity),
         }
@@ -311,6 +358,98 @@ fn check_tree(tree: &File, id: &str) -> io::Result<()> {
     Ok(())
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoaderReceipt {
+    id: String,
+    identity: Identity,
+}
+
+fn current_clover(efi: &File, binding: &Identity) -> io::Result<File> {
+    if identity(&binding.mount, &snapshot::esp_root(&binding.mount)?)? != *binding
+        || !same_efi(&binding.mount, efi)?
+    {
+        return Err(invalid());
+    }
+    snapshot::named_dir(efi, "CLOVER")
+}
+
+fn update_loader(
+    esp: &File,
+    efi: &File,
+    root: &Path,
+    uid: u32,
+    release_id: &str,
+    backup: &str,
+    binding: Identity,
+) -> io::Result<PathBuf> {
+    let next = release::verified_private_loader(&root.join(release_id), uid)?;
+    let clover = current_clover(efi, &binding)?;
+    let old = snapshot::bounded(&clover, LOADER.as_ref(), LOADER_CAP)?;
+    if !release::previous_official_loader(&old) {
+        return Err(io::Error::other(
+            "Current loader is not the exact official Clover 5175 x86-64 release; nothing was overwritten.",
+        ));
+    }
+    snapshot::esp_verify(&binding.mount, &root.join(backup), uid)?;
+    if identity(&binding.mount, esp)? != binding {
+        return Err(invalid());
+    }
+    let draft = tempfile::Builder::new()
+        .prefix(".clover-loader-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(root)?;
+    let id = draft
+        .path()
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix('.'))
+        .ok_or_else(invalid)?
+        .to_owned();
+    let record = LoaderReceipt {
+        id,
+        identity: binding,
+    };
+    file(draft.path(), PREVIOUS, &old)?;
+    file(draft.path(), CURRENT, &next)?;
+    file(
+        draft.path(),
+        LOADER_RECEIPT,
+        &serde_json::to_vec(&record).map_err(io::Error::other)?,
+    )?;
+    snapshot::open_dir(draft.path())?.sync_all()?;
+    let note = snapshot::publish(draft, root)?;
+    let live = current_clover(efi, &record.identity)?;
+    let a = clover.metadata()?;
+    let b = live.metadata()?;
+    if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+        return Err(invalid());
+    }
+    live::install(&live, LOADER, &old, &next).map_err(|error| {
+        io::Error::other(format!("{error} Recovery record: {}", note.display()))
+    })?;
+    Ok(note)
+}
+
+fn undo_loader(efi: &File, note: &Path, uid: u32, binding: Identity) -> io::Result<PathBuf> {
+    private(note, uid, 0o077)?;
+    let handle = snapshot::open_dir(note)?;
+    let record: LoaderReceipt =
+        serde_json::from_slice(&snapshot::bounded(&handle, LOADER_RECEIPT.as_ref(), 4096)?)
+            .map_err(io::Error::other)?;
+    local_id(&record.id, "clover-loader-").map_err(io::Error::other)?;
+    if note.file_name() != Some(record.id.as_ref()) || record.identity != binding {
+        return Err(invalid());
+    }
+    let previous = snapshot::bounded(&handle, PREVIOUS.as_ref(), LOADER_CAP)?;
+    let current = snapshot::bounded(&handle, CURRENT.as_ref(), LOADER_CAP)?;
+    if !release::previous_official_loader(&previous) || !release::official_loader(&current) {
+        return Err(invalid());
+    }
+    live::install(&current_clover(efi, &binding)?, LOADER, &current, &previous)?;
+    Ok(note.to_owned())
+}
+
 fn undo(efi: &File, note: &Path, uid: u32, current: Identity) -> io::Result<PathBuf> {
     private(note, uid, 0o077)?;
     let handle = snapshot::open_dir(note)?;
@@ -428,5 +567,40 @@ mod tests {
         undo(&efi, &receipt, uid, current()).unwrap();
         assert!(!installed.exists());
         snapshot::esp_verify(mount, &backup, uid).unwrap();
+
+        // Our active tool entry point adds the real Secure Boot guard. The
+        // transaction below runs only on the private fixture, not host efivars.
+        let older = fs::read(std::env::var_os("TOOLBOX_TEST_CLOVER_5175").unwrap()).unwrap();
+        assert!(release::previous_official_loader(&older));
+        fs::create_dir(&installed).unwrap();
+        fs::write(&loader_path, &older).unwrap();
+        fs::write(installed.join(CONFIG), b"isolated fixture config").unwrap();
+        fs::create_dir(installed.join("drivers")).unwrap();
+        fs::write(installed.join("drivers/ignored.efi"), b"fixture driver").unwrap();
+        let old_backup = snapshot::esp_backup(mount, &home, uid).unwrap();
+        let old_id = old_backup.file_name().unwrap().to_str().unwrap();
+        let attempt = || update_loader(&esp, &efi, &data, uid, release_id, old_id, current());
+        fs::write(installed.join(CONFIG), b"unexpected change").unwrap();
+        assert!(attempt().is_err());
+        assert_eq!(fs::read(&loader_path).unwrap(), older);
+        fs::write(installed.join(CONFIG), b"isolated fixture config").unwrap();
+        let note = attempt().unwrap();
+        assert!(attempt().is_err());
+        let latest = fs::read(&loader_path).unwrap();
+        assert!(release::official_loader(&latest));
+        fs::write(&loader_path, b"foreign update after transaction").unwrap();
+        assert!(undo_loader(&efi, &note, uid, current()).is_err());
+        assert_eq!(
+            fs::read(&loader_path).unwrap(),
+            b"foreign update after transaction"
+        );
+        fs::write(&loader_path, &latest).unwrap();
+        undo_loader(&efi, &note, uid, current()).unwrap();
+        assert_eq!(fs::read(&loader_path).unwrap(), older);
+        snapshot::esp_verify(mount, &old_backup, uid).unwrap();
+        fs::remove_dir_all(&installed).unwrap();
+        eprintln!(
+            "Official Clover 5175 to 5176 single-loader replacement and exact rollback passed on VFAT; other files unchanged."
+        );
     }
 }
