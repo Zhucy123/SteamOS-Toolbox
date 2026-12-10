@@ -5,6 +5,7 @@ pub mod catalog;
 pub mod clover;
 pub mod cryo_memory;
 pub mod decky;
+pub mod decky_retirement;
 pub mod decky_service;
 pub mod decky_status;
 pub mod decky_store;
