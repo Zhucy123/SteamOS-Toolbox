@@ -1,8 +1,8 @@
 use std::sync::atomic::AtomicBool;
 use std::{env, fmt::Write as _, process::ExitCode};
 use steamdeck_toolbox::{
-    actions::Action, advanced, cache, catalog, clover, decky_store, flatpak, gaming, ntfs, proton,
-    size, system, ubisoft, zram,
+    actions::Action, advanced, cache, catalog, clover, decky_store, flatpak, gaming, launchers,
+    ntfs, proton, size, system, zram,
 };
 
 #[derive(Clone, Copy)]
@@ -167,22 +167,24 @@ fn report(view: View) -> Report {
             ),
         },
         View::Gaming => {
-            let (zh, en) = match ubisoft::inspect() {
-                Ok(ubisoft::Installed::Ready) => ("已安装", "Installed"),
-                Ok(ubisoft::Installed::Partial) => {
-                    ("存在未完成的独立前缀", "Partial dedicated prefix")
-                }
-                Ok(ubisoft::Installed::Parked) => {
-                    ("已移入可恢复备份", "Parked in a reversible backup")
-                }
-                Ok(ubisoft::Installed::None) => ("未安装", "Not installed"),
-                Err(_) => ("状态无法确认", "State unavailable"),
-            };
-            out.line(
-                format!("Ubisoft Connect 官方启动器：{zh}"),
-                format!("Official Ubisoft Connect launcher: {en}"),
-            );
-
+            for vendor in launchers::Vendor::ALL {
+                let name = vendor.name();
+                let (zh, en) = match launchers::inspect(vendor) {
+                    Ok(launchers::Installed::Ready) => ("已安装", "Installed"),
+                    Ok(launchers::Installed::Partial) => {
+                        ("存在未完成的独立前缀", "Partial dedicated prefix")
+                    }
+                    Ok(launchers::Installed::Parked) => {
+                        ("已移入可恢复备份", "Parked in a reversible backup")
+                    }
+                    Ok(launchers::Installed::None) => ("未安装", "Not installed"),
+                    Err(_) => ("状态无法确认", "State unavailable"),
+                };
+                out.line(
+                    format!("{name} 官方启动器：{zh}"),
+                    format!("Official {name} launcher: {en}"),
+                );
+            }
             let flatpaks = flatpak::installed();
             for entry in gaming::Entry::ALL {
                 let name = entry.name();
@@ -539,6 +541,14 @@ fn gui() -> Result<(), slint::PlatformError> {
             28 => "ubisoft-launch",
             29 => "ubisoft-remove",
             30 => "ubisoft-restore",
+            31 => "epic-install",
+            32 => "epic-launch",
+            33 => "epic-remove",
+            34 => "epic-restore",
+            35 => "battlenet-install",
+            36 => "battlenet-launch",
+            37 => "battlenet-remove",
+            38 => "battlenet-restore",
             _ => return,
         };
         let scope = if system {
@@ -680,7 +690,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store [--en]\n--action flathub|flathub-mirror|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback|clover-backup|clover-rehearse|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store [--en]\n--action flathub|flathub-mirror|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback|clover-backup|clover-rehearse|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--action") => return action_cli(&args[1..]),

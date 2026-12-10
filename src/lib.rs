@@ -8,13 +8,13 @@ pub mod decky_service;
 pub mod decky_store;
 pub mod flatpak;
 pub mod gaming;
+pub mod launchers;
 pub mod maintenance;
 pub mod ntfs;
 pub mod preferences;
 pub mod proton;
 mod safe_fs;
 pub mod system;
-pub mod ubisoft;
 pub mod zram;
 
 pub fn size(bytes: u64) -> String {

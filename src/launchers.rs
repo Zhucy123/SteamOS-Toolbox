@@ -1,4 +1,4 @@
-//! Official Ubisoft Connect setup in a separate, reversible user Wine prefix.
+//! Official Windows launchers in separate, reversible user Wine prefixes.
 use crate::safe_fs;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -16,14 +16,115 @@ use std::{
     time::{Duration, Instant},
 };
 
-const INSTALLER: &str =
+const UBISOFT_INSTALLER: &str =
     "https://static3.cdn.ubi.com/orbit/launcher_installer/UbisoftConnectInstaller.exe";
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
-const RECEIPT: &str = "toolbox-ubisoft.json";
-const EXE_PATHS: [&str; 2] = [
+const EPIC_INSTALLER: &str = "https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/EpicGamesLauncherInstaller.exe";
+const BATTLENET_INSTALLER: &str = "https://downloader.battle.net//download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live";
+const BATTLENET_CDN_DIR: &str = "https://downloader.battle.net/download/installer/win/";
+const BATTLENET_EXE_PATHS: [&str; 2] = [
+    "drive_c/Program Files (x86)/Battle.net/Battle.net Launcher.exe",
+    "drive_c/Program Files/Battle.net/Battle.net Launcher.exe",
+];
+const EPIC_CDN_DIR: &str =
+    "https://epicgames-download1.akamaized.net/Builds/UnrealEngineLauncher/Installers/Windows/";
+const UBISOFT_EXE_PATHS: [&str; 2] = [
     "drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe",
     "drive_c/Program Files/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe",
 ];
+
+const EPIC_EXE_PATHS: [&str; 2] = [
+    "drive_c/Program Files (x86)/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe",
+    "drive_c/Program Files/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Vendor {
+    Ubisoft,
+    Epic,
+    BattleNet,
+}
+
+impl Vendor {
+    pub const ALL: [Self; 3] = [Self::Ubisoft, Self::Epic, Self::BattleNet];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ubisoft => "Ubisoft Connect",
+            Self::Epic => "Epic Games",
+            Self::BattleNet => "Battle.net",
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Ubisoft => "ubisoft-connect",
+            Self::Epic => "epic-games",
+            Self::BattleNet => "battle-net",
+        }
+    }
+
+    fn source(self) -> &'static str {
+        match self {
+            Self::Ubisoft => UBISOFT_INSTALLER,
+            Self::Epic => EPIC_INSTALLER,
+            Self::BattleNet => BATTLENET_INSTALLER,
+        }
+    }
+
+    fn receipt(self) -> &'static str {
+        match self {
+            Self::Ubisoft => "toolbox-ubisoft.json", // Retain existing prefixes.
+            Self::Epic => "toolbox-epic.json",
+            Self::BattleNet => "toolbox-battlenet.json",
+        }
+    }
+
+    fn executables(self) -> &'static [&'static str] {
+        match self {
+            Self::Ubisoft => &UBISOFT_EXE_PATHS,
+            Self::Epic => &EPIC_EXE_PATHS,
+            Self::BattleNet => &BATTLENET_EXE_PATHS,
+        }
+    }
+
+    fn permits_redirect(self, url: &str) -> bool {
+        match self {
+            Self::Ubisoft => false,
+            Self::Epic => {
+                let Some((path, query)) = url
+                    .strip_prefix(EPIC_CDN_DIR)
+                    .and_then(|rest| rest.split_once("?launcherfilename="))
+                else {
+                    return false;
+                };
+                path == query
+                    && path
+                        .strip_prefix("EpicInstaller-")
+                        .and_then(|name| name.strip_suffix(".exe"))
+                        .is_some_and(dotted_version)
+            }
+            Self::BattleNet => url
+                .strip_prefix(BATTLENET_CDN_DIR)
+                .and_then(|rest| rest.strip_suffix("/Battle.net-Setup.exe"))
+                .is_some_and(dotted_version),
+        }
+    }
+}
+
+fn dotted_version(ver: &str) -> bool {
+    ver.len() <= 64
+        && !ver.is_empty()
+        && ver
+            .split('.')
+            .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Request {
+    pub vendor: Vendor,
+    pub op: Operation,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
@@ -41,54 +142,69 @@ pub enum Installed {
     Parked,
 }
 
-impl Operation {
-    pub fn parse(op: &str) -> Result<Self, &'static str> {
-        match op {
-            "ubisoft-install" => Ok(Self::Install),
-            "ubisoft-launch" => Ok(Self::Launch),
-            "ubisoft-remove" => Ok(Self::Remove),
-            "ubisoft-restore" => Ok(Self::Restore),
-            _ => Err("Unknown Ubisoft Connect operation."),
-        }
+impl Request {
+    pub fn parse(action: &str) -> Result<Self, &'static str> {
+        let (vendor, op) = action.split_once('-').ok_or("Unknown launcher action.")?;
+        let vendor = match vendor {
+            "ubisoft" => Vendor::Ubisoft,
+            "epic" => Vendor::Epic,
+            "battlenet" => Vendor::BattleNet,
+            _ => return Err("Unknown launcher vendor."),
+        };
+        let op = match op {
+            "install" => Operation::Install,
+            "launch" => Operation::Launch,
+            "remove" => Operation::Remove,
+            "restore" => Operation::Restore,
+            _ => return Err("Unknown launcher operation."),
+        };
+        Ok(Self { vendor, op })
     }
 
     pub fn describe(self, en: bool) -> String {
-        let (zh, english) = match self {
-            Self::Install => (
-                "从 Ubisoft 官方下载 Windows 安装器，在独立 Wine 前缀运行。需已有可用 Wine 与桌面会话；不会代为登录或安装游戏。",
-                "Download the official Windows installer and run it with Wine in a dedicated prefix. Requires working Wine and a desktop session; does not sign in or install games.",
+        let name = self.vendor.name();
+        match (self.op, en) {
+            (Operation::Install, false) => format!(
+                "从 {name} 官方下载 Windows 安装器，在独立 Wine 前缀运行。需已有可用 Wine 与桌面会话；不会代为登录或安装游戏。"
             ),
-            Self::Launch => (
-                "启动工具箱管理的 Ubisoft Connect，不使用其他 Wine 前缀。",
-                "Open the Toolbox-managed Ubisoft Connect in its dedicated prefix.",
+            (Operation::Install, true) => format!(
+                "Download the official Windows installer for {name} and run it with Wine in a dedicated prefix. Requires working Wine and a desktop session; does not sign in or install games."
             ),
-            Self::Remove => (
-                "关闭 Wine 后把工具箱管理的前缀移入备份，不删除游戏、存档或任何外部目录。",
-                "After closing Wine, park only the Toolbox-managed prefix as a backup. Do not delete games, saves, or external directories.",
+            (Operation::Launch, false) => {
+                format!("启动工具箱管理的 {name}，不使用其他 Wine 前缀。")
+            }
+            (Operation::Launch, true) => {
+                format!("Open the Toolbox-managed {name} in its dedicated prefix.")
+            }
+            (Operation::Remove, false) => format!(
+                "关闭 Wine 后把工具箱管理的 {name} 前缀移入备份，不删除游戏、存档或任何外部目录。"
             ),
-            Self::Restore => (
-                "恢复已移出的 Ubisoft Connect 前缀，不覆盖已有安装。",
-                "Restore the parked Ubisoft Connect prefix without overwriting an existing installation.",
+            (Operation::Remove, true) => format!(
+                "After closing Wine, park only the Toolbox-managed {name} prefix as a backup. Do not delete games, saves, or external directories."
             ),
-        };
-        if en { english.into() } else { zh.into() }
+            (Operation::Restore, false) => format!("恢复已移出的 {name} 前缀，不覆盖已有安装。"),
+            (Operation::Restore, true) => format!(
+                "Restore the parked {name} prefix without overwriting an existing installation."
+            ),
+        }
     }
 
     pub fn execute(self, cancel: &AtomicBool) -> io::Result<PathBuf> {
-        let paths = Paths::for_user()?;
-        match self {
-            Self::Install => {
+        let paths = Paths::for_user(self.vendor)?;
+        let _lock = paths.lock(self.op == Operation::Install)?;
+        match self.op {
+            Operation::Install => {
                 cancel_check(cancel)?;
                 paths.check_new()?;
                 wine_ready()?;
-                let (installer, sha) = download(cancel)?;
+                let (installer, sha) = download(self.vendor, cancel)?;
                 cancel_check(cancel)?;
                 paths.install(&sha, installer.as_ref(), |prefix, file| {
                     let child = wine_command(prefix, file).spawn()?;
                     finish(child, cancel, Duration::from_secs(1200))
                 })
             }
-            Self::Launch => {
+            Operation::Launch => {
                 let exe = paths.launch_path()?;
                 wine_ready()?;
                 let mut child = wine_command(&paths.active.join("pfx"), &exe).spawn()?;
@@ -98,7 +214,8 @@ impl Operation {
                         Some(rc) if rc.success() => return Ok(exe),
                         Some(rc) => {
                             return Err(io::Error::other(format!(
-                                "Ubisoft Connect exited with {rc}."
+                                "{} exited with {rc}.",
+                                self.vendor.name()
                             )));
                         }
                         None if Instant::now() < end => thread::sleep(Duration::from_millis(20)),
@@ -110,9 +227,9 @@ impl Operation {
                 });
                 Ok(exe)
             }
-            Self::Remove | Self::Restore => {
+            Operation::Remove | Operation::Restore => {
                 require_wine_idle()?;
-                if self == Self::Remove {
+                if self.op == Operation::Remove {
                     paths.park()
                 } else {
                     paths.restore()
@@ -122,8 +239,8 @@ impl Operation {
     }
 }
 
-pub fn inspect() -> io::Result<Installed> {
-    Paths::for_user()?.status()
+pub fn inspect(vendor: Vendor) -> io::Result<Installed> {
+    Paths::for_user(vendor)?.status()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -134,6 +251,7 @@ struct Receipt {
 }
 
 struct Paths {
+    vendor: Vendor,
     home: PathBuf,
     base: PathBuf,
     active: PathBuf,
@@ -141,7 +259,7 @@ struct Paths {
     uid: u32,
 }
 impl Paths {
-    fn for_user() -> io::Result<Self> {
+    fn for_user(vendor: Vendor) -> io::Result<Self> {
         let uid = unsafe { libc::geteuid() };
         if uid == 0 {
             return Err(io::Error::other("Run the Toolbox as a regular user."));
@@ -151,14 +269,15 @@ impl Paths {
             .filter(|p| p.is_absolute())
             .ok_or_else(|| io::Error::other("Absolute HOME required."))?
             .canonicalize()?;
-        Ok(Self::new(home, uid))
+        Ok(Self::new(home, uid, vendor))
     }
-    fn new(home: PathBuf, uid: u32) -> Self {
+    fn new(home: PathBuf, uid: u32, vendor: Vendor) -> Self {
         let base = home.join(".local/share/steamos-toolbox/launchers");
         Self {
+            vendor,
             home,
-            active: base.join("ubisoft-connect"),
-            parked: base.join("ubisoft-connect-backup"),
+            active: base.join(vendor.id()),
+            parked: base.join(format!("{}-backup", vendor.id())),
             base,
             uid,
         }
@@ -187,6 +306,29 @@ impl Paths {
         }
         Ok(())
     }
+    fn lock(&self, create: bool) -> io::Result<fs::File> {
+        self.parent(create)?;
+        let lock = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(self.base.join(format!(".{}.lock", self.vendor.id())))?;
+        let meta = lock.metadata()?;
+        if !meta.is_file()
+            || meta.uid() != self.uid
+            || meta.nlink() != 1
+            || meta.mode() & 0o077 != 0
+        {
+            return Err(io::Error::other("Invalid launcher lock file."));
+        }
+        use std::os::fd::AsRawFd;
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(lock)
+    }
+
     fn status(&self) -> io::Result<Installed> {
         match self.parent(false) {
             Ok(()) => {}
@@ -213,9 +355,9 @@ impl Paths {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e),
         }
-        if exists(&self.active)? || exists(&self.parked)? {
+        if exists(&self.active)? {
             return Err(io::Error::other(
-                "An installation or backup already exists; nothing will be overwritten.",
+                "An installation already exists; nothing will be overwritten.",
             ));
         }
         Ok(())
@@ -225,7 +367,7 @@ impl Paths {
         let f = fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-            .open(p.join(RECEIPT))?;
+            .open(p.join(self.vendor.receipt()))?;
         if !f.metadata()?.is_file() {
             return Err(io::Error::other("Missing regular launcher receipt."));
         }
@@ -235,13 +377,13 @@ impl Paths {
             return Err(io::Error::other("Invalid launcher receipt."));
         }
         let r: Receipt = serde_json::from_slice(&b).map_err(io::Error::other)?;
-        if r.vendor != "ubisoft-connect"
-            || r.source != INSTALLER
+        if r.vendor != self.vendor.id()
+            || r.source != self.vendor.source()
             || r.sha256.len() != 64
             || !r.sha256.bytes().all(|c| c.is_ascii_hexdigit())
         {
             return Err(io::Error::other(
-                "Not a Toolbox-managed Ubisoft Connect installation.",
+                "Not a Toolbox-managed installation for the selected launcher.",
             ));
         }
         Ok(())
@@ -257,8 +399,8 @@ impl Paths {
         fs::DirBuilder::new().mode(0o700).create(&self.active)?;
         let prefix = self.active.join("pfx");
         let receipt = Receipt {
-            vendor: "ubisoft-connect".into(),
-            source: INSTALLER.into(),
+            vendor: self.vendor.id().into(),
+            source: self.vendor.source().into(),
             sha256: digest.into(),
         };
         let setup = (|| {
@@ -266,14 +408,14 @@ impl Paths {
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
-                .open(self.active.join(RECEIPT))?;
+                .open(self.active.join(self.vendor.receipt()))?;
             serde_json::to_writer(&mut f, &receipt).map_err(io::Error::other)?;
             f.sync_all()?;
             fs::DirBuilder::new().mode(0o700).create(&prefix)?;
             Ok::<(), io::Error>(())
         })();
         if let Err(error) = setup {
-            let _ = fs::remove_file(self.active.join(RECEIPT));
+            let _ = fs::remove_file(self.active.join(self.vendor.receipt()));
             let _ = fs::remove_dir(&prefix);
             let _ = fs::remove_dir(&self.active);
             return Err(error);
@@ -289,7 +431,7 @@ impl Paths {
     fn discover(&self, root: &Path) -> io::Result<PathBuf> {
         let prefix = root.join("pfx");
         checked_dir(&prefix, self.uid)?;
-        for rel in EXE_PATHS {
+        for rel in self.vendor.executables() {
             let mut path = prefix.clone();
             let mut components = Path::new(rel).components().peekable();
             let mut missing = false;
@@ -332,7 +474,10 @@ impl Paths {
         }
         Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "UbisoftConnect.exe was not found in the managed prefix.",
+            format!(
+                "{} was not found in the managed prefix.",
+                self.vendor.name()
+            ),
         ))
     }
     fn launch_path(&self) -> io::Result<PathBuf> {
@@ -404,7 +549,7 @@ fn is_pe(mut r: impl Read + Seek) -> io::Result<bool> {
     }
 }
 
-fn download(cancel: &AtomicBool) -> io::Result<(tempfile::TempPath, String)> {
+fn download(vendor: Vendor, cancel: &AtomicBool) -> io::Result<(tempfile::TempPath, String)> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
         .max_redirects(0)
@@ -419,10 +564,38 @@ fn download(cancel: &AtomicBool) -> io::Result<(tempfile::TempPath, String)> {
         )
         .build()
         .into();
-    let mut response = agent.get(INSTALLER).call().map_err(io::Error::other)?;
-    let mut reader = response.body_mut().as_reader();
+    let mut response = agent
+        .get(vendor.source())
+        .call()
+        .map_err(io::Error::other)?;
+    if response.status().is_redirection() {
+        cancel_check(cancel)?;
+        let target = response
+            .headers()
+            .get("location")
+            .and_then(|header| header.to_str().ok())
+            .filter(|url| vendor.permits_redirect(url))
+            .ok_or_else(|| io::Error::other("Unrecognized launcher installer redirect."))?
+            .to_owned();
+        response = agent
+            .get(target.as_str())
+            .call()
+            .map_err(io::Error::other)?;
+    }
+    if response.status() != 200 {
+        return Err(io::Error::other(
+            "The vendor did not return a complete installer.",
+        ));
+    }
+    stage_installer(response.body_mut().as_reader(), cancel)
+}
+
+fn stage_installer(
+    mut reader: impl Read,
+    cancel: &AtomicBool,
+) -> io::Result<(tempfile::TempPath, String)> {
     let mut file = tempfile::Builder::new()
-        .prefix("toolbox-ubisoft-")
+        .prefix("toolbox-launcher-")
         .suffix(".exe")
         .tempfile()?;
     let mut buf = [0u8; 65536];
@@ -437,7 +610,7 @@ fn download(cancel: &AtomicBool) -> io::Result<(tempfile::TempPath, String)> {
         total += n as u64;
         if total > MAX_DOWNLOAD {
             return Err(io::Error::other(
-                "Ubisoft installer exceeded the download limit.",
+                "The installer exceeded the download limit.",
             ));
         }
         file.write_all(&buf[..n])?;
@@ -447,7 +620,7 @@ fn download(cancel: &AtomicBool) -> io::Result<(tempfile::TempPath, String)> {
     file.as_file_mut().seek(SeekFrom::Start(0))?;
     if !is_pe(file.as_file_mut())? {
         return Err(io::Error::other(
-            "Ubisoft did not return a valid Windows installer.",
+            "The vendor did not return a valid Windows installer.",
         ));
     }
     Ok((file.into_temp_path(), format!("{:x}", hash.finalize())))
@@ -517,6 +690,7 @@ fn finish(mut child: Child, cancel: &AtomicBool, dur: Duration) -> io::Result<()
 }
 
 fn require_wine_idle() -> io::Result<()> {
+    let uid = unsafe { libc::geteuid() };
     for e in fs::read_dir("/proc")? {
         let e = e?;
         if !e
@@ -527,6 +701,12 @@ fn require_wine_idle() -> io::Result<()> {
         {
             continue;
         }
+        match fs::symlink_metadata(e.path()) {
+            Ok(meta) if meta.uid() == uid => {}
+            Ok(_) => continue,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
+        }
         let name = match fs::read_to_string(e.path().join("comm")) {
             Ok(n) => n.to_ascii_lowercase(),
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
@@ -536,10 +716,13 @@ fn require_wine_idle() -> io::Result<()> {
         if matches!(
             name,
             "wine" | "wine64" | "wine-preloader" | "wine64-preloader" | "wineserver"
-        ) || name.starts_with("ubisoftconnect")
+        ) || name.starts_with("wineserver")
+            || name.starts_with("ubisoftconnect")
+            || name.starts_with("epicgameslaunch")
+            || name.starts_with("battle.net")
         {
             return Err(io::Error::other(
-                "Close Ubisoft Connect and active Wine processes before moving its prefix.",
+                "Close the launcher and active Wine processes before moving its prefix.",
             ));
         }
     }
@@ -560,7 +743,11 @@ mod tests {
     #[test]
     fn install_park_restore_and_no_clobber_work_on_isolated_prefix() {
         let home = tempfile::tempdir().unwrap();
-        let paths = Paths::new(home.path().to_owned(), unsafe { libc::geteuid() });
+        let paths = Paths::new(
+            home.path().to_owned(),
+            unsafe { libc::geteuid() },
+            Vendor::Ubisoft,
+        );
         let data = pe_fixture();
         let testfile = home.path().join("fixture.exe");
         let digest = format!("{:x}", Sha256::digest(&data));
@@ -568,7 +755,7 @@ mod tests {
         let exe = paths
             .install(&digest, &testfile, |p, f| {
                 assert_eq!(f, testfile);
-                let exe = p.join(EXE_PATHS[0]);
+                let exe = p.join(UBISOFT_EXE_PATHS[0]);
                 fs::create_dir_all(exe.parent().unwrap())?;
                 fs::write(exe, &data)
             })
@@ -584,7 +771,11 @@ mod tests {
     #[test]
     fn partial_prefix_is_preserved_and_symlink_launchers_never_followed() {
         let home = tempfile::tempdir().unwrap();
-        let paths = Paths::new(home.path().to_owned(), unsafe { libc::geteuid() });
+        let paths = Paths::new(
+            home.path().to_owned(),
+            unsafe { libc::geteuid() },
+            Vendor::Ubisoft,
+        );
         let data = pe_fixture();
         let file = home.path().join("host.exe");
         fs::write(&file, &data).unwrap();
@@ -597,10 +788,120 @@ mod tests {
                 .is_err()
         );
         assert!(matches!(paths.status().unwrap(), Installed::Partial));
-        let exe = paths.active.join("pfx").join(EXE_PATHS[0]);
+        let exe = paths.active.join("pfx").join(UBISOFT_EXE_PATHS[0]);
         fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&file, &exe).unwrap();
         assert!(paths.launch_path().is_err());
         assert_eq!(fs::read(&file).unwrap(), data);
+    }
+    #[test]
+    fn vendor_redirects_allow_only_the_observed_https_distribution_shapes() {
+        let epic = format!(
+            "{EPIC_CDN_DIR}EpicInstaller-20.3.3.exe?launcherfilename=EpicInstaller-20.3.3.exe"
+        );
+        let battle = format!("{BATTLENET_CDN_DIR}1.0.69/Battle.net-Setup.exe");
+        assert!(Vendor::Epic.permits_redirect(&epic));
+        assert!(Vendor::BattleNet.permits_redirect(&battle));
+        assert!(!Vendor::Epic.permits_redirect(&battle));
+        assert!(!Vendor::Ubisoft.permits_redirect(&epic));
+        let malicious = [
+            epic.replace(".net/", ".net.evil.test/"),
+            epic.replace("https://", "http://"),
+            epic.replace("20.3.3.exe?", "..%2f20.3.3.exe?"),
+            format!("{epic}&extra=yes"),
+            battle.replace("1.0.69", "1..69"),
+            format!("{battle}?name=foo"),
+            battle.replace("https://", "https://bad@"),
+        ];
+        for url in malicious {
+            assert!(!Vendor::Epic.permits_redirect(&url));
+            assert!(!Vendor::BattleNet.permits_redirect(&url));
+        }
+    }
+
+    #[test]
+    fn vendor_prefixes_are_independent_and_retry_keeps_parked_data() {
+        let home = tempfile::tempdir().unwrap();
+        let data = pe_fixture();
+        let digest = format!("{:x}", Sha256::digest(&data));
+        let mut prefixes = Vec::new();
+        for vendor in Vendor::ALL {
+            let paths = Paths::new(home.path().to_owned(), unsafe { libc::geteuid() }, vendor);
+            let lock = paths.lock(true).unwrap();
+            assert!(paths.lock(false).is_err());
+            let exe = paths
+                .install(&digest, Path::new("fixture.exe"), |p, _| {
+                    let exe = p.join(vendor.executables()[0]);
+                    fs::create_dir_all(exe.parent().unwrap())?;
+                    fs::write(exe, &data)
+                })
+                .unwrap();
+            assert!(matches!(paths.status().unwrap(), Installed::Ready));
+            assert!(!prefixes.contains(&exe));
+            prefixes.push(exe);
+            let parked = paths.park().unwrap();
+            paths.check_new().unwrap();
+            let marker = parked.join("kept");
+            fs::write(&marker, b"original").unwrap();
+            assert!(
+                paths
+                    .install(&digest, Path::new("fixture.exe"), |_, _| Err(
+                        io::Error::other("mock retry fails")
+                    ))
+                    .is_err()
+            );
+            assert!(paths.park().is_err());
+            assert!(paths.restore().is_err());
+            assert_eq!(fs::read(marker).unwrap(), b"original");
+            drop(lock);
+            assert!(paths.lock(false).is_ok());
+        }
+    }
+
+    #[test]
+    fn staged_installer_validates_format_digest_and_cancellation() {
+        let p = pe_fixture();
+        let ok = AtomicBool::new(false);
+        let (filename, hash) = stage_installer(p.as_slice(), &ok).unwrap();
+        assert_eq!(hash, format!("{:x}", Sha256::digest(&p)));
+        assert_eq!(fs::read(&filename).unwrap(), p);
+        assert!(stage_installer(b"<html>unexpected response</html>".as_slice(), &ok).is_err());
+        assert_eq!(
+            stage_installer(p.as_slice(), &AtomicBool::new(true))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::Interrupted
+        );
+    }
+
+    #[test]
+    #[ignore = "downloads installers from the public URLs; does not run them"]
+    fn live_epic_and_battlenet_installer_downloads() {
+        for vendor in [Vendor::Epic, Vendor::BattleNet] {
+            let (path, hash) = download(vendor, &AtomicBool::new(false))
+                .unwrap_or_else(|err| panic!("{}: {err}", vendor.name()));
+            println!(
+                "{}: {} bytes, sha256 {hash}",
+                vendor.name(),
+                fs::metadata(path).unwrap().len()
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installer files downloaded from the official endpoints; does not run them"]
+    fn verifies_downloaded_epic_and_battlenet_payloads() {
+        for (vendor, key) in [
+            (Vendor::Epic, "TOOLBOX_EPIC_INSTALLER_TEST"),
+            (Vendor::BattleNet, "TOOLBOX_BATTLENET_INSTALLER_TEST"),
+        ] {
+            let f = fs::File::open(env::var_os(key).expect(key)).unwrap();
+            let (path, hash) = stage_installer(f, &AtomicBool::new(false)).unwrap();
+            println!(
+                "{}: {} bytes, sha256 {hash}",
+                vendor.name(),
+                fs::metadata(path).unwrap().len()
+            );
+        }
     }
 }

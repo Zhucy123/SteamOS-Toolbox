@@ -214,16 +214,20 @@ export component Toolbox inherits Window {
         }
         if !root.about && root.page == 5 : HorizontalLayout {
             spacing: 8px;
-            ubisoft-op := ComboBox {
+            launcher-vendor := ComboBox {
+                enabled: !root.busy && !root.confirming;
+                model: ["Ubisoft Connect", "Epic Games", "Battle.net"];
+            }
+            launcher-op := ComboBox {
                 horizontal-stretch: 1;
                 enabled: !root.busy && !root.confirming;
-                model: root.english ? ["Install Ubisoft Connect", "Open Ubisoft Connect", "Park Ubisoft prefix", "Restore Ubisoft prefix"]
-                                     : ["安装 Ubisoft Connect", "打开 Ubisoft Connect", "移出 Ubisoft 前缀", "恢复 Ubisoft 前缀"];
+                model: root.english ? ["Install official launcher", "Open launcher", "Park prefix", "Restore prefix"]
+                                     : ["安装官方启动器", "打开启动器", "移出前缀", "恢复前缀"];
             }
             Button {
-                text: root.english ? "Preview Ubisoft action" : "预览 Ubisoft 操作";
+                text: root.english ? "Preview launcher action" : "预览启动器操作";
                 enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(27 + ubisoft-op.current-index, false, ""); }
+                clicked => { root.preview(27 + 4 * launcher-vendor.current-index + launcher-op.current-index, false, ""); }
             }
         }
         if !root.about && root.page == 5 : HorizontalLayout {

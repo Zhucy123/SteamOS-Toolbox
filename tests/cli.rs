@@ -441,7 +441,7 @@ fn decky_user_service_never_installs_from_a_preview_or_via_system_scope() {
 }
 
 #[test]
-fn ubisoft_preview_is_local_state_only_and_never_system_wide() {
+fn official_launcher_previews_are_local_state_only_and_never_system_wide() {
     let home = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
@@ -451,18 +451,21 @@ fn ubisoft_preview_is_local_state_only_and_never_system_wide() {
             .output()
             .unwrap()
     };
-    let preview = run(&["--action", "ubisoft-install"]);
-    assert!(preview.status.success());
-    assert!(String::from_utf8_lossy(&preview.stdout).contains("official Windows installer"));
-    assert!(
-        !run(&["--action", "ubisoft-install", "--system", "--apply"])
-            .status
-            .success()
-    );
-    assert!(
-        !run(&["--action", "ubisoft-install", "arbitrary.exe"])
-            .status
-            .success()
-    );
+    for vendor in ["ubisoft", "epic", "battlenet"] {
+        let action = format!("{vendor}-install");
+        let preview = run(&["--action", &action]);
+        assert!(preview.status.success());
+        assert!(String::from_utf8_lossy(&preview.stdout).contains("official Windows installer"));
+        assert!(
+            !run(&["--action", &action, "--system", "--apply"])
+                .status
+                .success()
+        );
+        assert!(
+            !run(&["--action", &action, "arbitrary.exe"])
+                .status
+                .success()
+        );
+    }
     assert!(!home.path().join(".local").exists());
 }
