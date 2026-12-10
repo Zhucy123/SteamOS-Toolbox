@@ -4,7 +4,15 @@ set -euo pipefail
 [[ $# == 2 && -v GITHUB_ACTIONS && -v GITHUB_WORKSPACE && -v RUNNER_TEMP ]]
 [[ "$GITHUB_ACTIONS" == true && -n "$RUNNER_TEMP" && $(id -u) != 0 ]]
 binary=$(realpath "$1")
-[[ "$binary" == "$GITHUB_WORKSPACE"/target/debug/deps/steamdeck_toolbox-* ]]
+# Cargo's artifact JSON supplies the executable; rustc may place it in
+# either layout. Keep privileged runuser restricted to that one test binary.
+workspace=$(realpath "$GITHUB_WORKSPACE")
+relative=${binary#"$workspace"/}
+layout='^target/debug/(deps|build/steamdeck-toolbox/[a-f0-9]+/out)/steamdeck_toolbox-[a-f0-9]+$'
+if [[ ! "$relative" =~ $layout || ! -f "$binary" || ! -x "$binary" ]]; then
+  printf 'Refusing an unexpected Cargo test artifact path.\n' >&2
+  exit 1
+fi
 archive=$(realpath "$2")
 scratch=$(mktemp -d "$RUNNER_TEMP/clover-install-fixture.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
