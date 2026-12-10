@@ -114,7 +114,12 @@ rm -r "$path.d"
 systemctl daemon-reload
 steamos-toolbox-admin decky-legacy park fixture
 cmp "$path" /original.service.fixture
-steamos-toolbox-admin decky-legacy park fixture --apply
+if ! steamos-toolbox-admin decky-legacy park fixture --apply; then
+  systemctl show --all "$unit" -p LoadState -p ActiveState -p SubState -p UnitFileState \
+    -p FragmentPath -p DropInPaths -p NeedDaemonReload -p User -p MainPID -p ControlPID \
+    -p ExecCondition -p ExecStart -p ExecStartPre -p ExecStartPost -p ExecReload -p ExecStop -p ExecStopPost || :
+  exit 1
+fi
 test ! -e "$path"
 cmp "$parked" /original.service.fixture
 cmp /home/fixture/homebrew/services/PluginLoader /original.loader.fixture

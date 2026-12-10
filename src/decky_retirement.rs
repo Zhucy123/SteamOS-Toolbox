@@ -13,7 +13,7 @@ use std::{
 
 const UNIT: &str = "plugin_loader.service";
 const FRAGMENT: &str = "/etc/systemd/system/plugin_loader.service";
-const FIELDS: &str = "--property=LoadState,ActiveState,SubState,UnitFileState,FragmentPath,DropInPaths,NeedDaemonReload,User,MainPID,ControlPID,ExecCondition,ExecStartPre,ExecStartPost,ExecReload,ExecStop,ExecStopPost";
+const FIELDS: &str = "--property=LoadState,ActiveState,SubState,UnitFileState,FragmentPath,DropInPaths,NeedDaemonReload,User,MainPID,ControlPID,ExecCondition,ExecStart,ExecStartPre,ExecStartPost,ExecReload,ExecStop,ExecStopPost";
 const MAX_BYTES: usize = 4096;
 const SYSTEM_DIR: &str = "/etc/systemd/system";
 const RETIRED: &str = ".steamos-toolbox-decky-retired";
@@ -117,14 +117,26 @@ fn assess(
             "ExecStopPost",
         ]
         .into_iter()
-        .all(|k| has(k, ""))
+        // systemd's custom Exec* printer only emits rows for configured
+        // commands, even with --all (including systemd v249). Require the
+        // expected ExecStart record as positive evidence of that printer.
+        .all(|k| fields.get(k).is_none_or(|value| value.is_empty()))
     {
         return Assessment::Mismatch;
     }
     let Ok(unit) = read_fragment() else {
         return Assessment::Mismatch;
     };
-    if !recognizes(home, &unit) {
+    let Some(home_path) = home.to_str().filter(|p| valid_home(p)) else {
+        return Assessment::Mismatch;
+    };
+    let loader = format!("{home_path}/homebrew/services/PluginLoader");
+    let start_prefix = format!("{{ path={loader} ; argv[]={loader} ; ");
+    if !recognizes(home, &unit)
+        || !fields
+            .get("ExecStart")
+            .is_some_and(|value| value.starts_with(&start_prefix))
+    {
         return Assessment::Mismatch;
     }
     if ![
@@ -434,7 +446,7 @@ mod tests {
 
     fn systemd_fixture() -> String {
         format!(
-            "LoadState=loaded\nActiveState=inactive\nSubState=dead\nUnitFileState=disabled\nFragmentPath={FRAGMENT}\nDropInPaths=\nNeedDaemonReload=no\nUser=root\nMainPID=0\nControlPID=0\nExecCondition=\nExecStartPre=\nExecStartPost=\nExecReload=\nExecStop=\nExecStopPost=\n"
+            "LoadState=loaded\nActiveState=inactive\nSubState=dead\nUnitFileState=disabled\nFragmentPath={FRAGMENT}\nDropInPaths=\nNeedDaemonReload=no\nUser=root\nMainPID=0\nControlPID=0\nExecStart={{ path=/home/alex/homebrew/services/PluginLoader ; argv[]=/home/alex/homebrew/services/PluginLoader ; ignore_errors=no }}\nExecCondition=\nExecStartPre=\nExecStartPost=\nExecReload=\nExecStop=\nExecStopPost=\n"
         )
     }
 
@@ -445,6 +457,19 @@ mod tests {
         let state = systemd_fixture();
         let run = |out: &str, content: &str| assess(true, out, home, || Ok(content.to_owned()));
         assert_eq!(run(&state, &bytes), Assessment::Ready);
+        let v249 = state
+            .lines()
+            .filter(|l| !(l.starts_with("Exec") && l.ends_with('=')))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(run(&v249, &bytes), Assessment::Ready);
+        assert_eq!(
+            run(
+                &(v249 + "\nExecStop={ path=/bin/false ; argv[]=/bin/false }"),
+                &bytes
+            ),
+            Assessment::Mismatch
+        );
         assert_eq!(
             run(&state, &expected_template("/home/alex", "DEBUG")),
             Assessment::Ready
@@ -454,7 +479,15 @@ mod tests {
             state.replace("DropInPaths=\n", "DropInPaths=/etc/overrides.conf\n"),
             state.replace("NeedDaemonReload=no", "NeedDaemonReload=yes"),
             state.replace(FRAGMENT, "/usr/lib/systemd/system/plugin_loader.service"),
-            state.replace("ExecStop=\n", ""),
+            state
+                .lines()
+                .filter(|l| !l.starts_with("ExecStart="))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            state.replace(
+                "argv[]=/home/alex/homebrew/services/PluginLoader",
+                "argv[]=/usr/bin/false",
+            ),
         ] {
             assert_eq!(run(&update, &bytes), Assessment::Mismatch);
         }
