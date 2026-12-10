@@ -109,10 +109,12 @@ export component Toolbox inherits Window {
                 selected(_) => { root.theme-index = self.current-index; root.save-preferences(root.language-index, root.theme-index); }
             }
             ComboBox {
-                width: 142px;
+                width: 158px;
                 horizontal-stretch: 0;
                 accessible-label: root.english ? "Language" : "语言";
-                model: root.english ? ["简体中文", "English", "System"] : ["简体中文", "English", "跟随系统"];
+                // Keep the language options stable when the interface is
+                // translated, so the widget does not reset its selection.
+                model: ["简体中文", "English", "System / 跟随系统"];
                 current-index: root.language-index;
                 selected(_) => {
                     root.language-index = self.current-index;

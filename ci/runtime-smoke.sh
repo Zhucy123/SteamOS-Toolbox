@@ -143,6 +143,17 @@ xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" bash -ceu '
       echo "Theme $1 was not saved." >&2
       return 1
     }
+    saved_language() {
+      for _ in {1..40}; do
+        grep -Fxq "language=$1" "$settings" && return
+        kill -0 "$app"
+        sleep 0.1
+      done
+      xwd -silent -id "$window" -out "$capture"
+      cat "$settings" >&2
+      echo "Language $1 was not saved." >&2
+      return 1
+    }
     pixel() {
       for _ in {1..40}; do
         xwd -silent -id "$window" -out "$capture"
@@ -185,11 +196,7 @@ THEMES
     xdotool mousemove --window "$window" "$((width - 55))" 51 click 1
     sleep 0.2
     xdotool key --clearmodifiers Down Return
-    for _ in {1..40}; do
-      grep -Fxq "language=en" "$settings" && break
-      sleep 0.1
-    done
-    grep -Fxq "language=en" "$settings"
+    saved_language en
     saved metro
     pixel 132a23
     # After switching languages the picker must still be positioned on metro.
@@ -201,11 +208,7 @@ THEMES
     xdotool mousemove --window "$window" "$((width - 55))" 51 click 1
     sleep 0.2
     xdotool key --clearmodifiers Down Return
-    for _ in {1..40}; do
-      grep -Fxq "language=system" "$settings" && break
-      sleep 0.1
-    done
-    grep -Fxq "language=system" "$settings"
+    saved_language system
     saved settings
     pixel f1f2f9
     stop
