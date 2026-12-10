@@ -10,6 +10,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+mod vendor;
+
 const MAX_ARCHIVE: u64 = 256 * 1024 * 1024;
 const MAX_UNPACKED: u64 = 1024 * 1024 * 1024;
 const MAX_ENTRIES: usize = 2048;
@@ -31,6 +33,7 @@ pub struct Request {
     archive: Option<PathBuf>,
     sha: Option<String>,
     expected_manifest: Option<String>,
+    pinned: Option<&'static vendor::Release>,
 }
 
 pub(crate) fn folder_name(s: &str) -> bool {
@@ -43,6 +46,23 @@ pub(crate) fn folder_name(s: &str) -> bool {
 
 impl Request {
     pub fn parse(op: &str, target: &str) -> Result<Self, &'static str> {
+        if matches!(op, "decky-vendor-install" | "decky-vendor-update") {
+            let (id, path) = target
+                .split_once('@')
+                .ok_or("Use lsfg@/absolute/package.zip or framegen@/absolute/package.zip.")?;
+            let release =
+                vendor::get(id).ok_or("Choose the pinned LSFG-VK or Framegen release.")?;
+            let mut request = Self::install_from_store(
+                release.folder,
+                PathBuf::from(path),
+                release.sha.into(),
+                release.name,
+                op == "decky-vendor-update",
+            )
+            .map_err(|_| "Expected an absolute path to the pinned release ZIP.")?;
+            request.pinned = Some(release);
+            return Ok(request);
+        }
         let op = match op {
             "decky-plugin-install" => Operation::Install,
             "decky-plugin-update" => Operation::Update,
@@ -78,6 +98,7 @@ impl Request {
             archive,
             sha,
             expected_manifest: None,
+            pinned: None,
         })
     }
 
@@ -129,6 +150,19 @@ impl Request {
                 ),
             ),
         };
+        if let Some(release) = self.pinned {
+            return if en {
+                format!(
+                    "{en_text} Requires official {} v{} and its intact embedded binaries. No network, plugin execution, elevation or service start. Decky must be stopped.",
+                    release.name, release.version
+                )
+            } else {
+                format!(
+                    "{zh} 使用官方 {} v{} 及包内已校验文件；不联网、不运行插件、不提权、不启动服务。请先停止 Decky。",
+                    release.name, release.version
+                )
+            };
+        }
         if en {
             format!(
                 "{en_text} Decky must be inactive; runs without elevation. A checksum confirms bytes, not trust: use a package you trust."
@@ -207,7 +241,7 @@ impl Request {
                     .prefix(".toolbox-plugin-")
                     .tempdir_in(&base)?;
                 fs::set_permissions(stage.path(), fs::Permissions::from_mode(0o700))?;
-                let src = unpack(zip, hash, stage.path())?;
+                let src = unpack(zip, hash, self.pinned.map(|r| r.size), stage.path())?;
                 let imported = name_in(&src)?;
                 if self
                     .expected_manifest
@@ -218,7 +252,11 @@ impl Request {
                         "Package manifest name does not match the official catalogue.",
                     ));
                 }
-                reject_remote_dependencies(&src)?;
+                if let Some(release) = self.pinned {
+                    vendor::verify(&src, release)?;
+                } else {
+                    reject_remote_dependencies(&src)?;
+                }
                 if matches!(self.op, Operation::Install) {
                     safe_fs::rename_new(&src, &active)?;
                 } else {
@@ -372,13 +410,19 @@ fn reject_remote_dependencies(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn unpack(archive: &Path, sha: &str, stage: &Path) -> io::Result<PathBuf> {
+fn unpack(
+    archive: &Path,
+    sha: &str,
+    expected_bytes: Option<u64>,
+    stage: &Path,
+) -> io::Result<PathBuf> {
     let source = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(archive)?;
     let m = source.metadata()?;
-    if !m.is_file() || m.len() > MAX_ARCHIVE {
+    if !m.is_file() || m.len() > MAX_ARCHIVE || expected_bytes.is_some_and(|bytes| m.len() != bytes)
+    {
         return Err(io::Error::other("ZIP is not a regular bounded file."));
     }
     // Hash the exact private copy that is later extracted, not a re-opened input.
@@ -399,7 +443,8 @@ fn unpack(archive: &Path, sha: &str, stage: &Path) -> io::Result<PathBuf> {
         hash.update(&buf[..n]);
         zipped.write_all(&buf[..n])?;
     }
-    if format!("{:x}", hash.finalize()) != sha {
+    if expected_bytes.is_some_and(|bytes| bytes != count) || format!("{:x}", hash.finalize()) != sha
+    {
         return Err(io::Error::other("SHA-256 mismatch."));
     }
     zipped.seek(SeekFrom::Start(0))?;
@@ -618,6 +663,6 @@ mod tests {
         w.write_all(b"bad").unwrap();
         w.finish().unwrap();
         let sha = format!("{:x}", Sha256::digest(fs::read(&unsafe_zip).unwrap()));
-        assert!(unpack(&unsafe_zip, &sha, home).is_err());
+        assert!(unpack(&unsafe_zip, &sha, None, home).is_err());
     }
 }

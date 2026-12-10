@@ -1376,3 +1376,38 @@ fn clover_reorder_is_read_only_and_has_no_apply_or_path_override() {
     assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 1);
     assert_eq!(std::fs::read_dir(&fake).unwrap().count(), 0);
 }
+
+#[test]
+fn pinned_decky_vendor_previews_do_not_read_archives_or_allow_scope_override() {
+    let temp = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", temp.path())
+            .env("PATH", temp.path())
+            .output()
+            .unwrap()
+    };
+    for (id, version) in [("lsfg", "0.14.4"), ("framegen", "0.17")] {
+        let target = format!("{id}@/nonexistent/unit.zip");
+        let response = run(&["--action", "decky-vendor-install", &target]);
+        assert!(response.status.success());
+        assert!(String::from_utf8_lossy(&response.stdout).contains(version));
+        assert!(
+            !run(&["--action", "decky-vendor-update", &target, "--system"])
+                .status
+                .success()
+        );
+    }
+    assert!(
+        !run(&["--action", "decky-vendor-install", "other@/a.zip"])
+            .status
+            .success()
+    );
+    assert!(
+        !run(&["--action", "decky-vendor-install", "lsfg@not-absolute.zip"])
+            .status
+            .success()
+    );
+    assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
+}

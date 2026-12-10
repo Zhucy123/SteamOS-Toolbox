@@ -193,32 +193,39 @@ THEMES
   ' bash "$output"
 
 # Prefer the native Wayland backend, with no DISPLAY from which to fall back to X11.
-export WAYLAND_DISPLAY=toolbox-smoke
 printf 'language=zh\nappearance=dark\n' > "$XDG_CONFIG_HOME/steamos-toolbox/preferences"
-weston --backend=headless-backend.so --use-pixman --socket="$WAYLAND_DISPLAY" \
-  --width=1280 --height=800 --idle-time=0 --log="$output/weston.log" &
-weston_pid=$!
-for _ in {1..80}; do
-  [[ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] || break
-  kill -0 "$weston_pid"
-  sleep 0.1
-done
-[[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]
+# Isolate the legacy Weston compositor per test so teardown from one client
+# cannot reset the connection while the next client is trying to map.
 for program in steamos-toolbox clover-settings; do
+  export WAYLAND_DISPLAY="toolbox-$program"
+  compositor="$output/weston-$program.log"
+  weston --backend=headless-backend.so --use-pixman --socket="$WAYLAND_DISPLAY" \
+    --width=1280 --height=800 --idle-time=0 --log="$compositor" &
+  weston_pid=$!
+  for _ in {1..80}; do
+    [[ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] || break
+    kill -0 "$weston_pid" || { cat "$compositor" >&2; exit 1; }
+    sleep 0.1
+  done
+  [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]
   log="$output/$program-wayland.log"
   WAYLAND_DEBUG=client "./$program" >"$log" 2>&1 &
   app=$!
   for _ in {1..100}; do
     if grep -q 'ack_configure' "$log" && grep -Eq 'wl_surface.*commit\(' "$log"; then break; fi
-    kill -0 "$app" || { cat "$log" >&2; exit 1; }
+    kill -0 "$weston_pid" && kill -0 "$app" || { cat "$compositor" "$log" >&2; exit 1; }
     sleep 0.15
   done
   grep -q 'ack_configure' "$log"
   grep -Eq 'wl_surface.*commit\(' "$log"
   kill -0 "$app"
+  kill -0 "$weston_pid"
   kill "$app"
   wait "$app" 2>/dev/null || true
   app=""
+  kill "$weston_pid" 2>/dev/null || true
+  wait "$weston_pid" 2>/dev/null || true
+  weston_pid=""
 done
 
 printf 'verified archive, unprivileged X11 and native Wayland startup; Chinese X11 captures require visual review\n' > "$output/result.txt"

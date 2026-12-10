@@ -214,6 +214,8 @@ impl Action {
             "decky-plugin-install"
             | "decky-plugin-update"
             | "decky-plugin-remove"
+            | "decky-vendor-install"
+            | "decky-vendor-update"
             | "decky-plugin-restore"
                 if matches!(scope, Scope::User) =>
             {
@@ -222,6 +224,8 @@ impl Action {
             "decky-plugin-install"
             | "decky-plugin-update"
             | "decky-plugin-remove"
+            | "decky-vendor-install"
+            | "decky-vendor-update"
             | "decky-plugin-restore" => {
                 Err("Decky plugin operations only use a user-owned installation.")
             }
