@@ -10,7 +10,7 @@
 | Decky 与插件 | 已装插件清单；对普通完整 ZIP 做本地校验、安装、更新、移出与恢复；官方稳定目录的精确版本下载和校验；非 root Decky 用户服务安装、启动、停用、卸载；另有 Flatpak Steam 和原生 Steam 的 LSFG-VK 图形层管理（不是 Decky 插件；原生途径不自动启用） | 系统级 Decky 安装/卸载与已有服务迁移；ToMoon、Freedeck、LSFG-VK、Framegen 安装/更新/卸载；Lossless Scaling |
 | 第三方平台 | 安装或启动 Heroic/Lutris；Ubisoft Connect、Epic Games、Battle.net 官方启动器的独立 Wine 前缀安装、发现、启动、移出和恢复 | 在 SteamOS 实机核验厂商安装与登录；评估无需手装 Wine 的兼容运行时（不复用旧版预制前缀） |
 | 网络/远程 | RustDesk、Remmina 的 Flatpak 路线；客户端来源和授权策略先核验 | UU、迅游、奇游、Watt Toolkit（含证书操作与回滚）、AnyDesk（官方便携包在当前开发环境无法读取验证）、ToDesk（官方 Linux 包要求系统集成）、AskLink，含相应卸载 |
-| Clover / EFI | 标准挂载只读诊断；两个关键文件备份与恢复演练；独立 Clover 设置入口及主题、超时、默认卷的私有草稿 | 安装/重装；经验证的草稿写入与回滚；UEFI 顺序修复；完整备份和实际恢复 |
+| Clover / EFI | 标准挂载只读诊断；完整 Clover 目录逐文件校验备份与私有恢复演练；独立 Clover 设置入口及主题、超时、默认卷的私有草稿 | 安装/重装；经验证的草稿写入与回滚；UEFI 顺序修复；整分区备份和实际恢复 |
 | Windows 互通盘 / NTFS | Windows 引导证据决定专用 GUI 入口；NTFS 枚举、会话只读挂载、受控卸载、只读一致性检查，fstab 草稿、恢复副本、授权持久只读挂载和原样撤销 | SteamOS 实机验证重启与 systemd 自动挂载；更细的脏标志诊断与修复；替代确认与安全回滚 |
 | 虚拟内存 | Swap/ZRAM 诊断、ZRAM 草稿、系统受管既有 ZRAM 单元会话暂停与恢复 | CryoByte 模式、Swap 文件、ZRAM 安装/变更和持久回滚；处理断电、退出和空间不足 |
 | 设备和系统杂项 | Steam Deck 原厂摇杆/扳机校准入口；Steam Hosts 精确清理草稿及私有备份 | Deck 上验证实际校准；授权且可回滚地应用 Hosts 条目清理；非 Deck 不假定有 Valve 校准程序 |

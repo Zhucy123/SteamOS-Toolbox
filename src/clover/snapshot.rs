@@ -1,0 +1,445 @@
+//! Bounded, read-only snapshot of EFI/CLOVER, not a partition image.
+use super::{KEY_FILES, child, drafts, file, private};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha512};
+use std::{
+    collections::BTreeSet,
+    ffi::{CString, OsStr},
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::{
+            ffi::OsStrExt,
+            fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+        },
+    },
+    path::{Path, PathBuf},
+};
+
+const MAX_ENTRIES: usize = 4_096;
+const MAX_DEPTH: usize = 16;
+const MAX_FILE: u64 = 64 * 1024 * 1024;
+const MAX_BYTES: u64 = 256 * 1024 * 1024;
+const MANIFEST_LIMIT: u64 = 8 * 1024 * 1024;
+pub(super) const MANIFEST: &str = "snapshot-v1.json";
+const PAYLOAD: &str = "CLOVER";
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    path: String,
+    file: Option<FileInfo>,
+}
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileInfo {
+    size: u64,
+    sha512: String,
+}
+
+fn open_child(dir: &File, name: &OsStr) -> io::Result<File> {
+    #[repr(C)]
+    struct How {
+        flags: u64,
+        mode: u64,
+        resolve: u64,
+    }
+    // Linux openat2: BENEATH | NO_SYMLINKS | NO_MAGICLINKS | NO_XDEV.
+    // Refuse if unavailable rather than reading through an unverified path.
+    let how = How {
+        flags: (libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NONBLOCK) as u64,
+        mode: 0,
+        resolve: 0x08 | 0x04 | 0x02 | 0x01,
+    };
+    let name = CString::new(name.as_bytes())?;
+    let fd = unsafe {
+        libc::syscall(
+            libc::SYS_openat2,
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            &how,
+            size_of::<How>(),
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { File::from_raw_fd(fd as i32) })
+}
+
+fn fd_path(dir: &File) -> PathBuf {
+    PathBuf::from("/proc/self/fd").join(dir.as_raw_fd().to_string())
+}
+
+fn open_dir(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+}
+
+fn named_dir(dir: &File, name: &str) -> io::Result<File> {
+    let path = child(&fd_path(dir), name)?;
+    let handle = open_child(dir, path.file_name().ok_or_else(invalid)?)?;
+    if !handle.metadata()?.is_dir() {
+        return Err(invalid());
+    }
+    Ok(handle)
+}
+
+fn invalid() -> io::Error {
+    io::Error::other("Unsafe, oversized, changed, or invalid Clover snapshot.")
+}
+
+fn confirm_vfat(dir: &File) -> io::Result<()> {
+    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    if unsafe { libc::fstatfs(dir.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { stat.assume_init() }.f_type != 0x4d44 {
+        return Err(io::Error::other(
+            "Clover source is not an open VFAT filesystem.",
+        ));
+    }
+    Ok(())
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && !name.ends_with(['.', ' '])
+        && !name.chars().any(|c| {
+            c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        })
+}
+
+#[derive(Default)]
+struct Walk {
+    entries: Vec<Entry>,
+    bytes: u64,
+}
+
+impl Walk {
+    fn scan(
+        &mut self,
+        source: &File,
+        target: Option<&Path>,
+        prefix: &str,
+        depth: usize,
+    ) -> io::Result<()> {
+        if depth > MAX_DEPTH {
+            return Err(invalid());
+        }
+        let mut folded = BTreeSet::new();
+        let mut names = Vec::new();
+        for item in fs::read_dir(fd_path(source))? {
+            let item = item?;
+            let name = item.file_name().into_string().map_err(|_| invalid())?;
+            if names.len() + self.entries.len() >= MAX_ENTRIES
+                || !valid_name(&name)
+                || !folded.insert(name.to_uppercase())
+            {
+                return Err(invalid());
+            }
+            // Never open entries already known to be links, devices, sockets or FIFOs.
+            let kind = item.file_type()?;
+            if !kind.is_file() && !kind.is_dir() {
+                return Err(invalid());
+            }
+            names.push(name);
+        }
+        names.sort_unstable();
+        for name in names {
+            if self.entries.len() >= MAX_ENTRIES {
+                return Err(invalid());
+            }
+            let mut opened = open_child(source, OsStr::new(&name))?;
+            let meta = opened.metadata()?;
+            let relative = format!("{prefix}{name}");
+            let output = target.map(|t| t.join(&name));
+            if meta.is_dir() {
+                self.entries.push(Entry {
+                    path: relative.clone(),
+                    file: None,
+                });
+                if let Some(out) = &output {
+                    fs::DirBuilder::new().mode(0o700).create(out)?;
+                }
+                self.scan(
+                    &opened,
+                    output.as_deref(),
+                    &format!("{relative}/"),
+                    depth + 1,
+                )?;
+                if let Some(out) = &output {
+                    open_dir(out)?.sync_all()?;
+                }
+            } else if meta.is_file() {
+                let cap = MAX_FILE.min(MAX_BYTES - self.bytes);
+                if meta.len() > cap {
+                    return Err(invalid());
+                }
+                let mut out = output
+                    .as_ref()
+                    .map(|p| {
+                        OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .mode(0o600)
+                            .open(p)
+                    })
+                    .transpose()?;
+                let mut hash = Sha512::new();
+                let mut size = 0_u64;
+                let mut buf = [0_u8; 32 * 1024];
+                loop {
+                    let count = opened.read(&mut buf)?;
+                    if count == 0 {
+                        break;
+                    }
+                    size += count as u64;
+                    if size > cap {
+                        return Err(invalid());
+                    }
+                    hash.update(&buf[..count]);
+                    if let Some(out) = &mut out {
+                        out.write_all(&buf[..count])?;
+                    }
+                }
+                let after = opened.metadata()?;
+                if size != meta.len()
+                    || size != after.len()
+                    || (
+                        meta.mtime(),
+                        meta.mtime_nsec(),
+                        meta.ctime(),
+                        meta.ctime_nsec(),
+                    ) != (
+                        after.mtime(),
+                        after.mtime_nsec(),
+                        after.ctime(),
+                        after.ctime_nsec(),
+                    )
+                {
+                    return Err(invalid());
+                }
+                if let Some(out) = &out {
+                    out.sync_all()?;
+                }
+                self.bytes += size;
+                self.entries.push(Entry {
+                    path: relative,
+                    file: Some(FileInfo {
+                        size,
+                        sha512: format!("{:x}", hash.finalize()),
+                    }),
+                });
+            } else {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn walk(source: &File, output: Option<&Path>) -> io::Result<Vec<Entry>> {
+    let mut walk = Walk::default();
+    walk.scan(source, output, "", 0)?;
+    for (name, limit) in KEY_FILES {
+        if !walk.entries.iter().any(|e| {
+            e.path.eq_ignore_ascii_case(name)
+                && e.file
+                    .as_ref()
+                    .is_some_and(|f| f.size > 0 && f.size <= limit)
+        }) {
+            return Err(invalid());
+        }
+    }
+    Ok(walk.entries)
+}
+
+fn make_folder(root: &Path, prefix: &str) -> io::Result<tempfile::TempDir> {
+    let dir = tempfile::Builder::new()
+        .prefix(&format!(".{prefix}"))
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir_in(root)?;
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(dir.path().join(PAYLOAD))?;
+    Ok(dir)
+}
+
+pub(super) fn backup(mount: &Path, home: &Path, uid: u32) -> io::Result<PathBuf> {
+    let mount = open_dir(mount)?;
+    confirm_vfat(&mount)?;
+    let clover = named_dir(&named_dir(&mount, "EFI")?, "CLOVER")?;
+    backup_pinned(&clover, home, uid)
+}
+
+fn publish(stage: tempfile::TempDir, root: &Path) -> io::Result<PathBuf> {
+    let name = stage
+        .path()
+        .file_name()
+        .and_then(OsStr::to_str)
+        .and_then(|n| n.strip_prefix('.'))
+        .ok_or_else(invalid)?;
+    let dest = root.join(name);
+    let parent = open_dir(root)?;
+    crate::safe_fs::rename_new(stage.path(), &dest)?;
+    parent.sync_all()?;
+    Ok(dest)
+}
+
+fn backup_pinned(clover: &File, home: &Path, uid: u32) -> io::Result<PathBuf> {
+    let root = drafts(home, uid)?;
+    let stage = make_folder(&root, "clover-")?;
+    let payload = stage.path().join(PAYLOAD);
+    let entries = walk(clover, Some(&payload))?;
+    let handle = open_dir(&payload)?;
+    if walk(clover, None)? != entries || walk(&handle, None)? != entries {
+        return Err(invalid());
+    }
+    file(
+        stage.path(),
+        MANIFEST,
+        &serde_json::to_vec(&entries).map_err(io::Error::other)?,
+    )?;
+    handle.sync_all()?;
+    open_dir(stage.path())?.sync_all()?;
+    publish(stage, &root)
+}
+
+fn bounded(dir: &File, name: &OsStr, cap: u64) -> io::Result<Vec<u8>> {
+    let handle = open_child(dir, name)?;
+    let metadata = handle.metadata()?;
+    if !metadata.is_file() || metadata.len() > cap {
+        return Err(invalid());
+    }
+    let mut data = Vec::new();
+    handle.take(cap + 1).read_to_end(&mut data)?;
+    if data.len() as u64 != metadata.len() {
+        return Err(invalid());
+    }
+    Ok(data)
+}
+
+fn expected(dir: &File) -> io::Result<Vec<Entry>> {
+    let data = bounded(dir, OsStr::new(MANIFEST), MANIFEST_LIMIT)?;
+    let expected: Vec<Entry> = serde_json::from_slice(&data).map_err(io::Error::other)?;
+    if expected.len() > MAX_ENTRIES {
+        return Err(invalid());
+    }
+    Ok(expected)
+}
+
+pub(super) fn rehearse(folder: &Path, home: &Path, uid: u32) -> io::Result<PathBuf> {
+    private(folder, uid, 0o077)?;
+    let handle = open_dir(folder)?;
+    let expected = expected(&handle)?;
+    let root = drafts(home, uid)?;
+    let original = named_dir(&handle, PAYLOAD)?;
+    let stage = make_folder(&root, "clover-rehearsal-")?;
+    let payload = stage.path().join(PAYLOAD);
+    if walk(&original, Some(&payload))? != expected || walk(&open_dir(&payload)?, None)? != expected
+    {
+        return Err(invalid());
+    }
+    open_dir(&payload)?.sync_all()?;
+    open_dir(stage.path())?.sync_all()?;
+    publish(stage, &root)
+}
+
+pub(super) fn config(folder: &Path) -> io::Result<Vec<u8>> {
+    let handle = open_dir(folder)?;
+    let expected = expected(&handle)?;
+    let original = named_dir(&handle, PAYLOAD)?;
+    let path = child(&fd_path(&original), KEY_FILES[1].0)?;
+    let config = bounded(
+        &original,
+        path.file_name().ok_or_else(invalid)?,
+        KEY_FILES[1].1,
+    )?;
+    let digest = format!("{:x}", Sha512::digest(&config));
+    if walk(&original, None)? != expected
+        || !expected.iter().any(|e| {
+            e.path.eq_ignore_ascii_case(KEY_FILES[1].0)
+                && e.file.as_ref().is_some_and(|f| f.sha512 == digest)
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+    fn fixture() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("CLOVERX64.efi"), b"loader fixture").unwrap();
+        fs::write(root.path().join("Config.plist"), b"<plist><dict/></plist>").unwrap();
+        fs::create_dir_all(root.path().join("themes/Empty")).unwrap();
+        fs::create_dir_all(root.path().join("drivers/UEFI")).unwrap();
+        fs::write(root.path().join("drivers/UEFI/Example.efi"), b"abc").unwrap();
+        root
+    }
+
+    #[test]
+    fn snapshot_checks_every_file_and_rehearses_empty_and_nested_directories() {
+        let source = fixture();
+        let home = tempfile::tempdir().unwrap();
+        let uid = unsafe { libc::geteuid() };
+        assert!(backup(source.path(), home.path(), uid).is_err()); // not an ESP
+        let pinned = open_dir(source.path()).unwrap();
+        let backup = backup_pinned(&pinned, home.path(), uid).unwrap();
+        let recovered = rehearse(&backup, home.path(), uid).unwrap();
+        assert_eq!(
+            fs::read(recovered.join("CLOVER/drivers/UEFI/Example.efi")).unwrap(),
+            b"abc"
+        );
+        assert!(recovered.join("CLOVER/themes/Empty").is_dir());
+        assert_eq!(config(&backup).unwrap(), b"<plist><dict/></plist>");
+        let payload = backup.join(PAYLOAD);
+        fs::write(payload.join("drivers/UEFI/Example.efi"), b"bad").unwrap();
+        assert!(rehearse(&backup, home.path(), uid).is_err());
+        assert!(config(&backup).is_err());
+        fs::write(payload.join("drivers/UEFI/Example.efi"), b"abc").unwrap();
+        fs::write(payload.join("added.efi"), b"unlisted").unwrap();
+        assert!(rehearse(&backup, home.path(), uid).is_err());
+        assert_eq!(
+            fs::read(source.path().join("drivers/UEFI/Example.efi")).unwrap(),
+            b"abc"
+        );
+        assert_eq!(
+            fs::read_dir(drafts(home.path(), uid).unwrap())
+                .unwrap()
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn snapshot_rejects_aliases_links_and_limits_without_leaving_partial_output() {
+        let source = fixture();
+        let home = tempfile::tempdir().unwrap();
+        let uid = unsafe { libc::geteuid() };
+        let pinned = open_dir(source.path()).unwrap();
+        let bad = source.path().join("themes/bad");
+        symlink("/etc", &bad).unwrap();
+        assert!(backup_pinned(&pinned, home.path(), uid).is_err());
+        fs::remove_file(&bad).unwrap();
+        fs::write(source.path().join("config.plist"), b"alias").unwrap();
+        assert!(backup_pinned(&pinned, home.path(), uid).is_err());
+        fs::remove_file(source.path().join("config.plist")).unwrap();
+        File::create(&bad).unwrap().set_len(MAX_FILE + 1).unwrap();
+        assert!(backup_pinned(&pinned, home.path(), uid).is_err());
+        assert_eq!(
+            fs::read_dir(drafts(home.path(), uid).unwrap())
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+}

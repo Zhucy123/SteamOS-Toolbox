@@ -1,4 +1,5 @@
-//! Copy key Clover files from a standard mounted VFAT path, never writing boot state.
+//! Snapshot Clover from a standard mounted VFAT path, never writing boot state.
+mod snapshot;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
 use std::{
@@ -189,6 +190,7 @@ fn digests(data: &[Vec<u8>; 2]) -> Digests {
     }
 }
 
+#[cfg(test)]
 fn backup_tree(src: &Path, home: &Path, uid: u32) -> io::Result<PathBuf> {
     let data = content(&tree(src)?)?;
     let root = drafts(home, uid)?;
@@ -207,6 +209,9 @@ fn backup_tree(src: &Path, home: &Path, uid: u32) -> io::Result<PathBuf> {
 
 fn rehearse_copy(source: &Path, home: &Path, uid: u32) -> io::Result<PathBuf> {
     private(source, uid, 0o077)?;
+    if is_full_snapshot(source)? {
+        return snapshot::rehearse(source, home, uid);
+    }
     let expected = serde_json::from_slice::<Digests>(&plain(&source.join("checks.json"), 4096)?)
         .map_err(io::Error::other)?;
     let data = content(source)?;
@@ -226,6 +231,20 @@ fn rehearse_copy(source: &Path, home: &Path, uid: u32) -> io::Result<PathBuf> {
         return Err(io::Error::other("Rehearsal did not match the backup."));
     }
     Ok(tmp.keep())
+}
+
+fn is_full_snapshot(source: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(source.join(snapshot::MANIFEST)) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            match fs::symlink_metadata(source.join("CLOVER")) {
+                Ok(_) => Err(io::Error::other("Missing Clover snapshot manifest.")),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+                Err(e) => Err(e),
+            }
+        }
+        Err(e) => Err(e),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -311,6 +330,9 @@ impl Settings {
             Source::Backup(id) => {
                 let folder = drafts(home, uid)?.join(id);
                 private(&folder, uid, 0o077)?;
+                if is_full_snapshot(&folder)? {
+                    return self.export_from(&snapshot::config(&folder)?, home, uid);
+                }
                 let expected =
                     serde_json::from_slice::<Digests>(&plain(&folder.join("checks.json"), 4096)?)
                         .map_err(io::Error::other)?;
@@ -421,16 +443,16 @@ impl Request {
                 config.timeout, config.volume, config.theme
             ),
             (Self::Backup(m), true) => format!(
-                "Read only config.plist and CLOVERX64.efi from the Clover directory at {m}, if it is a mounted VFAT filesystem. Save privately with SHA-512 checks. This is not a full EFI backup."
+                "Copy the Clover directory from the mounted VFAT filesystem at {m}, with SHA-512 checks. Does not copy other bootloaders or firmware settings."
             ),
             (Self::Backup(m), false) => format!(
-                "只从 {m} 已挂载的 VFAT 上读取 Clover 的 config.plist 和 CLOVERX64.efi，保存私有副本和 SHA-512 校验。不是完整 EFI 备份。"
+                "从 {m} 已挂载的 VFAT 备份 Clover 目录并校验。不备份其他引导程序或固件设置。"
             ),
             (Self::Rehearse(id), true) => format!(
-                "Verify {id} and reconstruct two files in a new private rehearsal directory. Do not write to EFI or NVRAM."
+                "Verify {id} and reconstruct its files in a new private rehearsal directory. Does not write to EFI or NVRAM."
             ),
             (Self::Rehearse(id), false) => {
-                format!("校验 {id} 并把两个文件恢复到新的私有演练目录。不写入 EFI 或 NVRAM。")
+                format!("校验 {id} 并把备份文件恢复到新的私有演练目录。不写入 EFI 或 NVRAM。")
             }
         }
     }
@@ -440,7 +462,7 @@ impl Request {
         match self {
             Self::Backup(m) => {
                 let path = accepted_mount(&fs::read_to_string(MOUNTINFO)?, m)?;
-                backup_tree(&path, &home, uid)
+                snapshot::backup(&path, &home, uid)
             }
             Self::Settings(settings) => settings.export(&home, uid),
             Self::Rehearse(id) => rehearse_copy(&drafts(&home, uid)?.join(id), &home, uid),
