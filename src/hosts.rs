@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const CAP: u64 = 256 * 1024;
+pub(crate) const CAP: u64 = 256 * 1024;
 const DOMAINS: &[&str] = &[
     "steamcommunity.com",
     "steamstatic.com",
@@ -124,12 +124,16 @@ pub fn export() -> io::Result<String> {
     ))
 }
 
-fn export_from(bytes: &[u8], home: &Path, uid: u32) -> io::Result<(PathBuf, usize)> {
+pub(crate) fn checked_cleanup(bytes: &[u8]) -> io::Result<(String, usize)> {
     let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
     if text.contains('\0') {
         return Err(io::Error::other("hosts contains unexpected binary data."));
     }
-    let (proposal, count) = cleanup(text);
+    Ok(cleanup(text))
+}
+
+fn export_from(bytes: &[u8], home: &Path, uid: u32) -> io::Result<(PathBuf, usize)> {
+    let (proposal, count) = checked_cleanup(bytes)?;
     let root = ntfs::draft_root(home, uid)?;
     let tmp = tempfile::Builder::new()
         .prefix("hosts-steam-")

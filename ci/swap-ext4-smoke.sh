@@ -6,7 +6,7 @@ binary=$(readlink -f "$1")
 [[ "$binary" == "$GITHUB_WORKSPACE/target/release/steamos-toolbox-admin" ]]
 fixture=$(mktemp -d "$RUNNER_TEMP/toolbox-swap.XXXXXXXX")
 trap 'rm -rf -- "$fixture"' EXIT
-truncate -s 3G "$fixture/blank.ext4"
+truncate -s 4G "$fixture/blank.ext4"
 mkfs.ext4 -F -q "$fixture/blank.ext4"
 sudo unshare --mount --propagation private bash -s -- "$fixture" "$binary" <<'FIXTURE'
 set -euo pipefail
@@ -26,7 +26,10 @@ test "$(stat -c '%u:%a' /etc/fstab)" = "0:644"
 test "$(stat -c '%u:%a' /var/lib)" = "0:755"
 # GHA may use transient systemd state; require it before invoking the real entry point.
 test -d /run/systemd/system
-cp /proc/swaps "$fixture/live-swaps-before"
+# Used swap pages can change under ordinary CI load; compare activation
+# identity, type, size and priority, not the volatile Used field.
+swap_state() { awk 'NR > 1 { print $1, $2, $3, $5 }' /proc/swaps | LC_ALL=C sort; }
+swap_state > "$fixture/live-swaps-before"
 toolbox="/var/lib/steamos_toolbox/ready/swapfile"
 unit=$(systemd-escape --path --suffix=swap "$toolbox")
 wants="/etc/systemd/system/swap.target.wants/$unit"
@@ -43,10 +46,8 @@ test ! -e "/etc/systemd/system/$unit"
 "$tool" swap arm --apply
 test "$(readlink "$wants")" = "../$unit"
 grep -Fx "What=$toolbox" "/etc/systemd/system/$unit"
-if "$tool" swap prepare 2g --apply; then
-  echo "Existing slot should not be overwritten." >&2
-  exit 1
-fi
+error=$("$tool" swap prepare 1g --apply 2>&1) && exit 1
+grep -F 'Existing swap state was not overwritten' <<< "$error"
 "$tool" swap rollback --apply
 test ! -L "$wants"
 test -f "$toolbox"
@@ -62,6 +63,6 @@ dd if=/etc/systemd/system/.fixture-original-byte of="$toolbox" bs=1 seek=1100 co
 "$tool" swap arm --apply
 test -L "$wants"
 "$tool" swap rollback --apply
-cmp "$fixture/live-swaps-before" /proc/swaps
+swap_state | cmp "$fixture/live-swaps-before" -
 echo 'ext4 image: real file, next-boot unit, rollback, and rearm passed; live swap unchanged.'
 FIXTURE

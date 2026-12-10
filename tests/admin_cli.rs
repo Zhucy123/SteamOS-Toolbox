@@ -57,3 +57,24 @@ fn disk_swap_requires_fixed_bounded_sizes_and_explicit_system_authorization() {
         assert!(String::from_utf8_lossy(&unprivileged.stderr).contains("Only an administrator"));
     }
 }
+
+#[test]
+fn hosts_cleanup_previews_and_rejects_custom_paths_or_unprivileged_apply() {
+    let tool = env!("CARGO_BIN_EXE_steamos-toolbox-admin");
+    let run = |args: &[&str]| Command::new(tool).args(args).output().unwrap();
+    for op in ["clean", "rollback"] {
+        let output = run(&["hosts", op]);
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("No changes made."));
+    }
+    assert!(
+        !run(&["hosts", "clean", "/tmp/hosts", "--apply"])
+            .status
+            .success()
+    );
+    if unsafe { libc::geteuid() } != 0 {
+        let output = run(&["hosts", "clean", "--apply"]);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Only an administrator"));
+    }
+}

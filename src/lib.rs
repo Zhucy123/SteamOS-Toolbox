@@ -11,6 +11,7 @@ pub mod dualboot;
 pub mod flatpak;
 pub mod gaming;
 pub mod hosts;
+pub mod hosts_system;
 pub mod launchers;
 pub mod lsfg;
 pub mod lsfg_native;
