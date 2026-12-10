@@ -1,0 +1,122 @@
+#!/bin/bash
+# Run as an unprivileged user inside a clean runtime container, without the build tree.
+set -euo pipefail
+
+if [[ $(id -u) == 0 ]]; then
+  echo "Run the runtime smoke test as an ordinary user." >&2
+  exit 2
+fi
+input=${1:-/artifact}
+output=${2:-/output}
+mode=${3:-all}
+[[ -d "$input" && -d "$output" && ( "$mode" == all || "$mode" == verify-only ) ]]
+src=$(cd "$input" && pwd -P)
+output=$(cd "$output" && pwd -P)
+work=$(mktemp -d)
+app=""
+weston_pid=""
+cleanup() {
+  [[ -z "$app" ]] || kill "$app" 2>/dev/null || true
+  [[ -z "$weston_pid" ]] || kill "$weston_pid" 2>/dev/null || true
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+
+shopt -s nullglob
+archives=("$src"/steamos-toolbox-*-linux-x86_64.tar.gz)
+[[ ${#archives[@]} == 1 ]] || { echo "Expected exactly one SteamOS Toolbox archive." >&2; exit 2; }
+archive=${archives[0]}
+filename=${archive##*/}
+checksum="$archive.sha256"
+[[ -f "$checksum" ]] || { echo "Missing release SHA-256 file." >&2; exit 2; }
+mapfile -t hashes < "$checksum"
+[[ ${#hashes[@]} == 1 ]] || { echo "Expected a single package checksum." >&2; exit 2; }
+read -r digest expected extra <<< "${hashes[0]}"
+[[ "$digest" =~ ^[a-fA-F0-9]{64}$ && "$expected" == "$filename" && -z "${extra:-}" ]] || {
+  echo "Checksum does not name this package." >&2; exit 2;
+}
+(cd "$src" && printf '%s  %s\n' "$digest" "$filename" | sha256sum --strict -c -)
+mkdir "$work/unpacked"
+# This archive is the trusted output from the preceding CI job, not a downloaded input from a user.
+tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$work/unpacked"
+cd "$work/unpacked/${filename%.tar.gz}"
+[[ -f ./steamos-toolbox && -x ./steamos-toolbox && ! -L ./steamos-toolbox ]]
+for alias in steamdeck-toolbox clover-settings; do
+  [[ -L "./$alias" && $(readlink "./$alias") == steamos-toolbox ]]
+done
+export HOME="$work/home" XDG_RUNTIME_DIR="$work/run"
+export XDG_CONFIG_HOME="$HOME/.config"
+mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR"
+export SLINT_BACKEND=winit-software
+unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET LD_PRELOAD LD_LIBRARY_PATH
+
+./steamos-toolbox --version | tee "$output/version.txt"
+./clover-settings --inspect clover --en > "$output/clover-cli.txt"
+grep -q 'Clover boot settings' "$output/clover-cli.txt"
+[[ "$mode" != verify-only ]] || exit 0
+
+ldd ./steamos-toolbox > "$output/linked-libraries.txt"
+if grep -q 'not found' "$output/linked-libraries.txt"; then
+  cat "$output/linked-libraries.txt" >&2
+  exit 1
+fi
+fc-match -f '%{family}\n' ':lang=zh-cn' | tee "$output/font-zh.txt"
+grep -qi 'Noto Sans CJK' "$output/font-zh.txt"
+mkdir -p "$XDG_CONFIG_HOME/steamos-toolbox"
+
+# Capture Chinese and English from real mapped X11 windows. Save the XWD images for visual review.
+xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24"   bash -ceu '
+    apk=""
+    stop_app() { [[ -z "$apk" ]] || kill "$apk" 2>/dev/null || true; }
+    trap stop_app EXIT
+    launch() {
+      printf "language=%s\nappearance=dark\n" "$3" > "$XDG_CONFIG_HOME/steamos-toolbox/preferences"
+      "./$1" >"$4/$1-x11-$3.log" 2>&1 &
+      apk=$!
+      ids=$(timeout 15s xdotool search --sync --onlyvisible --name "$2") || {
+        cat "$4/$1-x11-$3.log" >&2; return 1;
+      }
+      kill -0 "$apk"
+      sleep 0.35
+      first=$(printf "%s\n" "$ids" | head -n 1)
+      xwd -silent -id "$first" -out "$4/$1-x11-$3.xwd"
+      test -s "$4/$1-x11-$3.xwd"
+      kill "$apk"
+      wait "$apk" 2>/dev/null || true
+      apk=""
+    }
+    launch steamos-toolbox "^SteamOS Toolbox$" zh "$1"
+    launch steamos-toolbox "^SteamOS Toolbox$" en "$1"
+    launch clover-settings "^SteamOS Toolbox - Clover Settings$" zh "$1"
+  ' bash "$output"
+
+# Prefer the native Wayland backend, with no DISPLAY from which to fall back to X11.
+export WAYLAND_DISPLAY=toolbox-smoke
+printf 'language=zh\nappearance=dark\n' > "$XDG_CONFIG_HOME/steamos-toolbox/preferences"
+weston --backend=headless-backend.so --use-pixman --socket="$WAYLAND_DISPLAY" \
+  --width=1280 --height=800 --idle-time=0 --log="$output/weston.log" &
+weston_pid=$!
+for _ in {1..80}; do
+  [[ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] || break
+  kill -0 "$weston_pid"
+  sleep 0.1
+done
+[[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]
+for program in steamos-toolbox clover-settings; do
+  log="$output/$program-wayland.log"
+  WAYLAND_DEBUG=client "./$program" >"$log" 2>&1 &
+  app=$!
+  for _ in {1..100}; do
+    if grep -q 'ack_configure' "$log" && grep -Eq 'wl_surface.*commit\(' "$log"; then break; fi
+    kill -0 "$app" || { cat "$log" >&2; exit 1; }
+    sleep 0.15
+  done
+  grep -q 'ack_configure' "$log"
+  grep -Eq 'wl_surface.*commit\(' "$log"
+  kill -0 "$app"
+  kill "$app"
+  wait "$app" 2>/dev/null || true
+  app=""
+done
+
+printf 'verified archive, unprivileged X11 and native Wayland startup; Chinese X11 captures require visual review\n' > "$output/result.txt"

@@ -10,15 +10,15 @@
 | SteamOS 其他架构 | 当前没有对应预编译包，不能将 x86_64 构建当作通用二进制。 |
 | Bazzite、其他 Linux | 部分通用操作可能可用；不作为 SteamOS 本身，也不是当前主要验收目标。 |
 
-设备能否安装 SteamOS 由 Valve 说明，不由工具箱决定。参见 [Valve 的 SteamOS 安装与修复说明](https://help.steampowered.com/en/faqs/view/65B4-2AA3-5F37-4227)。Wayland 与 X11 取决于本机图形环境；当前 CI 验证的是 X11 窗口启动。
+设备能否安装 SteamOS 由 Valve 说明，不由工具箱决定。参见 [Valve 的 SteamOS 安装与修复说明](https://help.steampowered.com/en/faqs/view/65B4-2AA3-5F37-4227)。Wayland 与 X11 取决于本机图形环境。发版 CI 用实际归档在独立运行环境测试两种图形会话，并生成中文截图，具体结果以对应版本运行记录为准。
 
 ## 功能按什么判断
 
 - **系统识别**：使用 `os-release` 的发行版 ID 和版本。硬件信息单列，不用 Steam Deck 型号、系统名称或 `ID_LIKE` 代替 SteamOS 发行版 ID。
 - **Steam 库和缓存**：基于当前用户的 Steam 安装与库配置，不要求用户名叫 `deck`，也不假定设备有 SD 卡插槽。
-- **Flatpak**：只有安装相应命令且具备当前范围的权限时才可操作。GE-Proton 安装当前针对已识别的原生 Steam；不把 Flatpak Steam 当成原生安装。
+- **Flatpak**：只有安装相应命令且具备当前范围的权限时才可操作。兼容层安装明确区分已验证的原生 Steam 和 Flatpak Steam，不跨目录写入。
 - **Decky 和厂商组件**：分别探测现有安装与上游支持条件。通用界面可用，并不等于该组件支持本机。
-- **校准、控制器、EFI、固件和分区**：以后迁移时按可识别的设备和明确前置条件启用。未知或不支持时说明原因，不执行其他机型的步骤。已有 NTFS、Clover、ZRAM 功能不直接写系统。
+- **校准、控制器、EFI、固件和分区**：按可识别的设备和明确前置条件启用。未知或不支持时不执行其他机型的步骤；任何持久 NTFS 或 ZRAM 运行时操作须显式选择并满足系统授权。
 
 ## 怎么标记验证结果
 
