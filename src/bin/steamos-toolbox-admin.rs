@@ -1,13 +1,13 @@
 //! Administrator entry point for a small fixed set of persistent system operations.
 use std::{env, process::ExitCode};
 use steamdeck_toolbox::{
-    clover::firmware::OrderOperation, cryo_memory, decky_retirement, hosts_system, swap_system,
-    zram_system::Operation,
+    clover::firmware::OrderOperation, cryo_memory, decky_retirement, hosts_system, memory_reset,
+    swap_system, zram_system::Operation,
 };
 
 fn usage() {
     println!(
-        "SteamOS Toolbox administrator helper\n\nsteamos-toolbox-admin zram set|bootstrap conservative|balanced [--apply|--print-config]\nsteamos-toolbox-admin zram rollback|restore [--apply]\nsteamos-toolbox-admin swap prepare|prepare-btrfs 1g|2g|16g [--apply]\nsteamos-toolbox-admin swap arm|rollback [--apply]\nsteamos-toolbox-admin hosts clean|rollback [--apply]\nsteamos-toolbox-admin decky-legacy park ACCOUNT [--apply]\nsteamos-toolbox-admin cryo-memory stage|rollback [--apply|--print-config]\nsteamos-toolbox-admin clover-order first MOUNT [--apply]\nsteamos-toolbox-admin clover-order rollback [--apply]\n\nWithout --apply, no changes are made. Only --apply requires an administrator."
+        "SteamOS Toolbox administrator helper\n\nsteamos-toolbox-admin zram set|bootstrap conservative|balanced [--apply|--print-config]\nsteamos-toolbox-admin zram rollback|restore [--apply]\nsteamos-toolbox-admin swap prepare|prepare-btrfs 1g|2g|16g [--apply]\nsteamos-toolbox-admin swap arm|rollback [--apply]\nsteamos-toolbox-admin hosts clean|rollback [--apply]\nsteamos-toolbox-admin decky-legacy park ACCOUNT [--apply]\nsteamos-toolbox-admin memory reset-next-boot [--apply]\nsteamos-toolbox-admin cryo-memory stage|rollback [--apply|--print-config]\nsteamos-toolbox-admin clover-order first MOUNT [--apply]\nsteamos-toolbox-admin clover-order rollback [--apply]\n\nWithout --apply, no changes are made. Only --apply requires an administrator."
     );
 }
 
@@ -76,6 +76,26 @@ fn main() -> ExitCode {
             }
             Ok(false) => {
                 println!("No firmware write needed.");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if arguments.first().map(String::as_str) == Some("memory") {
+        let apply = arguments == ["memory", "reset-next-boot", "--apply"];
+        if !apply && arguments != ["memory", "reset-next-boot"] {
+            eprintln!("Use memory reset-next-boot [--apply]; no custom paths are allowed.");
+            return ExitCode::from(2);
+        }
+        return match memory_reset::run(apply) {
+            Ok(report) => {
+                println!("{report}");
+                if !apply {
+                    println!("Preview only. No changes made. Use --apply to confirm.");
+                }
                 ExitCode::SUCCESS
             }
             Err(error) => {

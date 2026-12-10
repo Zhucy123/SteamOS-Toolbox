@@ -608,9 +608,7 @@ fn lock_system(path: &Path, uid: u32) -> io::Result<File> {
     lock(path)
 }
 
-fn rollback(root: &Path, uid: u32) -> io::Result<()> {
-    let sys = root.join(SYS);
-    let _lock = lock_system(&sys, uid)?;
+fn verified_rollback_link(sys: &Path, uid: u32) -> io::Result<PathBuf> {
     exact_unit(&sys.join(UNIT), uid, None)?;
     let wants = sys.join("swap.target.wants");
     protected_dir(&wants, uid, 0o022)?;
@@ -619,9 +617,36 @@ fn rollback(root: &Path, uid: u32) -> io::Result<()> {
     if !m.is_symlink() || m.uid() != uid || fs::read_link(&link)? != Path::new(LINK_TARGET) {
         return Err(invalid());
     }
+    Ok(link)
+}
+
+pub(crate) fn reset_candidate(root: &Path, uid: u32) -> io::Result<bool> {
+    let sys = root.join(SYS);
+    let link = sys.join("swap.target.wants").join(UNIT);
+    match fs::symlink_metadata(&link) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+        Ok(_) => {
+            protected_dir(&sys, uid, 0o022)?;
+            verified_rollback_link(&sys, uid)?;
+            Ok(true)
+        }
+    }
+}
+
+pub(crate) fn rollback(root: &Path, uid: u32) -> io::Result<()> {
+    let sys = root.join(SYS);
+    let _lock = lock_system(&sys, uid)?;
+    let link = verified_rollback_link(&sys, uid)?;
     fs::remove_file(&link)?;
-    File::open(wants)?.sync_all()?;
+    File::open(link.parent().ok_or_else(invalid)?)?.sync_all()?;
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn memory_reset_fixture(root: &Path, uid: u32) -> io::Result<PathBuf> {
+    register(root, uid, Layout::Ext4)?;
+    Ok(root.join(SYS).join("swap.target.wants").join(UNIT))
 }
 
 #[cfg(test)]

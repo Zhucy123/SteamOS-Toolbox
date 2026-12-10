@@ -205,3 +205,34 @@ fn decky_legacy_park_is_an_explicit_account_scoped_preview() {
         assert_eq!(run(args).status.code(), Some(2));
     }
 }
+
+#[test]
+fn memory_reset_has_no_custom_root_and_requires_admin_for_apply() {
+    let tool = env!("CARGO_BIN_EXE_steamos-toolbox-admin");
+    let run = |args: &[&str]| Command::new(tool).args(args).output().unwrap();
+    let preview = run(&["memory", "reset-next-boot"]);
+    let text = if preview.status.success() {
+        &preview.stdout
+    } else {
+        &preview.stderr
+    };
+    assert!(String::from_utf8_lossy(text).contains("No changes made."));
+    for invalid in [
+        &[
+            "memory",
+            "reset-next-boot",
+            "--root",
+            "/tmp/other",
+            "--apply",
+        ][..],
+        &["memory", "clear-active-swap", "--apply"],
+        &["memory", "reset-next-boot", "--apply", "--apply"],
+    ] {
+        assert_eq!(run(invalid).status.code(), Some(2));
+    }
+    if unsafe { libc::geteuid() } != 0 {
+        let refused = run(&["memory", "reset-next-boot", "--apply"]);
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("Only an administrator"));
+    }
+}

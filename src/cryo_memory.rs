@@ -79,7 +79,7 @@ impl Operation {
         self.apply_in(Path::new("/"), 0)
     }
 
-    fn apply_in(self, root: &Path, uid: u32) -> io::Result<()> {
+    pub(crate) fn apply_in(self, root: &Path, uid: u32) -> io::Result<()> {
         let path = root.join("etc/sysctl.d");
         let dir = open_directory(&path, uid)?;
         if unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
@@ -109,6 +109,20 @@ impl Operation {
             }
         }
         Ok(())
+    }
+}
+
+pub(crate) fn reset_candidate(root: &Path, uid: u32) -> io::Result<bool> {
+    let dir = root.join("etc/sysctl.d");
+    let target = dir.join(NAME);
+    match fs::symlink_metadata(&target) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+        Ok(_) => {
+            open_directory(&dir, uid)?;
+            exact(&target, uid)?;
+            Ok(true)
+        }
     }
 }
 

@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.79`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.80`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -147,6 +147,8 @@ ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不
 
 
 
+要一次撤销本工具箱写入的下次启动内存设置，先运行 `steamos-toolbox-admin memory reset-next-boot` 检查，确认后才以管理员运行 `steamos-toolbox-admin memory reset-next-boot --apply`。它先核验三项，再移除本工具箱的磁盘 Swap 启动链接、留存原样 ZRAM 配置、移除未被编辑的固定 Cryo 参数。不删除 Swap 文件、单元或外部配置，不停用正在使用的 Swap，也不改内核值、重载服务或触发重启。发现陌生内容或不明备份时整组在开始前拒绝；写入阶段各项分别核验，若中途出错会报告已完成部分并停下，修正后可再运行。这不是旧版对所有活动交换区的强制清理。
+
 NTFS 会话挂载用系统 UDisks2 与桌面授权，不需要 sudo。工具箱只允许按唯一 UUID 挂载未配置、未挂载的分区，使用只读、不恢复、禁执行的参数；不支持这些参数时不会改用较宽松的挂载。卸载前复核当前会话记录以及挂载 ID，不接管已有或后来替换的挂载，不强制卸载。只读一致性检查由 UDisks 执行，不等同于 Windows chkdsk 或修复。持久挂载另有明确授权入口：UDisks2 将单个带标记的只读按需挂载条目写入 fstab，事先保留私有备份，不会立即挂载或自动重启。撤销只移除原样条目，不覆盖整份配置；完成后由用户择时重启。草稿命令仍然只生成副本。
 
 Windows 专用图形入口只在挂载的 EFI 分区有可识别 Windows 引导文件，或 UEFI 启动顺序有指向该文件的活动条目时显示。仅发现 NTFS 不算双系统。固件条目可能过期，检测也不证明 Windows 能启动。诊断仍可读取；不会自动挂载未访问的 EFI 分区。可直接运行包内 `clover-settings`，或运行 `steamos-toolbox --clover-settings` 打开独立配置页；图形页可导出带原始备份的超时、默认卷和主题草稿。检测到已可写的 EFI 时，独立页会列出可选挂载点，并提供应用与撤销的预览。必须明确选择挂载点并确认，未确认不写 EFI。
@@ -265,8 +267,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.79
-archive=steamos-toolbox-0.2.0-beta.79-linux-x86_64.tar.gz
+version=0.2.0-beta.80
+archive=steamos-toolbox-0.2.0-beta.80-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```

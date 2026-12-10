@@ -369,7 +369,23 @@ fn conflicts(root: &Path, uid: u32, our: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn apply_at(root: &Path, uid: u32, op: Operation) -> io::Result<()> {
+pub(crate) fn reset_candidate(root: &Path, uid: u32) -> io::Result<bool> {
+    let folder = root.join("etc").join(DROP_DIR);
+    let active = folder.join(DROP_IN);
+    match fs::symlink_metadata(&active) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+        Ok(_) => {
+            owned_dir(&root.join("etc/systemd"), uid)?;
+            owned_dir(&folder, uid)?;
+            profile_kind(&active, uid)?;
+            absent(&folder.join(PARKED))?;
+            Ok(true)
+        }
+    }
+}
+
+pub(crate) fn apply_at(root: &Path, uid: u32, op: Operation) -> io::Result<()> {
     let sys = root.join("etc/systemd");
     owned_dir(&sys, uid)?;
     let folder = root.join("etc").join(DROP_DIR);
