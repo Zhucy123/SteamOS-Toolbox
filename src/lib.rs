@@ -2,6 +2,7 @@ pub mod actions;
 pub mod advanced;
 pub mod cache;
 pub mod catalog;
+pub mod clover;
 pub mod flatpak;
 pub mod gaming;
 pub mod maintenance;

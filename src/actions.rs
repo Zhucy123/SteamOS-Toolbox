@@ -1,4 +1,5 @@
 use crate::{
+    clover,
     flatpak::{self, Scope},
     gaming,
     maintenance::ShaderTarget,
@@ -19,6 +20,7 @@ pub enum Action {
     ZramDraft(zram::Profile),
     NtfsDraft(ntfs::Selection),
     NtfsRollback(ntfs::Rollback),
+    Clover(clover::Request),
 }
 
 impl Action {
@@ -50,6 +52,12 @@ impl Action {
                 ntfs::Rollback::parse(target).map(Self::NtfsRollback)
             }
             "ntfs-draft" | "ntfs-rollback" => Err("NTFS drafting only works on user-owned copies."),
+            "clover-backup" | "clover-rehearse" if matches!(scope, Scope::User) => {
+                clover::Request::parse(op, target).map(Self::Clover)
+            }
+            "clover-backup" | "clover-rehearse" => {
+                Err("Clover rehearsal does not write boot state or support --system.")
+            }
             "shader-backup" | "shader-restore" => {
                 ShaderTarget::parse(target).map(|t| Self::ShaderMove(t, op == "shader-restore"))
             }
@@ -75,6 +83,7 @@ impl Action {
         };
         let detail = match (self, en) {
             (Self::Gaming(request), _) => request.describe(en),
+            (Self::Clover(request), _) => request.describe(en),
             (Self::NtfsDraft(selection), true) => format!(
                 "Validate the unmounted NTFS UUID and export a private backup and candidate of fstab under your home. Do not mount or modify the system.\n\n{}",
                 selection.preview_line()
@@ -176,6 +185,12 @@ impl Action {
             }
             Self::ProtonRemove(tag) => proton::remove(tag).map_err(|e| e.to_string()),
             Self::Gaming(request) => return request.execute(),
+            Self::Clover(request) => {
+                return request
+                    .execute()
+                    .map(|p| Some(p.display().to_string()))
+                    .map_err(|e| e.to_string());
+            }
             Self::NtfsDraft(selection) => {
                 return selection
                     .export()

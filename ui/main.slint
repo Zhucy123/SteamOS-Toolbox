@@ -213,6 +213,24 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(13, false, ntfs-input.text); }
             }
         }
+        if !root.about && root.page == 4 : HorizontalLayout {
+            spacing: 8px;
+            clover-input := LineEdit {
+                horizontal-stretch: 1;
+                enabled: !root.busy && !root.confirming;
+                placeholder-text: root.english ? "/esp or clover- backup folder name" : "/esp 或 clover- 备份目录名";
+            }
+            Button {
+                text: root.english ? "Clover backup" : "Clover 备份";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(14, false, clover-input.text); }
+            }
+            Button {
+                text: root.english ? "Rehearse restore" : "恢复演练";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(15, false, clover-input.text); }
+            }
+        }
         if !root.about && (root.page == 3 || root.page == 4 || root.page == 5) : VerticalLayout {
             spacing: 7px;
             if root.notice-en != "" : TextEdit {

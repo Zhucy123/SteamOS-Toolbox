@@ -1,10 +1,10 @@
 # SteamOS Toolbox
 
-SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.4 是整合测试版，不是旧版的完整替代。** 原 Python 仓库不受影响。
+SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.5 是整合测试版，不是旧版的完整替代。** 原 Python 仓库不受影响。
 
 ## 启动
 
-解压 Ubuntu 22.04 构建的 Linux x86_64 压缩包。在 Steam Deck 桌面模式双击 `steamdeck-toolbox`，或在解压目录的终端运行 `./steamdeck-toolbox`。无需安装 Python、Rust、GTK 或 VTE；图形版仍需系统提供兼容的窗口、字体和基础运行库。缺少 Flatpak 时只有 Flatpak 管理不可用。
+解压 Ubuntu 22.04 构建的 Linux x86_64 压缩包。在 Steam Deck 桌面模式双击 `steamdeck-toolbox`，或在解压目录的终端运行 `./steamdeck-toolbox`。无需安装 Python、Rust、GTK 或 VTE；图形版仍需系统提供兼容的窗口、字体和基础运行库。缺少 Flatpak 时，依赖它的软件管理与客户端启动不可用，其余功能仍可使用。
 
 ## 当前可用
 
@@ -13,7 +13,7 @@ SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.4 是整�
 - **GE-Proton**：原生 Steam 最新版或指定标签；从官方 GitHub 下载、验证上游 SHA-512 并暂存解包，不覆盖已有版本。仅卸载由本工具安装的版本。暂不支持 Flatpak Steam 的 GE 安装。
 - **着色器缓存**：退出 Steam 后可把某个 App ID 的缓存移出并恢复；已重新生成的缓存不会被覆盖。不触碰 Proton 前缀或存档。备份位于同一库的 `steamapps/.steamos-toolbox-shader-backups`，不会释放磁盘空间。
 - **游戏平台与 Decky**：为当前用户安装或打开 Heroic（Epic）、Lutris（Ubisoft/Battle.net）；Decky 显示常见安装文件与插件元数据，提供上游指南，不负责提权安装。
-- **高级检查**：UEFI、EFI 变量可见性、NTFS 挂载和 fstab 条目、Swap、ZRAM；可预览和导出 ZRAM 草稿。NTFS 可按 UUID 生成私有 fstab 备份、只读挂载候选和回滚副本。不执行系统写入、挂载或修盘。
+- **高级检查**：UEFI、EFI 变量可见性、NTFS 挂载和 fstab 条目、Swap、ZRAM；可预览和导出 ZRAM 草稿。NTFS 可按 UUID 生成私有 fstab 备份、只读挂载候选和回滚副本。不执行系统写入、挂载或修盘。从已挂载标准 VFAT 路径只读识别 Clover，并备份和校验两个关键文件、演练恢复。
 - **设置**：中英文、深浅色记忆。应用不以 root 运行。每项更改都要先预览再确认。
 
 旧版功能的迁移状态见 [FEATURES.md](FEATURES.md)。建议在备用 Steam Deck 或测试用户上按 [TEST-PLAN.md](TEST-PLAN.md) 验收。
@@ -35,6 +35,8 @@ SteamOS 桌面模式下运行的 Rust + Slint 工具箱。**0.2.0-beta.4 是整�
 ./steamdeck-toolbox --action zram-export balanced
 ./steamdeck-toolbox --action ntfs-draft 0123456789ABCDEF
 ./steamdeck-toolbox --action ntfs-rollback ntfs-EXAMPLE
+./steamdeck-toolbox --action clover-backup /esp
+./steamdeck-toolbox --action clover-rehearse clover-EXAMPLE
 ./steamdeck-toolbox --action shader-backup 'APPID@/absolute/path/to/steamapps'
 ```
 
@@ -43,6 +45,8 @@ Flatpak 操作可用 `--user` 或 `--system` 指定范围。GE-Proton 在下载�
 ZRAM 草稿导出到当前用户的 `~/.steamos-toolbox-drafts`，不会覆盖同名文件，也不会写入 `/etc` 或启动/关闭 Swap。如不要草稿，删除该文件即可。格式沿用 [zram-generator 配置手册](https://github.com/systemd/zram-generator/blob/main/man/zram-generator.conf.md)。
 
 NTFS 草稿使用 `lsblk` 只读识别分区（缺少时不影响其他功能），拒绝已挂载、重复 UUID 和已在 fstab 登记的目标。导出包含 fstab 私有副本，可能包含设备路径或挂载参数，不要公开分享。不会启动挂载或写入 `/etc`。参考 [Linux NTFS3 文档](https://docs.kernel.org/filesystems/ntfs3.html) 与 [systemd.mount](https://www.freedesktop.org/software/systemd/man/latest/systemd.mount.html)。
+
+Clover 仅备份 `config.plist` 和 `CLOVERX64.efi`，只复制到私有用户目录。恢复演练在另一个目录重建并校验两个文件，不是完整 EFI 备份，不覆盖引导文件或改 EFI 启动顺序。参考 [Steam Deck Clover 上游项目](https://github.com/ryanrudolfoba/SteamDeck-Clover-dualboot)。
 
 ## 开发
 

@@ -222,3 +222,72 @@ printf '%s\n' '{"blockdevices":[{"name":"sdb1","type":"part","fstype":"ntfs","uu
     );
     assert!(!home.path().join(".steamos-toolbox-drafts").exists());
 }
+
+#[test]
+fn clover_rehearses_only_verified_private_files() {
+    use sha2::{Digest, Sha512};
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join(".steamos-toolbox-drafts");
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let b = root.join("clover-fixture");
+    fs::DirBuilder::new().mode(0o700).create(&b).unwrap();
+    let fixtures = [b"demo loader".as_slice(), b"<plist/>".as_slice()];
+    fs::write(b.join("CLOVERX64.efi"), fixtures[0]).unwrap();
+    fs::write(b.join("config.plist"), fixtures[1]).unwrap();
+    fs::write(
+        b.join("checks.json"),
+        serde_json::json!({"files":fixtures.map(|x| format!("{:x}",Sha512::digest(x)))})
+            .to_string(),
+    )
+    .unwrap();
+    fs::set_permissions(&b, fs::Permissions::from_mode(0o700)).unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamdeck-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .output()
+            .unwrap()
+    };
+    assert!(
+        invoke(&["--action", "clover-backup", "/esp"])
+            .status
+            .success()
+    );
+    assert!(
+        !invoke(&["--action", "clover-backup", "/tmp/elsewhere", "--apply"])
+            .status
+            .success()
+    );
+    let r = invoke(&["--action", "clover-rehearse", "clover-fixture", "--apply"]);
+    if unsafe { libc::geteuid() } == 0 {
+        assert!(!r.status.success());
+        return;
+    }
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let recovered = fs::read_dir(root)
+        .unwrap()
+        .map(|x| x.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("clover-rehearsal-")
+        })
+        .unwrap();
+    assert_eq!(
+        fs::read(recovered.join("CLOVERX64.efi")).unwrap(),
+        fixtures[0]
+    );
+    assert_eq!(
+        fs::read(recovered.join("config.plist")).unwrap(),
+        fixtures[1]
+    );
+    fs::write(b.join("config.plist"), "edited").unwrap();
+    assert!(
+        !invoke(&["--action", "clover-rehearse", "clover-fixture", "--apply"])
+            .status
+            .success()
+    );
+}

@@ -1,7 +1,8 @@
 use std::sync::atomic::AtomicBool;
 use std::{env, fmt::Write as _, process::ExitCode};
 use steamdeck_toolbox::{
-    actions::Action, advanced, cache, catalog, flatpak, gaming, ntfs, proton, size, system, zram,
+    actions::Action, advanced, cache, catalog, clover, flatpak, gaming, ntfs, proton, size, system,
+    zram,
 };
 
 #[derive(Clone, Copy)]
@@ -162,6 +163,33 @@ fn report(view: View) -> Report {
         }
         View::Advanced => {
             let status = advanced::inspect();
+            match clover::inspect() {
+                Ok(paths) if paths.is_empty() => out.line(
+                    "常见位置没有已挂载的 VFAT 引导分区。",
+                    "No VFAT volume is mounted at a standard EFI path.",
+                ),
+                Ok(paths) => {
+                    for p in paths {
+                        let (zh, en) = match (p.readable, p.loader, p.config) {
+                            (true, true, true) => {
+                                ("找到两个 Clover 文件", "Both Clover files found")
+                            }
+                            (true, _, _) => {
+                                ("Clover 文件不齐全", "One or more Clover files missing")
+                            }
+                            _ => (
+                                "Clover 目录不存在或不可读",
+                                "Clover directory absent or unreadable",
+                            ),
+                        };
+                        out.line(format!("{} · {zh}", p.mount), format!("{} · {en}", p.mount));
+                    }
+                }
+                Err(_) => out.line(
+                    "无法读取 EFI 挂载诊断。",
+                    "EFI mount diagnostics unavailable.",
+                ),
+            }
             match ntfs::discover() {
                 Ok(volumes) if volumes.is_empty() => out.line(
                     "未找到可识别的 NTFS 分区。",
@@ -421,6 +449,8 @@ fn gui() -> Result<(), slint::PlatformError> {
             11 => "zram-export",
             12 => "ntfs-draft",
             13 => "ntfs-rollback",
+            14 => "clover-backup",
+            15 => "clover-rehearse",
             _ => return,
         };
         let scope = if system {
@@ -562,7 +592,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming [--en]\n--action flathub|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming [--en]\n--action flathub|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback|clover-backup|clover-rehearse [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--action") => return action_cli(&args[1..]),
