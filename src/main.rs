@@ -644,6 +644,21 @@ fn clover_target_available(
 }
 
 #[cfg(feature = "gui")]
+fn apply_theme(app: &Toolbox, theme: steamdeck_toolbox::preferences::Theme) {
+    let style = theme.style();
+    let color =
+        |rgb: u32| slint::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+    app.set_theme_colors(ThemeColors {
+        background: color(style.background),
+        title: color(style.title),
+        muted: color(style.muted),
+        accent: color(style.accent),
+        dark_controls: style.dark_controls,
+        large_type: style.large_type,
+    });
+}
+
+#[cfg(feature = "gui")]
 fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
     use slint::ComponentHandle;
     let app = Toolbox::new()?;
@@ -673,15 +688,33 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
                 .iter()
                 .any(|alias| alias.to_lowercase().contains(&query))
     });
+    use steamdeck_toolbox::preferences::{self, Preferences, Theme};
+    let labels = |english: bool| {
+        slint::ModelRc::new(slint::VecModel::from(
+            Theme::all()
+                .map(|theme| {
+                    let style = theme.style();
+                    slint::SharedString::from(if english {
+                        style.label_en
+                    } else {
+                        style.label_zh
+                    })
+                })
+                .collect::<Vec<_>>(),
+        ))
+    };
+    app.set_themes_en(labels(true));
+    app.set_themes_zh(labels(false));
     app.set_english(prefs.english);
-    app.set_light(prefs.light);
-    app.on_save_preferences(|english, light| {
-        if let Err(e) =
-            steamdeck_toolbox::preferences::write(steamdeck_toolbox::preferences::Preferences {
-                english,
-                light,
-            })
-        {
+    app.set_theme_index(prefs.theme.index());
+    apply_theme(&app, prefs.theme);
+    let weak_theme = app.as_weak();
+    app.on_save_preferences(move |english, index| {
+        let (Some(app), Some(theme)) = (weak_theme.upgrade(), Theme::from_index(index)) else {
+            return;
+        };
+        apply_theme(&app, theme);
+        if let Err(e) = preferences::write(Preferences { english, theme }) {
             eprintln!("Could not save preferences: {e}");
         }
     });

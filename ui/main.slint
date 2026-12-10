@@ -1,5 +1,14 @@
 import "./fonts/ToolboxUISc-Regular.ttf";
-import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
+import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, Palette, ScrollView, TextEdit } from "std-widgets.slint";
+
+export struct ThemeColors {
+    background: color,
+    title: color,
+    muted: color,
+    accent: color,
+    dark-controls: bool,
+    large-type: bool,
+}
 
 export struct CatalogRow {
     id: string,
@@ -15,7 +24,11 @@ export component Toolbox inherits Window {
     preferred-height: 610px;
     min-width: 630px;
     min-height: 470px;
-    background: root.light ? #eef3f7 : #101720;
+    background: root.theme-colors.background;
+    default-font-size: root.theme-colors.large-type ? 16px : 13px;
+    changed theme-colors => {
+        Palette.color-scheme = root.theme-colors.dark-controls ? ColorScheme.dark : ColorScheme.light;
+    }
 
     in property <bool> clover-only;
     in property <[string]> clover-mounts;
@@ -25,8 +38,11 @@ export component Toolbox inherits Window {
     in property <bool> calibrate-triggers;
     in-out property <bool> windows-detected;
     in-out property <bool> english: false;
-    in-out property <bool> light: false;
-    callback save-preferences(bool, bool);
+    in property <ThemeColors> theme-colors;
+    in property <[string]> themes-zh;
+    in property <[string]> themes-en;
+    in-out property <int> theme-index;
+    callback save-preferences(bool, int);
     property <bool> about: false;
     in-out property <int> page: 0;
     in-out property <bool> busy: false;
@@ -65,23 +81,35 @@ export component Toolbox inherits Window {
             VerticalLayout {
                 horizontal-stretch: 1;
                 spacing: 3px;
-                Text { text: "SteamOS Toolbox"; color: root.light ? #142741 : #f5f8ff; font-size: 28px; font-weight: 700; }
+                Text { text: "SteamOS Toolbox"; color: root.theme-colors.title; font-size: root.theme-colors.large-type ? 32px : 28px; font-weight: 700; }
                 Text {
                     text: root.english ? "Desktop mode • Changes require confirmation" : "桌面模式 · 改动前会确认";
-                    color: root.light ? #264965 : #a0b9cc; font-size: 14px;
+                    color: root.theme-colors.muted; font-size: root.theme-colors.large-type ? 18px : 14px;
                 }
             }
             Button {
                 text: root.about ? (root.english ? "Back" : "返回") : (root.english ? "About" : "关于");
                 clicked => { root.about = !root.about; }
             }
-            Button {
-                text: root.light ? (root.english ? "Dark" : "深色") : (root.english ? "Light" : "浅色");
-                clicked => { root.light = !root.light; root.save-preferences(root.english, root.light); }
+            if root.english : ComboBox {
+                width: 195px;
+                horizontal-stretch: 0;
+                accessible-label: "Appearance";
+                model: root.themes-en;
+                current-index: root.theme-index;
+                selected(_) => { root.theme-index = self.current-index; root.save-preferences(true, root.theme-index); }
+            }
+            if !root.english : ComboBox {
+                width: 195px;
+                horizontal-stretch: 0;
+                accessible-label: "主题";
+                model: root.themes-zh;
+                current-index: root.theme-index;
+                selected(_) => { root.theme-index = self.current-index; root.save-preferences(false, root.theme-index); }
             }
             Button {
                 text: root.english ? "简体中文" : "English";
-                clicked => { root.english = !root.english; root.save-preferences(root.english, root.light); }
+                clicked => { root.english = !root.english; root.save-preferences(root.english, root.theme-index); }
             }
         }
         if !root.about && !root.clover-only : HorizontalLayout {
@@ -140,12 +168,13 @@ export component Toolbox inherits Window {
                   : root.page == 7 ? (root.english ? "CLOVER SETTINGS" : "Clover 引导设置")
                   : root.page == 8 ? (root.english ? "DEVICE & HOSTS TOOLS" : "设备与 Hosts 工具")
                   : (root.english ? "GAME PLATFORMS & DECKY" : "游戏平台与 DECKY"));
-            color: root.light ? #095d5b : #73d9d2;
-            font-size: 15px;
+            color: root.theme-colors.accent;
+            font-size: root.theme-colors.large-type ? 18px : 15px;
             font-weight: 700;
         }
         if !root.about : TextEdit {
             vertical-stretch: 1;
+            font-size: root.theme-colors.large-type ? 18px : 14px;
             read-only: true;
             wrap: word-wrap;
             text: root.english ? root.summary-en : root.summary-zh;
@@ -277,13 +306,13 @@ export component Toolbox inherits Window {
                 }
                 if !installed-known && !root.busy : Text {
                     text: root.english ? "Installed status unavailable in this scope." : "无法读取此范围的已安装状态。";
-                    color: root.light ? #264965 : #a0b9cc;
+                    color: root.theme-colors.muted;
                 }
                 if show-online && root.online-state != 2 : Text {
                     text: root.online-state == 1 ? (root.english ? "Reading Flathub…" : "正在查询 Flathub…")
                         : root.online-state == 3 ? (root.english ? "No stable matches on Flathub." : "Flathub 未找到匹配的稳定版。")
                         : (root.english ? "Search failed. Check Flathub, network and query." : "搜索失败：请检查 Flathub、网络和搜索词。");
-                    color: root.light ? #264965 : #a0b9cc;
+                    color: root.theme-colors.muted;
                 }
                 scroll := ScrollView {
                     height: 105px;
@@ -296,7 +325,7 @@ export component Toolbox inherits Window {
                             if show-online && root.online-state == 2 && (!hide-installed.checked || !result.installed) : HorizontalLayout {
                                 Text {
                                     text: result.name-en + " (" + result.id + ")" + (result.installed ? (root.english ? " · installed" : " · 已安装") : "");
-                                    color: root.light ? #264965 : #a0b9cc;
+                                    color: root.theme-colors.muted;
                                     overflow: elide;
                                     horizontal-stretch: 1;
                                 }
@@ -612,6 +641,7 @@ export component Toolbox inherits Window {
                 read-only: true;
                 wrap: word-wrap;
                 height: 76px;
+                font-size: root.theme-colors.large-type ? 17px : 14px;
                 text: root.english ? root.notice-en : root.notice-zh;
             }
             if root.confirming || root.cancellable : HorizontalLayout {
@@ -638,8 +668,8 @@ export component Toolbox inherits Window {
         }
         Text {
             text: root.english ? "The Toolbox runs without sudo. Review the target before applying changes." : "工具箱不以管理员身份运行。确认前请核对目标。";
-            color: root.light ? #264965 : #a0b9cc;
-            font-size: 13px;
+            color: root.theme-colors.muted;
+            font-size: root.theme-colors.large-type ? 16px : 13px;
         }
     }
 }

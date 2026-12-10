@@ -103,6 +103,95 @@ for screenshot in "$output"/*.xwd; do
   rm -- "$screenshot"
 done
 
+# Change appearance through the real desktop picker, compare rendered window pixels,
+# then relaunch and switch language without losing the selected theme.
+xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" bash -ceu '
+    app=""
+    capture="$1/theme-pixel.xwd"
+    settings="$XDG_CONFIG_HOME/steamos-toolbox/preferences"
+    stop() {
+      if [[ -n "$app" ]]; then
+        kill "$app" 2>/dev/null || true
+        wait "$app" 2>/dev/null || true
+        app=""
+      fi
+    }
+    trap stop EXIT
+    start() {
+      ./steamos-toolbox >> "$1/theme-x11.log" 2>&1 &
+      app=$!
+      window=$(timeout 15s xdotool search --sync --onlyvisible --name "^SteamOS Toolbox$" | head -n 1)
+      width=$(xdotool getwindowgeometry --shell "$window" | sed -n "s/^WIDTH=//p")
+      [[ "$width" -ge 630 ]]
+      xdotool windowfocus --sync "$window"
+    }
+    saved() {
+      for _ in {1..40}; do
+        grep -Fxq "appearance=$1" "$settings" && return
+        kill -0 "$app"
+        sleep 0.1
+      done
+      cat "$settings" >&2
+      echo "Theme $1 was not saved." >&2
+      return 1
+    }
+    pixel() {
+      for _ in {1..40}; do
+        xwd -silent -id "$window" -out "$capture"
+        actual=$(convert "$capture" -crop 1x1+6+6 +repage -depth 8 -format "%[hex:p{0,0}]" info:)
+        [[ "${actual,,}" == "$1" ]] && return
+        kill -0 "$app"
+        sleep 0.1
+      done
+      echo "Expected theme color $1; measured $actual." >&2
+      return 1
+    }
+    printf "language=zh\nappearance=dark\n" > "$settings"
+    start "$1"
+    pixel 101720
+    xdotool mousemove --window "$window" "$((width - 165))" 51 click 1
+    sleep 0.2
+    while read -r id color; do
+      xdotool key --clearmodifiers Down
+      saved "$id"
+      pixel "$color"
+    done <<THEMES
+light eef3f7
+bru fffbe6
+cyber 110a1d
+mat fff7ff
+hc 000000
+neon 08131b
+lea 2a1a12
+comic faf4db
+holo 081722
+dock 102837
+settings f1f2f9
+metro 132a23
+THEMES
+    xdotool key Return
+    stop
+    start "$1"
+    saved metro
+    pixel 132a23
+    xdotool mousemove --window "$window" "$((width - 55))" 51 click 1
+    for _ in {1..40}; do
+      grep -Fxq "language=en" "$settings" && break
+      sleep 0.1
+    done
+    grep -Fxq "language=en" "$settings"
+    saved metro
+    pixel 132a23
+    # After switching languages the picker must still be positioned on metro.
+    xdotool mousemove --window "$window" "$((width - 165))" 51 click 1
+    sleep 0.2
+    xdotool key --clearmodifiers Up Return
+    saved settings
+    pixel f1f2f9
+    stop
+    rm -- "$capture"
+  ' bash "$output"
+
 # Prefer the native Wayland backend, with no DISPLAY from which to fall back to X11.
 export WAYLAND_DISPLAY=toolbox-smoke
 printf 'language=zh\nappearance=dark\n' > "$XDG_CONFIG_HOME/steamos-toolbox/preferences"

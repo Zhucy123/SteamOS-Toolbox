@@ -28,7 +28,14 @@ fn rename_with(from: &Path, to: &Path, flags: libc::c_uint) -> io::Result<()> {
 }
 
 pub(crate) fn require_steam_closed() -> io::Result<()> {
-    for entry in fs::read_dir("/proc")? {
+    reject_running_steam(Path::new("/proc"), |path| fs::read_to_string(path))
+}
+
+fn reject_running_steam(
+    proc: &Path,
+    read_comm: impl Fn(&Path) -> io::Result<String>,
+) -> io::Result<()> {
+    for entry in fs::read_dir(proc)? {
         let entry = entry?;
         if !entry
             .file_name()
@@ -38,9 +45,15 @@ pub(crate) fn require_steam_closed() -> io::Result<()> {
         {
             continue;
         }
-        let name = match fs::read_to_string(entry.path().join("comm")) {
+        let name = match read_comm(&entry.path().join("comm")) {
             Ok(name) => name,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            // A process may exit after readdir: procfs returns ENOENT if the
+            // name disappeared, or ESRCH if the inode remains but its PID is gone.
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) =>
+            {
+                continue;
+            }
             Err(e) => return Err(e),
         };
         let name = name.trim();
@@ -56,4 +69,33 @@ pub(crate) fn require_steam_closed() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_exited_processes_are_ignored() {
+        let proc = tempfile::tempdir().unwrap();
+        fs::create_dir(proc.path().join("123")).unwrap();
+        for errno in [libc::ENOENT, libc::ESRCH] {
+            assert!(
+                reject_running_steam(proc.path(), |_| Err(io::Error::from_raw_os_error(errno)))
+                    .is_ok()
+            );
+        }
+        assert_eq!(
+            reject_running_steam(proc.path(), |_| Err(io::Error::from_raw_os_error(
+                libc::EACCES
+            )))
+            .unwrap_err()
+            .raw_os_error(),
+            Some(libc::EACCES)
+        );
+        for name in ["steam", "steamwebhelper", "pressure-vessel", "wineserver64"] {
+            assert!(reject_running_steam(proc.path(), |_| Ok(name.to_owned())).is_err());
+        }
+        assert!(reject_running_steam(proc.path(), |_| Ok("cargo".to_owned())).is_ok());
+    }
 }
