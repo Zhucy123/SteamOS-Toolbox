@@ -1,4 +1,4 @@
-//! Bounded, read-only file snapshots of EFI/CLOVER or a mounted ESP.
+//! Bounded, read-only snapshots of EFI or explicitly selected user data.
 use super::{KEY_FILES, child, drafts, file, private};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
@@ -31,6 +31,7 @@ const ESP_MANIFEST: &str = "esp-files-v1.json";
 enum Scope {
     Clover,
     Esp,
+    Decky { uid: u32 },
 }
 
 impl Scope {
@@ -38,12 +39,14 @@ impl Scope {
         match self {
             Self::Clover => PAYLOAD,
             Self::Esp => ESP_PAYLOAD,
+            Self::Decky { .. } => "DeckyState",
         }
     }
     fn manifest(self) -> &'static str {
         match self {
             Self::Clover => MANIFEST,
             Self::Esp => ESP_MANIFEST,
+            Self::Decky { .. } => "decky-state-v1.json",
         }
     }
 }
@@ -112,7 +115,7 @@ pub(super) fn named_dir(dir: &File, name: &str) -> io::Result<File> {
 }
 
 fn invalid() -> io::Error {
-    io::Error::other("Unsafe, oversized, changed, or invalid Clover snapshot.")
+    io::Error::other("Unsafe, oversized, changed, or invalid file snapshot.")
 }
 
 pub(super) fn confirm_vfat(dir: &File) -> io::Result<()> {
@@ -139,6 +142,7 @@ fn valid_name(name: &str) -> bool {
 
 #[derive(Default)]
 struct Walk {
+    decky_owner: Option<u32>,
     entries: Vec<Entry>,
     bytes: u64,
 }
@@ -159,6 +163,12 @@ impl Walk {
         for item in fs::read_dir(fd_path(source))? {
             let item = item?;
             let name = item.file_name().into_string().map_err(|_| invalid())?;
+            if self.decky_owner.is_some()
+                && depth == 0
+                && !matches!(name.as_str(), "settings" | "data")
+            {
+                continue;
+            }
             if names.len() + self.entries.len() >= MAX_ENTRIES
                 || !valid_name(&name)
                 || !folded.insert(name.to_uppercase())
@@ -179,6 +189,17 @@ impl Walk {
             }
             let mut opened = open_child(source, OsStr::new(&name))?;
             let meta = opened.metadata()?;
+            if let Some(uid) = self.decky_owner {
+                if meta.uid() != uid
+                    || meta.mode() & 0o022 != 0
+                    || (meta.is_file() && meta.nlink() != 1)
+                    || (depth == 0 && !meta.is_dir())
+                {
+                    return Err(io::Error::other(
+                        "Decky state must be owned by the current user and contain no writable-by-others, linked, or special entries.",
+                    ));
+                }
+            }
             let relative = format!("{prefix}{name}");
             let output = target.map(|t| t.join(&name));
             if meta.is_dir() {
@@ -267,9 +288,30 @@ impl Walk {
 }
 
 fn walk(source: &File, output: Option<&Path>, scope: Scope) -> io::Result<Vec<Entry>> {
-    let mut walk = Walk::default();
+    let mut walk = Walk {
+        decky_owner: if let Scope::Decky { uid } = scope {
+            Some(uid)
+        } else {
+            None
+        },
+        ..Default::default()
+    };
+    if walk.decky_owner.is_some_and(|uid| {
+        source
+            .metadata()
+            .map(|m| m.uid() != uid || m.mode() & 0o022 != 0)
+            .unwrap_or(true)
+    }) {
+        return Err(invalid());
+    }
     walk.scan(source, output, "", 0)?;
     match scope {
+        Scope::Decky { .. } if walk.entries.is_empty() => {
+            return Err(io::Error::other(
+                "No standard Decky settings or runtime data directory found.",
+            ));
+        }
+        Scope::Decky { .. } => {}
         Scope::Clover => {
             for (name, limit) in KEY_FILES {
                 if !walk.entries.iter().any(|e| {
@@ -432,6 +474,27 @@ fn expected(dir: &File, scope: Scope) -> io::Result<Vec<Entry>> {
 
 pub(super) fn rehearse(folder: &Path, home: &Path, uid: u32) -> io::Result<PathBuf> {
     copy_verified(folder, home, uid, Scope::Clover, "clover-rehearsal-")
+}
+
+pub(super) fn decky_backup(home: &Path, uid: u32) -> io::Result<PathBuf> {
+    private(home, uid, 0o022)?;
+    let pinned = open_dir(home)?;
+    let source = open_child(&pinned, OsStr::new("homebrew"))?;
+    if !source.metadata()?.is_dir() {
+        return Err(invalid());
+    }
+    save(&source, home, uid, Scope::Decky { uid }, "decky-state-")
+}
+
+pub(super) fn decky_rehearse(id: &str, home: &Path, uid: u32) -> io::Result<PathBuf> {
+    let backup = drafts(home, uid)?.join(id);
+    copy_verified(
+        &backup,
+        home,
+        uid,
+        Scope::Decky { uid },
+        "decky-state-rehearsal-",
+    )
 }
 
 pub(super) fn esp_rehearse(folder: &Path, home: &Path, uid: u32) -> io::Result<PathBuf> {

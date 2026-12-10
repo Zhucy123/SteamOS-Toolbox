@@ -554,6 +554,28 @@ impl Request {
     }
 }
 
+/// Stash Decky settings and runtime data only, never loaders, services or plugins.
+pub fn decky_state_snapshot(receipt: Option<&str>) -> io::Result<PathBuf> {
+    let (home, uid) = input_home()?;
+    match receipt {
+        None => snapshot::decky_backup(&home, uid),
+        Some(id) => {
+            if !valid_decky_state_id(id) {
+                return Err(io::Error::other(
+                    "Use the exact decky-state-ID directory name.",
+                ));
+            }
+            snapshot::decky_rehearse(id, &home, uid)
+        }
+    }
+}
+
+pub fn valid_decky_state_id(id: &str) -> bool {
+    id.strip_prefix("decky-state-").is_some_and(|tail| {
+        (5..=24).contains(&tail.len()) && tail.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

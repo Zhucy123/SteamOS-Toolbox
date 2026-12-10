@@ -9,7 +9,7 @@ relative=${bin#"$workspace"/}
 [[ "$relative" =~ ^target/debug/(deps|build/steamdeck-toolbox/[a-f0-9]+/out)/steamdeck_toolbox-[a-f0-9]+$ && -f "$bin" && -x "$bin" ]]
 work=$(mktemp -d "$RUNNER_TEMP/toolbox-esp-capture.XXXXXXXX")
 loop=''
-trap 'if [[ "$loop" =~ ^/dev/loop[0-9]+$ ]]; then sudo losetup -d -- "$loop"; fi; rm -rf -- "$work"' EXIT
+trap 'if [[ "$loop" =~ ^/dev/loop[0-9]+$ ]]; then sudo losetup -d "$loop"; fi; rm -rf -- "$work"' EXIT
 mkdir -m 700 "$work/home"
 image="$work/source.img"
 mkfs.vfat -C -F 32 -i 13572468 "$image" 65536 >/dev/null
