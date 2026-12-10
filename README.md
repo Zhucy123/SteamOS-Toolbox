@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.10`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.11`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 ## 运行
 
@@ -19,7 +19,7 @@
 | Steam 游戏库 | 识别内置存储、已挂载移动存储和 Steam 配置中的库；按 App ID 备份或恢复着色器缓存，不触碰 Proton 前缀或游戏存档 |
 | Flatpak | 分用户和系统范围列出、安装、卸载和更新；切换镜像或恢复官方 Flathub，保留签名校验 |
 | 兼容层 | 从上游安装、校验和管理原生 Steam 的 GE-Proton，不覆盖已有版本 |
-| 游戏与插件 | 安装或打开 Heroic/Lutris；查看 Decky 安装与插件，从官方稳定目录或可信本地 ZIP 管理普通插件 |
+| 游戏与插件 | 安装或打开 Heroic/Lutris；有可用 Wine 时从官方安装 Ubisoft Connect 并管理独立前缀；查看 Decky 安装与插件，从官方稳定目录或可信本地 ZIP 管理普通插件 |
 | 高级维护 | 只读诊断 UEFI、NTFS、Swap 和 ZRAM；导出 ZRAM 草稿；在私有目录演练 NTFS 配置和 Clover 关键文件备份/恢复 |
 | 界面 | 中英文、深浅色、偏好记忆 |
 
@@ -51,11 +51,15 @@
 ./steamos-toolbox --action decky-store-install 'ID@VERSION#FOLDER'
 ./steamos-toolbox --action decky-service-install
 ./steamos-toolbox --action decky-service-remove
+./steamos-toolbox --action ubisoft-install
+./steamos-toolbox --action ubisoft-remove
 ```
 
 Flatpak 操作默认当前用户，可显式传 `--user` 或 `--system`。退回流程必须先确认目标和影响；应用不会以 root 身份启动。高级草稿放在 `~/.steamos-toolbox-drafts`，不改 `/etc`、活动 Swap、EFI 或 NVRAM。NTFS 私有备份可能包含机器的挂载参数，请勿公开分享。
 
 Decky 本地管理仅支持已有、当前用户可维护的标准安装。安装/更新需要可信上游 ZIP 与单独核对的 SHA-256；官方商店入口按 ID 和确切版本解析下载，只接受上游标准 CDN 和目录 SHA-256，不支持任意下载地址。可在原生 Steam 的 x86_64 SteamOS 安装或卸载单独的非 root Decky 用户服务；不覆盖既有官方服务，不支持 root 插件或 ZIP 之外的二进制。安装会为当前用户启用 Steam CEF 本地调试，需重启 Steam；卸载只撤销本工具箱创建且未被改动的标记，并保留插件与设置。用户服务暂不使用 Decky 内置更新器。退出 Decky 后才允许操作；更新与卸载都会保留插件目录备份，不删除设置。恢复可交换同一插件的两份版本；已有备份时不再覆盖，请先自行归档旧副本。
+
+Ubisoft Connect 走 [Ubisoft 官网](https://www.ubisoft.com/en-us/ubisoft-connect) 的 PC 下载源，需要可用的 Wine 与桌面会话。验证 HTTPS 来源及 Windows 可执行文件格式，记录实际下载的 SHA-256（Ubisoft 未在下载页提供独立哈希）。独立前缀只隔离配置，不是进程沙盒。卸载会移出并保留整个前缀，恢复不会覆盖已有安装。它不会自动注册账号、安装游戏或使用旧版的预制前缀。
 
 ## 开发与验证
 

@@ -3,7 +3,7 @@ use crate::{
     flatpak::{self, Scope},
     gaming,
     maintenance::ShaderTarget,
-    ntfs, proton, zram,
+    ntfs, proton, ubisoft, zram,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -25,6 +25,7 @@ pub enum Action {
     Decky(decky::Request),
     DeckyStore(decky_store::Request),
     DeckyService(decky_service::Operation),
+    Ubisoft(ubisoft::Operation),
 }
 
 impl Action {
@@ -97,6 +98,14 @@ impl Action {
             | "decky-service-stop" => {
                 Err("This Decky service action has no target and uses the current user only.")
             }
+            "ubisoft-install" | "ubisoft-launch" | "ubisoft-remove" | "ubisoft-restore"
+                if matches!(scope, Scope::User) && target.is_empty() =>
+            {
+                ubisoft::Operation::parse(op).map(Self::Ubisoft)
+            }
+            "ubisoft-install" | "ubisoft-launch" | "ubisoft-remove" | "ubisoft-restore" => {
+                Err("This Ubisoft action uses the current user and takes no target.")
+            }
             "shader-backup" | "shader-restore" => {
                 ShaderTarget::parse(target).map(|t| Self::ShaderMove(t, op == "shader-restore"))
             }
@@ -105,7 +114,12 @@ impl Action {
     }
 
     pub fn can_cancel(&self) -> bool {
-        matches!(self, Self::ProtonInstall(_) | Self::DeckyStore(_))
+        matches!(
+            self,
+            Self::ProtonInstall(_)
+                | Self::DeckyStore(_)
+                | Self::Ubisoft(ubisoft::Operation::Install)
+        )
     }
 
     pub fn plan(&self, en: bool) -> String {
@@ -135,6 +149,7 @@ impl Action {
             (Self::Clover(request), _) => request.describe(en),
             (Self::Decky(request), _) => request.describe(en),
             (Self::DeckyService(op), _) => op.describe(en),
+            (Self::Ubisoft(op), _) => op.describe(en),
             (Self::DeckyStore(request), _) => request.describe(en),
             (Self::NtfsDraft(selection), true) => format!(
                 "Validate the unmounted NTFS UUID and export a private backup and candidate of fstab under your home. Do not mount or modify the system.\n\n{}",
@@ -238,6 +253,12 @@ impl Action {
             }
             Self::ProtonRemove(tag) => proton::remove(tag).map_err(|e| e.to_string()),
             Self::Gaming(request) => return request.execute(),
+            Self::Ubisoft(op) => {
+                return op
+                    .execute(cancel)
+                    .map(|p| Some(p.display().to_string()))
+                    .map_err(|e| e.to_string());
+            }
             Self::DeckyService(op) => {
                 return op
                     .execute()

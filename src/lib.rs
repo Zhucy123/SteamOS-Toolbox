@@ -14,6 +14,7 @@ pub mod preferences;
 pub mod proton;
 mod safe_fs;
 pub mod system;
+pub mod ubisoft;
 pub mod zram;
 
 pub fn size(bytes: u64) -> String {

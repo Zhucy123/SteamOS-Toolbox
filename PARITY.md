@@ -8,7 +8,7 @@
 | Steam 缓存 | 多库识别、占用统计；按 App ID 备份、恢复着色器 | 清理着色器备份并真正释放空间；对 compatdata 提供单独的存档提示、备份/恢复和确认清理 |
 | GE-Proton | 原生 Steam 安装、发现、移除工具箱安装的版本；上游下载校验 | 旧版备用下载镜像、其他发行版（如原代码提供）、外部安装来源的安全管理 |
 | Decky 与插件 | 已装插件清单；对普通完整 ZIP 做本地校验、安装、更新、移出与恢复；官方稳定目录的精确版本下载和校验；非 root Decky 用户服务安装、启动、停用、卸载 | 系统级 Decky 安装/卸载与已有服务迁移；ToMoon、Freedeck、LSFG-VK、Framegen 安装/更新/卸载；Lossless Scaling |
-| 第三方平台 | 安装或启动 Heroic/Lutris，引导进入上游 | Epic 官方启动器、Ubisoft Connect、Battle.net 的真实安装与卸载（不复用旧版预制个人前缀） |
+| 第三方平台 | 安装或启动 Heroic/Lutris；Ubisoft Connect 官方安装器的独立 Wine 前缀安装、启动、移出和恢复 | Epic 官方启动器、Battle.net 的真实安装与卸载（不复用旧版预制个人前缀） |
 | 网络/远程 | RustDesk、Remmina 的 Flatpak 路线 | UU、迅游、奇游、Watt Toolkit（含证书操作与回滚）、AnyDesk、ToDesk、AskLink，含相应卸载 |
 | Clover / EFI | 标准挂载只读诊断；两个关键文件备份与恢复演练 | 安装/重装；引导配置与主题、超时、默认项；UEFI 顺序修复；完整备份和实际恢复 |
 | Windows 互通盘 / NTFS | NTFS 枚举、只读挂载方案、fstab 私有备份和恢复副本 | 安装和卸载持久挂载；NTFS 脏标志检测与修复；替代确认与安全回滚 |

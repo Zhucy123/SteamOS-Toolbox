@@ -439,3 +439,30 @@ fn decky_user_service_never_installs_from_a_preview_or_via_system_scope() {
             .success()
     );
 }
+
+#[test]
+fn ubisoft_preview_is_local_state_only_and_never_system_wide() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .output()
+            .unwrap()
+    };
+    let preview = run(&["--action", "ubisoft-install"]);
+    assert!(preview.status.success());
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("official Windows installer"));
+    assert!(
+        !run(&["--action", "ubisoft-install", "--system", "--apply"])
+            .status
+            .success()
+    );
+    assert!(
+        !run(&["--action", "ubisoft-install", "arbitrary.exe"])
+            .status
+            .success()
+    );
+    assert!(!home.path().join(".local").exists());
+}
