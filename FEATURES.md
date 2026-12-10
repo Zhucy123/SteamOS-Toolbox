@@ -2,7 +2,7 @@
 
 目标是把常用能力做成可维护、可验证的模块，不把旧版的中英 Bash 脚本重新包进二进制。
 
-| 旧版功能 | 0.2.0-beta.3 状态 |
+| 旧版功能 | 0.2.0-beta.4 状态 |
 |---|---|
 | 系统概览、识别多个 Steam 游戏库 | 已迁移，SD 卡路径需实机验收。 |
 | 常用 Flatpak 软件、列表、更新与卸载 | 已迁移核心操作。内置目录给出应用 ID；源是否仍提供某应用由 Flatpak 实时决定。支持从目录加入多个应用；部分候选 ID 自动回退还未迁移。 |
@@ -13,7 +13,7 @@
 | 游戏平台 | 游戏平台页可为当前用户从 Flathub 安装、打开 Heroic 和 Lutris，并打开上游设置指南；不自动安装、卸载专有启动器或登录。 |
 | Decky 与 ToMoon/Freedeck/LSFG-VK/Framegen、小黄鸭 | Decky 常见安装位置和已装插件清单已迁移；安装、移除和插件更新尚未迁移。Decky 可按[项目原始说明](https://github.com/SteamDeckHomebrew/decky-loader)安装；工具箱不会执行第三方安装脚本。 |
 | 网络加速器、Watt Toolkit 证书、远程工具 | 目录含 RustDesk/Remmina；未迁移厂商安装器或系统证书写入。 |
-| Clover / 引导修复、共享盘 fstab、NTFS 修复 | 先提供只读检查，未迁移写入；写入需单独的可回滚实现和 VM 测试。 |
+| Clover / 引导修复、共享盘 fstab、NTFS 修复 | 有只读检查。NTFS 共享盘支持 UUID 识别和 fstab 私有副本演练；Clover 安装、实际 fstab 写入与 NTFS 修复均未迁移。 |
 | Swap/ZRAM、设备与扳机校准、Hosts 清理 | Swap/ZRAM 状态可读，ZRAM 可导出保守/均衡草稿。实际应用、校准与清理尚未迁移。 |
 
 旧版入口在确认替代方案之前保留。

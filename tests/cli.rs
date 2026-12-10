@@ -181,3 +181,44 @@ fn zram_export_previews_and_cannot_overwrite_user_data() {
     );
     assert_eq!(fs::read_to_string(dest).unwrap(), "my own draft");
 }
+
+#[test]
+fn ntfs_preview_uses_read_only_target_and_rejects_arbitrary_rollback_paths() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let lsblk = home.path().join("lsblk");
+    fs::write(&lsblk, r#"#!/bin/sh
+printf '%s\n' '{"blockdevices":[{"name":"sdb1","type":"part","fstype":"ntfs","uuid":"1000000000000001","mountpoint":null}]}'
+"#).unwrap();
+    fs::set_permissions(&lsblk, fs::Permissions::from_mode(0o755)).unwrap();
+    let call = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamdeck-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .output()
+            .unwrap()
+    };
+    let report = call(&["--inspect", "advanced", "--en"]);
+    assert!(String::from_utf8_lossy(&report.stdout).contains("sdb1 · 1000000000000001"));
+    let plan = call(&["--action", "ntfs-draft", "1000000000000001"]);
+    assert!(plan.status.success());
+    assert!(String::from_utf8_lossy(&plan.stdout).contains("ntfs3 ro,nofail"));
+    assert!(
+        !call(&["--action", "ntfs-rollback", "../../etc", "--apply"])
+            .status
+            .success()
+    );
+    assert!(
+        !call(&[
+            "--action",
+            "ntfs-draft",
+            "1000000000000001",
+            "--system",
+            "--apply"
+        ])
+        .status
+        .success()
+    );
+    assert!(!home.path().join(".steamos-toolbox-drafts").exists());
+}

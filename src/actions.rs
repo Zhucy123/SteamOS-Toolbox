@@ -2,7 +2,7 @@ use crate::{
     flatpak::{self, Scope},
     gaming,
     maintenance::ShaderTarget,
-    proton, zram,
+    ntfs, proton, zram,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -17,6 +17,8 @@ pub enum Action {
     ShaderMove(ShaderTarget, bool),
     Gaming(gaming::Request),
     ZramDraft(zram::Profile),
+    NtfsDraft(ntfs::Selection),
+    NtfsRollback(ntfs::Rollback),
 }
 
 impl Action {
@@ -41,6 +43,13 @@ impl Action {
                 zram::Profile::parse(target).map(Self::ZramDraft)
             }
             "zram-export" => Err("ZRAM draft export only writes to the current user's home."),
+            "ntfs-draft" if matches!(scope, Scope::User) => {
+                ntfs::Selection::parse(target).map(Self::NtfsDraft)
+            }
+            "ntfs-rollback" if matches!(scope, Scope::User) => {
+                ntfs::Rollback::parse(target).map(Self::NtfsRollback)
+            }
+            "ntfs-draft" | "ntfs-rollback" => Err("NTFS drafting only works on user-owned copies."),
             "shader-backup" | "shader-restore" => {
                 ShaderTarget::parse(target).map(|t| Self::ShaderMove(t, op == "shader-restore"))
             }
@@ -66,6 +75,22 @@ impl Action {
         };
         let detail = match (self, en) {
             (Self::Gaming(request), _) => request.describe(en),
+            (Self::NtfsDraft(selection), true) => format!(
+                "Validate the unmounted NTFS UUID and export a private backup and candidate of fstab under your home. Do not mount or modify the system.\n\n{}",
+                selection.preview_line()
+            ),
+            (Self::NtfsDraft(selection), false) => format!(
+                "核对未挂载的 NTFS UUID，只把 fstab 的私有备份和候选副本导出到用户目录。不挂载、不修改系统。\n\n{}",
+                selection.preview_line()
+            ),
+            (Self::NtfsRollback(draft), true) => format!(
+                "Verify both private copies and reconstruct a rollback file in {}. Never writes to /etc/fstab.",
+                draft.id()
+            ),
+            (Self::NtfsRollback(draft), false) => format!(
+                "校验 {} 内的两个私有副本，并生成回滚副本。不修改 /etc/fstab。",
+                draft.id()
+            ),
             (Self::ZramDraft(profile), _) => {
                 let dest = zram::destination(*profile)
                     .ok()
@@ -151,6 +176,18 @@ impl Action {
             }
             Self::ProtonRemove(tag) => proton::remove(tag).map_err(|e| e.to_string()),
             Self::Gaming(request) => return request.execute(),
+            Self::NtfsDraft(selection) => {
+                return selection
+                    .export()
+                    .map(|p| Some(p.display().to_string()))
+                    .map_err(|e| e.to_string());
+            }
+            Self::NtfsRollback(draft) => {
+                return draft
+                    .export()
+                    .map(|p| Some(p.display().to_string()))
+                    .map_err(|e| e.to_string());
+            }
             Self::ZramDraft(profile) => {
                 return zram::export(*profile)
                     .map(|p| Some(p.display().to_string()))

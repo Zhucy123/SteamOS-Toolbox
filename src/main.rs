@@ -1,7 +1,7 @@
 use std::sync::atomic::AtomicBool;
 use std::{env, fmt::Write as _, process::ExitCode};
 use steamdeck_toolbox::{
-    actions::Action, advanced, cache, catalog, flatpak, gaming, proton, size, system, zram,
+    actions::Action, advanced, cache, catalog, flatpak, gaming, ntfs, proton, size, system, zram,
 };
 
 #[derive(Clone, Copy)]
@@ -162,6 +162,29 @@ fn report(view: View) -> Report {
         }
         View::Advanced => {
             let status = advanced::inspect();
+            match ntfs::discover() {
+                Ok(volumes) if volumes.is_empty() => out.line(
+                    "未找到可识别的 NTFS 分区。",
+                    "No identifiable NTFS partitions found.",
+                ),
+                Ok(volumes) => {
+                    for v in volumes {
+                        let state = if v.mounted() {
+                            ("已挂载，不生成草稿", "Mounted; drafting disabled")
+                        } else {
+                            ("未挂载", "Not mounted")
+                        };
+                        out.line(
+                            format!("NTFS · {} · {} · {}", v.name(), v.uuid(), state.0),
+                            format!("NTFS · {} · {} · {}", v.name(), v.uuid(), state.1),
+                        );
+                    }
+                }
+                Err(_) => out.line(
+                    "无法读取 NTFS 分区列表（需要可用的 lsblk）。",
+                    "NTFS list unavailable (requires working lsblk).",
+                ),
+            }
             if zram::generator_present() {
                 out.line(
                     "系统路径找到 zram-generator。",
@@ -396,6 +419,8 @@ fn gui() -> Result<(), slint::PlatformError> {
             9 => "game-launch",
             10 => "game-guide",
             11 => "zram-export",
+            12 => "ntfs-draft",
+            13 => "ntfs-rollback",
             _ => return,
         };
         let scope = if system {
@@ -537,7 +562,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming [--en]\n--action flathub|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|game-install|game-launch|game-guide|zram-export [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming [--en]\n--action flathub|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--action") => return action_cli(&args[1..]),

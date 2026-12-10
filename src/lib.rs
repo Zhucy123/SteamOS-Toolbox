@@ -5,6 +5,7 @@ pub mod catalog;
 pub mod flatpak;
 pub mod gaming;
 pub mod maintenance;
+pub mod ntfs;
 pub mod preferences;
 pub mod proton;
 mod safe_fs;

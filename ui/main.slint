@@ -195,6 +195,24 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(11, false, profile.current-index == 0 ? "conservative" : "balanced"); }
             }
         }
+        if !root.about && root.page == 4 : HorizontalLayout {
+            spacing: 8px;
+            ntfs-input := LineEdit {
+                horizontal-stretch: 1;
+                enabled: !root.busy && !root.confirming;
+                placeholder-text: root.english ? "NTFS UUID or ntfs- draft folder name" : "NTFS UUID 或 ntfs- 草稿目录名";
+            }
+            Button {
+                text: root.english ? "NTFS draft" : "NTFS 草稿";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(12, false, ntfs-input.text); }
+            }
+            Button {
+                text: root.english ? "Rollback copy" : "回滚副本";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(13, false, ntfs-input.text); }
+            }
+        }
         if !root.about && (root.page == 3 || root.page == 4 || root.page == 5) : VerticalLayout {
             spacing: 7px;
             if root.notice-en != "" : TextEdit {
