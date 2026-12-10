@@ -432,24 +432,24 @@ export component Toolbox inherits Window {
         if !root.about && root.page == 5 : HorizontalLayout {
             spacing: 8px;
             platform := ComboBox {
-                model: ["Epic Games", "Ubisoft Connect", "Battle.net", "Decky Loader"];
+                model: ["Epic Games", "Ubisoft Connect", "Battle.net", "Decky Loader", "Lossless Scaling"];
                 enabled: !root.busy && !root.confirming;
                 horizontal-stretch: 1;
             }
             Button {
                 text: root.english ? "Install client" : "安装客户端";
-                enabled: !root.busy && !root.confirming && platform.current-index < 3;
-                clicked => { root.preview(8, false, platform.current-index == 0 ? "epic" : platform.current-index == 1 ? "ubisoft" : "battlenet"); }
+                enabled: !root.busy && !root.confirming && platform.current-index >= 0 && platform.current-index < 5 && platform.current-index != 3;
+                clicked => { root.preview(8, false, platform.current-index == 0 ? "epic" : platform.current-index == 1 ? "ubisoft" : platform.current-index == 4 ? "lossless" : "battlenet"); }
             }
             Button {
                 text: root.english ? "Open client" : "打开客户端";
-                enabled: !root.busy && !root.confirming && platform.current-index < 3;
-                clicked => { root.preview(9, false, platform.current-index == 0 ? "epic" : platform.current-index == 1 ? "ubisoft" : "battlenet"); }
+                enabled: !root.busy && !root.confirming && platform.current-index >= 0 && platform.current-index < 5 && platform.current-index != 3;
+                clicked => { root.preview(9, false, platform.current-index == 0 ? "epic" : platform.current-index == 1 ? "ubisoft" : platform.current-index == 4 ? "lossless" : "battlenet"); }
             }
             Button {
                 text: root.english ? "Upstream guide" : "上游指南";
                 enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(10, false, platform.current-index == 0 ? "epic" : platform.current-index == 1 ? "ubisoft" : platform.current-index == 2 ? "battlenet" : "decky"); }
+                clicked => { root.preview(10, false, platform.current-index == 0 ? "epic" : platform.current-index == 1 ? "ubisoft" : platform.current-index == 2 ? "battlenet" : platform.current-index == 4 ? "lossless" : "decky"); }
             }
         }
         if !root.about && root.page == 5 : HorizontalLayout {

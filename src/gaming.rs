@@ -16,6 +16,7 @@ pub enum Entry {
     Ubisoft,
     BattleNet,
     Decky,
+    Lossless,
 }
 
 impl Entry {
@@ -27,6 +28,7 @@ impl Entry {
             "ubisoft" => Self::Ubisoft,
             "battlenet" => Self::BattleNet,
             "decky" => Self::Decky,
+            "lossless" => Self::Lossless,
             _ => return None,
         })
     }
@@ -37,6 +39,7 @@ impl Entry {
             Self::Ubisoft => "Ubisoft Connect",
             Self::BattleNet => "Battle.net",
             Self::Decky => "Decky Loader",
+            Self::Lossless => "Lossless Scaling",
         }
     }
 
@@ -44,7 +47,7 @@ impl Entry {
         match self {
             Self::Epic => Some(("Heroic", "com.heroicgameslauncher.hgl")),
             Self::Ubisoft | Self::BattleNet => Some(("Lutris", "net.lutris.Lutris")),
-            Self::Decky => None,
+            Self::Decky | Self::Lossless => None,
         }
     }
 
@@ -54,6 +57,7 @@ impl Entry {
             Self::Ubisoft => "https://lutris.net/games/ubisoft-connect/",
             Self::BattleNet => "https://lutris.net/games/battlenet/",
             Self::Decky => "https://github.com/SteamDeckHomebrew/decky-loader",
+            Self::Lossless => "https://store.steampowered.com/app/993090/Lossless_Scaling/",
         }
     }
 }
@@ -73,20 +77,32 @@ pub struct Request {
 
 impl Request {
     pub fn parse(op: &str, target: &str) -> Result<Self, &'static str> {
-        let entry = Entry::parse(target).ok_or("Choose epic, ubisoft, battlenet or decky.")?;
+        let entry =
+            Entry::parse(target).ok_or("Choose epic, ubisoft, battlenet, decky or lossless.")?;
         let task = match op {
             "game-install" => Task::Install,
             "game-launch" => Task::Launch,
             "game-guide" => Task::Guide,
             _ => return Err("Unknown gaming action."),
         };
-        if entry.client().is_none() && task != Task::Guide {
+        if entry == Entry::Decky && task != Task::Guide {
             return Err("Decky has no user-space installer here. Use the official guide.");
         }
         Ok(Self { entry, task })
     }
 
     pub fn describe(self, english: bool) -> String {
+        if self.entry == Entry::Lossless {
+            return match (self.task, english) {
+                (Task::Install, true) => "Open the Steam install prompt for Lossless Scaling (993090). Steam handles your license and download; no purchase or login is performed by Toolbox.".into(),
+                (Task::Install, false) => "打开 Steam 中 Lossless Scaling（993090）的安装入口。许可及下载由 Steam 完成，工具箱不会购买或登录。".into(),
+                (Task::Launch, true) => "Ask Steam to launch Lossless Scaling (993090). No files or game launch options are changed.".into(),
+                (Task::Launch, false) => "请求 Steam 启动 Lossless Scaling（993090）。不修改文件或游戏启动选项。".into(),
+                (Task::Guide, true) => format!("Open the official Steam page for Lossless Scaling: {}", self.entry.guide()),
+                (Task::Guide, false) => format!("打开 Lossless Scaling 的 Steam 官方页面：{}", self.entry.guide()),
+            };
+        }
+
         let platform = self.entry.name();
         let client = self.entry.client().map_or("", |(name, _)| name);
         match (self.task, english) {
@@ -113,6 +129,18 @@ impl Request {
     }
 
     pub fn execute(self) -> Result<Option<String>, String> {
+        if self.entry == Entry::Lossless {
+            let url = match self.task {
+                Task::Install => "steam://install/993090",
+                Task::Launch => "steam://rungameid/993090",
+                Task::Guide => self.entry.guide(),
+            };
+            dispatch("xdg-open", &[url])?;
+            return Ok(Some(format!(
+                "Passed to the desktop handler: {url}. Steam account and entitlement are not checked."
+            )));
+        }
+
         match self.task {
             Task::Guide => {
                 dispatch("xdg-open", &[self.entry.guide()])?;

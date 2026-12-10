@@ -175,6 +175,12 @@ fn report(view: View) -> Report {
             ),
         },
         View::Gaming => {
+            let lossless = cache::lossless_scaling();
+            out.line(
+                format!("Lossless Scaling：Steam 记录 {}、已安装 {}、找到 Lossless.dll {}。这些是本机记录，不核验许可。", lossless.registered, lossless.fully_installed, lossless.dll_present),
+                format!("Lossless Scaling: {} Steam records, {} installed, {} with Lossless.dll. Local evidence only; Steam ownership is not verified.", lossless.registered, lossless.fully_installed, lossless.dll_present),
+            );
+
             out.line("LSFG-VK：另选 Flatpak Steam 图形扩展。需要用户已安装 Lossless Scaling 并自行配置；此入口不是 Decky 插件。", "LSFG-VK: separate Flatpak Steam graphics extension. Requires your own installed Lossless Scaling and profile configuration; not a Decky plugin.");
 
             for vendor in launchers::Vendor::ALL {

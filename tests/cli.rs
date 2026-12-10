@@ -1411,3 +1411,66 @@ fn pinned_decky_vendor_previews_do_not_read_archives_or_allow_scope_override() {
     );
     assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn lossless_steam_handoff_uses_only_the_fixed_app_and_never_mutates_libraries() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let directory = home.path();
+    let opener = directory.join("xdg-open");
+    fs::write(
+        &opener,
+        "#!/bin/sh\n[ \"$#\" = 1 ] || exit 8\nprintf '%s\\n' \"$1\" > \"$HOME/opened\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&opener, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", directory)
+            .env("PATH", directory)
+            .output()
+            .unwrap()
+    };
+    let opened = directory.join("opened");
+    assert!(
+        run(&["--action", "game-install", "lossless"])
+            .status
+            .success()
+    );
+    assert!(!opened.exists());
+    for (action, expected) in [
+        ("game-install", "steam://install/993090"),
+        ("game-launch", "steam://rungameid/993090"),
+        (
+            "game-guide",
+            "https://store.steampowered.com/app/993090/Lossless_Scaling/",
+        ),
+    ] {
+        let response = run(&["--action", action, "lossless", "--apply"]);
+        assert!(response.status.success(), "{:?}", response.stderr);
+        assert_eq!(fs::read_to_string(&opened).unwrap().trim(), expected);
+    }
+    assert!(
+        !run(&[
+            "--action",
+            "game-install",
+            "lossless",
+            "--system",
+            "--apply"
+        ])
+        .status
+        .success()
+    );
+    assert!(
+        !run(&[
+            "--action",
+            "game-install",
+            "lossless;steam://install/1",
+            "--apply"
+        ])
+        .status
+        .success()
+    );
+    assert!(!directory.join(".local").exists());
+}

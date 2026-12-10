@@ -218,6 +218,122 @@ pub fn libraries() -> (BTreeSet<PathBuf>, usize) {
     discover(steam.into_iter().map(|p| home.join(p)))
 }
 
+/// Steam's local records, not account ownership or package provenance.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Lossless {
+    pub registered: usize,
+    pub fully_installed: usize,
+    pub dll_present: usize,
+}
+
+fn app_state(text: &str) -> Option<(u32, String)> {
+    let tokens = tokenize(text)?;
+    let mut iter = tokens.into_iter();
+    if iter.next()? != Token::Word("AppState".into()) || iter.next()? != Token::Open {
+        return None;
+    }
+    let (mut app, mut flags, mut directory) = (None, None, None);
+    loop {
+        let key = match iter.next()? {
+            Token::Close if iter.next().is_none() => break,
+            Token::Word(word) => word,
+            _ => return None,
+        };
+        match iter.next()? {
+            Token::Word(value) => {
+                let slot = match key.to_ascii_lowercase().as_str() {
+                    "appid" => &mut app,
+                    "stateflags" => &mut flags,
+                    "installdir" => &mut directory,
+                    _ => continue,
+                };
+                if slot.replace(value).is_some() {
+                    return None;
+                }
+            }
+            Token::Open
+                if !["appid", "stateflags", "installdir"]
+                    .iter()
+                    .any(|k| key.eq_ignore_ascii_case(k)) =>
+            {
+                let mut depth = 1;
+                while depth != 0 {
+                    match iter.next()? {
+                        Token::Open => depth += 1,
+                        Token::Close => depth -= 1,
+                        _ => {}
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    if app.as_deref()? != "993090" {
+        return None;
+    }
+    let flags = flags?.parse().ok()?;
+    let name = directory?;
+    if name.is_empty()
+        || name.len() > 160
+        || matches!(name.as_str(), "." | "..")
+        || name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+    {
+        return None;
+    }
+    Some((flags, name))
+}
+
+fn inspect_lossless(paths: impl IntoIterator<Item = PathBuf>) -> Lossless {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    let open = |path: &Path| {
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+    };
+    let mut result = Lossless::default();
+    for apps in paths {
+        let Ok(manifest) = open(&apps.join("appmanifest_993090.acf")) else {
+            continue;
+        };
+        if !manifest
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 65536)
+        {
+            continue;
+        }
+        let mut data = String::new();
+        if manifest.take(65537).read_to_string(&mut data).is_err() || data.len() > 65536 {
+            continue;
+        }
+        let Some((flags, name)) = app_state(&data) else {
+            continue;
+        };
+        result.registered += 1;
+        let install = apps.join("common").join(name);
+        if flags != 4 || !install.canonicalize().is_ok_and(|p| p == install) || !install.is_dir() {
+            continue;
+        }
+        result.fully_installed += 1;
+        if let Ok(mut f) = open(&install.join("Lossless.dll"))
+            && f.metadata()
+                .is_ok_and(|m| m.is_file() && (64..=128 * 1024 * 1024).contains(&m.len()))
+        {
+            let mut header = [0; 2];
+            if f.read_exact(&mut header).is_ok() && &header == b"MZ" {
+                result.dll_present += 1;
+            }
+        }
+    }
+    result
+}
+
+pub fn lossless_scaling() -> Lossless {
+    inspect_lossless(libraries().0)
+}
+
 pub fn scan() -> Report {
     let (paths, undiscoverable) = libraries();
     let libraries = paths
@@ -237,6 +353,51 @@ pub fn scan() -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lossless_inventory_uses_the_exact_steam_record_and_no_symlinks() {
+        let temp = tempfile::tempdir().unwrap();
+        let apps = temp.path().join("steamapps");
+        let data = apps.join("common/Lossless Scaling");
+        fs::create_dir_all(&data).unwrap();
+        let record = apps.join("appmanifest_993090.acf");
+        let content = r#""AppState" {
+            "appid" "993090"
+            "StateFlags" "4"
+            "installdir" "Lossless Scaling"
+            "InstalledDepots" { "example" { "appid" "1" } }
+        }"#;
+        let status = || inspect_lossless([apps.clone()]);
+        let baseline = Lossless {
+            registered: 1,
+            fully_installed: 1,
+            dll_present: 0,
+        };
+        assert_eq!(status(), Lossless::default());
+        fs::write(&record, content).unwrap();
+        assert_eq!(status(), baseline);
+        let dll = data.join("Lossless.dll");
+        let mut body = [0; 128];
+        body[..2].copy_from_slice(b"MZ");
+        fs::write(&dll, body).unwrap();
+        assert_eq!(status().dll_present, 1);
+        fs::remove_file(&dll).unwrap();
+        std::os::unix::fs::symlink(&record, &dll).unwrap();
+        assert_eq!(status(), baseline);
+        fs::write(&record, content.replace("993090", "0")).unwrap();
+        assert_eq!(status(), Lossless::default());
+        fs::write(&record, content.replace("Lossless Scaling", "../outside")).unwrap();
+        assert_eq!(status(), Lossless::default());
+        fs::write(&record, content.replace(r#""4""#, r#""6""#)).unwrap();
+        assert_eq!(
+            status(),
+            Lossless {
+                registered: 1,
+                ..Lossless::default()
+            }
+        );
+    }
+
     #[test]
     fn supports_current_legacy_and_escaped_paths_without_reading_app_ids() {
         let vdf = r#"// comment
