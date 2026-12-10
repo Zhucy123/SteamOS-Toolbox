@@ -1087,6 +1087,17 @@ mod tests {
         assert!(!installed.join("drivers/ignored.efi").exists());
         assert!(!mount.join("EFI/BOOT").exists());
         super::super::firmware::checked_loader(&esp).unwrap();
+        // Export the bytes of the actual replaced fixture, not a second
+        // reconstructed application tree. No other writer is present in this
+        // private CI mount namespace; rollback starts only after the copy.
+        let scratch = home.parent().unwrap();
+        let fixture = scratch.join("blank.img");
+        assert!(fs::symlink_metadata(&fixture).unwrap().is_file());
+        assert_eq!(fs::metadata(&fixture).unwrap().len(), 64 * 1024 * 1024);
+        assert_eq!(unsafe { libc::syncfs(esp.as_raw_fd()) }, 0);
+        let witness = scratch.join("official-applied.img");
+        assert!(!witness.exists());
+        assert_eq!(fs::copy(&fixture, &witness).unwrap(), 64 * 1024 * 1024);
         replace::rollback(&efi, &note, uid, current()).unwrap();
         let id = note.file_name().unwrap().to_str().unwrap();
         fs::remove_dir_all(mount.join("EFI").join(format!(".{id}-replacement"))).unwrap();

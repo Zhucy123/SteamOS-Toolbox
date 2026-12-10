@@ -50,7 +50,7 @@ jobs:
         run: |
           runner=$(cargo test --locked --no-default-features --lib --no-run --message-format=json | python3 -c 'import json,sys; rows=[json.loads(x) for x in sys.stdin]; print(next(x["executable"] for x in rows if x.get("target",{}).get("kind")==["lib"] and x.get("executable")))')
           bash ci/esp-image-device-smoke.sh "$runner"
-      - name: Stage and verify the pinned official Clover loader without executing it
+      - name: Verify pinned Clover, replace on disposable VFAT, and boot only the guest copy
         if: github.event_name == 'push'
         run: |
           work=$(mktemp -d)
@@ -61,9 +61,10 @@ jobs:
           curl --fail --silent --show-error --location --max-time 45 https://github.com/CloverHackyColor/CloverBootloader/releases/download/5175/CLOVERX64.efi.zip -o "$work/older.zip"
           curl --fail --silent --show-error --location --max-time 120 https://github.com/CloverHackyColor/CloverBootloader/releases/download/5176/CloverV2-5176.zip -o "$work/CloverV2-5176.zip"
           bash ci/clover-upstream-smoke.sh target/release/steamos-toolbox "$work/CloverV2-5176.zip"
-          bash ci/clover-install-vfat-smoke.sh "$runner" "$work/CLOVERX64.efi.zip" "$work/older.zip" "$work/CloverV2-5176.zip"
+          bash ci/clover-install-vfat-smoke.sh "$runner" "$work/CLOVERX64.efi.zip" "$work/older.zip" "$work/CloverV2-5176.zip" "$work/official-applied.img"
           sudo apt-get install -y qemu-system-x86 ovmf mtools tesseract-ocr dosfstools
           bash ci/clover-ovmf-smoke.sh target/release/steamos-toolbox "$work/CLOVERX64.efi.zip"
+          bash ci/clover-ovmf-smoke.sh target/release/steamos-toolbox "$work/CLOVERX64.efi.zip" "$work/official-applied.img"
       - name: Preserve failed Clover VM display
         if: failure() && github.event_name == 'push'
         uses: actions/upload-artifact@v4

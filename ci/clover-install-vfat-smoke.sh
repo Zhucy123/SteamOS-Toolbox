@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The opt-in Rust fixture runs only in a private namespace on a fresh loop file.
 set -euo pipefail
-[[ $# == 4 && -v GITHUB_ACTIONS && -v GITHUB_WORKSPACE && -v RUNNER_TEMP ]]
+[[ $# == 5 && -v GITHUB_ACTIONS && -v GITHUB_WORKSPACE && -v RUNNER_TEMP ]]
 [[ "$GITHUB_ACTIONS" == true && -n "$RUNNER_TEMP" && $(id -u) != 0 ]]
 binary=$(realpath "$1")
 # Cargo's artifact JSON supplies the executable; rustc may place it in
@@ -15,6 +15,8 @@ if [[ ! "$relative" =~ $layout || ! -f "$binary" || ! -x "$binary" ]]; then
 fi
 archive=$(realpath "$2")
 older=$(realpath "$3")
+out=$5
+[[ "$out" == /* && ! -e "$out" && ! -L "$out" ]]
 scratch=$(mktemp -d "$RUNNER_TEMP/clover-install-fixture.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir -m 700 "$scratch/home"
@@ -87,3 +89,7 @@ run_fixture new-mount
 cmp /efi/EFI/CLOVER/CLOVERX64.efi "$d/older.efi"
 test ! -e /esp/EFI/BOOT
 FIXTURE
+# Output only the disposable image captured before rollback, and only if all
+# rollback and readback assertions passed.
+test -f "$scratch/official-applied.img" && test ! -L "$scratch/official-applied.img"
+cp --no-clobber -- "$scratch/official-applied.img" "$out"
