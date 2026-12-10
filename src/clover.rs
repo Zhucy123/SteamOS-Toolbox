@@ -456,6 +456,8 @@ impl Request {
             | "clover-restore-missing"
             | "clover-restore-park"
             | "clover-install-rollback"
+            | "clover-tree-replace"
+            | "clover-tree-rollback"
             | "clover-loader-update"
             | "clover-loader-rollback" => install::Operation::parse(op, target).map(Self::Install),
             "esp-image-capture" | "esp-image-import" | "esp-image-verify"

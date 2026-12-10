@@ -308,7 +308,7 @@ fn esp_id(esp: &File) -> io::Result<String> {
 #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct StableEsp {
-    partition: String,
+    pub(super) partition: String,
     fat_volume: String,
 }
 

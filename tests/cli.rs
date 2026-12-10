@@ -1674,3 +1674,27 @@ fn ntfs_image_rehearsal_requires_file_uuid_and_user_scope() {
     }
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn clover_tree_replacement_and_rollback_preview_are_explicit() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |op: &str, target: &str, extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(["--action", op, target])
+            .args(extra)
+            .env("HOME", home.path())
+            .output()
+            .unwrap()
+    };
+    for (op, target) in [
+        ("clover-tree-replace", "/esp|clover-Abc12|esp-files-Abc12"),
+        ("clover-tree-rollback", "/esp|clover-tree-Abc12"),
+    ] {
+        let preview = run(op, target, &[]);
+        assert!(preview.status.success());
+        assert!(String::from_utf8_lossy(&preview.stdout).contains("secondary ESP"));
+        assert!(!run(op, target, &["--system", "--apply"]).status.success());
+        assert!(!run(op, "/tmp|../untrusted", &[]).status.success());
+    }
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+}

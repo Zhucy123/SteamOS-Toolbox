@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.71`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.72`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -125,6 +125,12 @@ ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不
 
 如果当前 EFI 分区仍有其他有效引导目录，但 `EFI/CLOVER` 已丢失，可以用自己的 `clover-…` 文件备份恢复。先用 `--action clover-esp-backup /esp --apply` 保存当前分区内容，再预览 `--action clover-restore-missing '/esp|clover-ID|esp-files-ID'`。用实际挂载点和两个备份 ID 替换示例。确认选对分区后才加 `--apply`。目标必须是已可写、有明确 GPT 和 FAT 标识的 EFI 分区，安全启动处于关闭，且当前分区匹配刚备份的文件树。只接受带已核验官方 5175 或 5176 引导器的本机可信备份；目录里的其他自定义驱动和配置按备份校验，不是官方认证。已有目录（包括空目录）不会被覆盖。操作不修改其他引导目录、NVRAM 或启动顺序，也不写入原始磁盘镜像。保留两份备份。此次恢复会给出 `clover-restore-ID`，可在同一次启动和同一挂载中预览 `--action clover-restore-park '/esp|clover-restore-ID'`，再按需加 `--apply`。只有能识别且文件完全未改动的恢复副本才会被移到同一分区的 `EFI/.clover-restore-ID-parked`；不删除文件，也不修改启动项。此操作会暂时使 Clover 无法从原路径启动，有其他可用引导方式时才执行。不建议拿正在使用的 EFI 分区做试验。
 
+### 替换次要 EFI 分区上的完整 Clover 目录
+
+已安装 Clover 时，可用自己的完整 `clover-ID` 备份替换，不是从官网下载完整目录。先备份当前分区，再用 `--action clover-tree-replace '/esp|clover-ID|esp-files-ID'` 预览。只允许已可写的次要 EFI 分区；当前必须通过另一 GPT 分区上的 SteamOS 启动项引导，该项要在 BootOrder 首位且不得有 BootNext，替换时安全启动需关闭。源和目标的加载器必须属于已核验的官方版本，其他自定义文件仅按备份校验。
+
+确认后加 `--apply`，工具先写私有恢复记录，再保留旧目录并放置新目录，不改固件。FAT 上是两次移动而非一次原子替换。若程序在同次启动、同一挂载中被中断，或想恢复未改动的替换，用 `--action clover-tree-rollback '/esp|clover-tree-ID'` 预览并确认。旧目录和经过核验的替换目录都不删除。操作中断后不要重启，应先核对路径并恢复；断电、重启或重新挂载后不会自动恢复。请仅在有另一条有效启动路径的测试环境先验，不用于当前启动分区。
+
 ### CryoByte 风格内存参数
 
 `steamos-toolbox-admin cryo-memory stage --print-config` 列出旧版方案的五个 VM 参数。若确定要使用，管理员可执行 `cryo-memory stage --apply`，只为下次启动新增一个可撤销的配置文件，不加载参数、不停用 ZRAM、不替换活动交换区。检测到较晚生效的本地覆盖或以字节指定的脏页阈值会拒绝；`cryo-memory rollback --apply` 只删除未被编辑的工具箱文件。较高的脏页比例会让待写磁盘数据停留更久，不能当作每台机器的默认推荐。需要旧方案的 16 GiB 容量时，`swap prepare 16g` 或独立卷上的 `swap prepare-btrfs 16g` 分开预览、应用、登记，仍不替换原有交换区。
@@ -241,8 +247,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.71
-archive=steamos-toolbox-0.2.0-beta.71-linux-x86_64.tar.gz
+version=0.2.0-beta.72
+archive=steamos-toolbox-0.2.0-beta.72-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```

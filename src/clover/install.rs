@@ -12,6 +12,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod replace;
+
 const LOADER: &str = "CLOVERX64.efi";
 const CONFIG: &str = "config.plist";
 const MARKER: &str = "toolbox-install-id.txt";
@@ -36,6 +38,15 @@ pub enum Operation {
         baseline: String,
     },
     ParkRestored {
+        mount: &'static str,
+        receipt: String,
+    },
+    ReplaceTree {
+        mount: &'static str,
+        source: String,
+        baseline: String,
+    },
+    RollbackTree {
         mount: &'static str,
         receipt: String,
     },
@@ -80,6 +91,15 @@ impl Operation {
                 mount: Request::standard(mount)?,
                 receipt: local_id(receipt, "clover-restore-")?,
             }),
+            ("clover-tree-replace", [mount, source, baseline]) => Ok(Self::ReplaceTree {
+                mount: Request::standard(mount)?,
+                source: local_id(source, "clover-")?,
+                baseline: local_id(baseline, "esp-files-")?,
+            }),
+            ("clover-tree-rollback", [mount, receipt]) => Ok(Self::RollbackTree {
+                mount: Request::standard(mount)?,
+                receipt: local_id(receipt, "clover-tree-")?,
+            }),
             ("clover-loader-update", [mount, release, backup]) => Ok(Self::Update {
                 mount: Request::standard(mount)?,
                 release: local_id(release, "clover-release-")?,
@@ -118,6 +138,18 @@ impl Operation {
             (Self::ParkRestored { mount, .. }, false) => format!(
                 "只移出本次启动、同一挂载中由所选恢复记录创建且未改动的 Clover 目录（{mount}）。文件仍保留在 EFI 分区，此操作可能暂时使 Clover 无法启动；不改固件。"
             ),
+            (Self::ReplaceTree { mount, .. }, true) => format!(
+                "Replace the entire Clover directory on secondary ESP {mount} with your verified local backup. Keep the previous tree, require a matching whole-ESP backup and independent SteamOS boot. No firmware changes; interruption may require recovery."
+            ),
+            (Self::ReplaceTree { mount, .. }, false) => format!(
+                "仅在次要 EFI 分区 {mount} 用已核验的本地备份替换整个 Clover 目录，保留旧目录。需要当前全分区备份与另一分区的 SteamOS 启动证据。不改固件，中断可能需要恢复。"
+            ),
+            (Self::RollbackTree { mount, .. }, true) => format!(
+                "Restore the archived Clover directory on secondary ESP {mount} without overwriting other data. Requires the original boot and mount and unchanged exact transaction files."
+            ),
+            (Self::RollbackTree { mount, .. }, false) => format!(
+                "将已保存的 Clover 旧目录恢复到次要 EFI 分区 {mount} 的原位置，不覆盖其他数据。要求原启动、原挂载及文件完整。"
+            ),
             (Self::Update { mount, .. }, true) => format!(
                 "Replace only the exact official Clover 5175 x86-64 loader with the verified 5176 loader at {mount}. Requires a matching whole-ESP backup and Secure Boot off. No other files, firmware settings, or boot order change."
             ),
@@ -145,6 +177,8 @@ impl Operation {
             Self::Install { mount, .. }
             | Self::RestoreMissing { mount, .. }
             | Self::ParkRestored { mount, .. }
+            | Self::ReplaceTree { mount, .. }
+            | Self::RollbackTree { mount, .. }
             | Self::Update { mount, .. }
             | Self::UndoUpdate { mount, .. }
             | Self::Rollback { mount, .. } => Path::new(mount),
@@ -177,6 +211,19 @@ impl Operation {
             }
             Self::ParkRestored { receipt, .. } => {
                 park_restored(&efi, &root.join(receipt), uid, identity)
+            }
+            Self::ReplaceTree {
+                source, baseline, ..
+            } => {
+                secure_boot_off()?;
+                replace::secondary_only(&esp)?;
+                replace::replace(&esp, &efi, &root, uid, source, baseline, identity, || {
+                    replace::secondary_only(&esp)
+                })
+            }
+            Self::RollbackTree { receipt, .. } => {
+                replace::secondary_only(&esp)?;
+                replace::rollback(&efi, &root.join(receipt), uid, identity)
             }
             Self::Update {
                 release, backup, ..
@@ -938,6 +985,58 @@ mod tests {
         eprintln!(
             "Official Clover 5175 to 5176 single-loader replacement and exact rollback passed on VFAT; other files unchanged."
         );
+        fs::write(installed.join(CONFIG), b"replacement snapshot").unwrap();
+        fs::write(installed.join("drivers/added.efi"), b"second driver").unwrap();
+        let replacement = snapshot::backup(mount, &home, uid).unwrap();
+        let replacement_id = replacement.file_name().unwrap().to_str().unwrap();
+        fs::remove_file(installed.join("drivers/added.efi")).unwrap();
+        fs::write(installed.join(CONFIG), b"isolated fixture config").unwrap();
+        let apply = |baseline: &str| {
+            replace::replace(
+                &esp,
+                &efi,
+                &data,
+                uid,
+                replacement_id,
+                baseline,
+                current(),
+                || Ok(()),
+            )
+        };
+        assert!(apply(backup_id).is_err()); // Current tree no longer matches baseline.
+        let tree = apply(old_id).unwrap();
+        let id = tree.file_name().unwrap().to_str().unwrap();
+        assert_eq!(
+            fs::read(installed.join("drivers/added.efi")).unwrap(),
+            b"second driver"
+        );
+        assert_eq!(
+            fs::read(installed.join(CONFIG)).unwrap(),
+            b"replacement snapshot"
+        );
+        fs::write(installed.join(CONFIG), b"unexpected subsequent edit").unwrap();
+        assert!(replace::rollback(&efi, &tree, uid, current()).is_err());
+        fs::write(installed.join(CONFIG), b"replacement snapshot").unwrap();
+        replace::rollback(&efi, &tree, uid, current()).unwrap();
+        let held = mount.join("EFI").join(format!(".{id}-replacement"));
+        assert!(held.join("drivers/added.efi").is_file());
+        assert!(!installed.join("drivers/added.efi").exists());
+        fs::remove_dir_all(&held).unwrap(); // disposable fixture only
+        snapshot::esp_verify(mount, &old_backup, uid).unwrap();
+        let interrupted = apply(old_id).unwrap();
+        let interrupt_id = interrupted.file_name().unwrap().to_str().unwrap();
+        let held = mount
+            .join("EFI")
+            .join(format!(".{interrupt_id}-replacement"));
+        fs::rename(&installed, &held).unwrap(); // Simulate interruption during recovery after moving new.
+        replace::rollback(&efi, &interrupted, uid, current()).unwrap();
+        assert!(held.join("drivers/added.efi").is_file());
+        fs::remove_dir_all(&held).unwrap(); // disposable fixture only
+        snapshot::esp_verify(mount, &old_backup, uid).unwrap();
+        eprintln!(
+            "Replaced the whole Clover directory on a disposable VFAT image and verified exact rollback, including recovery after interruption."
+        );
+
         let second = attempt().unwrap();
         fs::write(
             home.join("remount-test-receipt"),
