@@ -469,3 +469,83 @@ fn official_launcher_previews_are_local_state_only_and_never_system_wide() {
     }
     assert!(!home.path().join(".local").exists());
 }
+
+#[test]
+fn cache_cli_operates_only_on_selected_library_and_acknowledged_backup() {
+    let home = tempfile::tempdir().unwrap();
+    let base = home.path().join(".local/share/Steam/steamapps");
+    let external = home.path().join("External card");
+    let card = external.join("steamapps");
+    let other = home.path().join("Not registered/steamapps");
+    for lib in [&base, &card, &other] {
+        std::fs::create_dir_all(lib.join("shadercache/7")).unwrap();
+        std::fs::create_dir_all(lib.join("compatdata/7")).unwrap();
+        std::fs::write(lib.join("shadercache/7/data"), b"shader").unwrap();
+        std::fs::write(lib.join("compatdata/7/save"), b"saved").unwrap();
+    }
+    std::fs::write(
+        base.join("libraryfolders.vdf"),
+        format!(
+            "\"libraryfolders\" {{ \"1\" {{ \"path\" \"{}\" }} }}",
+            external.display()
+        ),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .output()
+            .unwrap()
+    };
+    let apply = |op: &str, target: &str| {
+        let result = run(&["--action", op, target, "--apply"]);
+        assert!(
+            result.status.success(),
+            "{op}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    let id = format!("7@{}", card.display());
+    let unregistered = format!("7@{}", other.display());
+    let confirm = format!("7#DELETE-SAVES@{}", card.display());
+    assert!(run(&["--action", "shader-backup", &id]).status.success());
+    assert!(!card.join(".steamos-toolbox-cache.lock").exists());
+    assert!(
+        !run(&["--action", "shader-backup", &unregistered, "--apply"])
+            .status
+            .success()
+    );
+    assert!(
+        !run(&["--action", "compat-backup", &id, "--system", "--apply"])
+            .status
+            .success()
+    );
+    apply("shader-backup", &id);
+    let status = run(&["--inspect", "caches", "--en"]);
+    assert!(String::from_utf8_lossy(&status.stdout).contains("Parked shader caches: 7"));
+    apply("shader-purge", &id);
+    apply("compat-backup", &id);
+    apply("compat-restore", &id);
+    assert_eq!(
+        std::fs::read(card.join("compatdata/7/save")).unwrap(),
+        b"saved"
+    );
+    apply("compat-backup", &id);
+    assert!(
+        !run(&["--action", "compat-purge", &id, "--apply"])
+            .status
+            .success()
+    );
+    assert!(
+        run(&["--action", "compat-purge", &confirm])
+            .status
+            .success()
+    );
+    assert!(card.join(".steamos-toolbox-compat-backups/7/save").exists());
+    apply("compat-purge", &confirm);
+    assert!(!card.join(".steamos-toolbox-compat-backups/7").exists());
+    assert!(base.join("shadercache/7/data").exists() && base.join("compatdata/7/save").exists());
+    assert!(other.join("shadercache/7/data").exists() && other.join("compatdata/7/save").exists());
+}

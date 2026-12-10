@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.12`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.13`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 ## 运行
 
@@ -16,7 +16,7 @@
 
 | 功能 | 当前支持 |
 |---|---|
-| Steam 游戏库 | 识别内置存储、已挂载移动存储和 Steam 配置中的库；按 App ID 备份或恢复着色器缓存，不触碰 Proton 前缀或游戏存档 |
+| Steam 游戏库 | 识别内置存储、已挂载移动存储和 Steam 配置中的库；按 App ID 备份、恢复或单独清理着色器与 Proton 前缀；不会自动删除存档 |
 | Flatpak | 分用户和系统范围列出、安装、卸载和更新；切换镜像或恢复官方 Flathub，保留签名校验 |
 | 兼容层 | 从上游安装、校验和管理原生 Steam 的 GE-Proton，不覆盖已有版本 |
 | 游戏与插件 | 安装或打开 Heroic/Lutris；有可用 Wine 时从官方安装 Ubisoft Connect、Epic Games、Battle.net 并分别管理独立前缀；查看 Decky 安装与插件，从官方稳定目录或可信本地 ZIP 管理普通插件 |
@@ -41,6 +41,10 @@
 ./steamos-toolbox --action flathub-mirror official
 ./steamos-toolbox --action ge-install latest
 ./steamos-toolbox --action shader-backup 'APPID@/absolute/path/to/steamapps'
+./steamos-toolbox --action shader-purge 'APPID@/absolute/path/to/steamapps'
+./steamos-toolbox --action compat-backup 'APPID@/absolute/path/to/steamapps'
+./steamos-toolbox --action compat-restore 'APPID@/absolute/path/to/steamapps'
+./steamos-toolbox --action compat-purge 'APPID#DELETE-SAVES@/absolute/path/to/steamapps'
 ./steamos-toolbox --action zram-export balanced
 ./steamos-toolbox --action ntfs-draft 0123456789ABCDEF
 ./steamos-toolbox --action ntfs-rollback ntfs-EXAMPLE
@@ -58,6 +62,8 @@
 ```
 
 Flatpak 操作默认当前用户，可显式传 `--user` 或 `--system`。退回流程必须先确认目标和影响；应用不会以 root 身份启动。高级草稿放在 `~/.steamos-toolbox-drafts`，不改 `/etc`、活动 Swap、EFI 或 NVRAM。NTFS 私有备份可能包含机器的挂载参数，请勿公开分享。
+
+Steam 缓存操作只在已识别、当前用户拥有的游戏库内执行，先退出 Steam 和游戏。备份是在同一文件系统移出目录，不立即释放空间。永久清理只允许已验证的工具箱备份，不会删除活动缓存或前缀；旧版无凭据的着色器备份可先恢复再备份。删除 Proton 备份可能永久丢失其中的本地存档、模组和设置，必须额外输入 `#DELETE-SAVES`，再确认执行。需要保留已生成的新前缀时，不要覆盖它；应用会拒绝恢复。
 
 Decky 本地管理仅支持已有、当前用户可维护的标准安装。安装/更新需要可信上游 ZIP 与单独核对的 SHA-256；官方商店入口按 ID 和确切版本解析下载，只接受上游标准 CDN 和目录 SHA-256，不支持任意下载地址。可在原生 Steam 的 x86_64 SteamOS 安装或卸载单独的非 root Decky 用户服务；不覆盖既有官方服务，不支持 root 插件或 ZIP 之外的二进制。安装会为当前用户启用 Steam CEF 本地调试，需重启 Steam；卸载只撤销本工具箱创建且未被改动的标记，并保留插件与设置。用户服务暂不使用 Decky 内置更新器。退出 Decky 后才允许操作；更新与卸载都会保留插件目录备份，不删除设置。恢复可交换同一插件的两份版本；已有备份时不再覆盖，请先自行归档旧副本。
 

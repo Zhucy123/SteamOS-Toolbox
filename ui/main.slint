@@ -126,8 +126,8 @@ export component Toolbox inherits Window {
                 spacing: 8px;
                 operation := ComboBox {
                     enabled: !root.busy && !root.confirming;
-                    model: root.english ? ["Add Flathub", "Install app", "Uninstall app", "Update Flatpaks", "Install GE-Proton", "Remove GE-Proton", "Back up shaders", "Restore shaders"]
-                                        : ["添加 Flathub", "安装应用", "卸载应用", "更新 Flatpak", "安装 GE-Proton", "卸载 GE-Proton", "备份着色器", "恢复着色器"];
+                    model: root.english ? ["Add Flathub", "Install app", "Uninstall app", "Update Flatpaks", "Install GE-Proton", "Remove GE-Proton", "Back up shaders", "Restore shaders", "Delete shader backup", "Back up Proton prefix", "Restore Proton prefix", "Delete Proton backup and its saves"]
+                                        : ["添加 Flathub", "安装应用", "卸载应用", "更新 Flatpak", "安装 GE-Proton", "卸载 GE-Proton", "备份着色器", "恢复着色器", "永久删除着色器备份", "备份 Proton 前缀", "恢复 Proton 前缀", "永久删除 Proton 备份及存档"];
                 }
                 system-scope := CheckBox {
                     text: root.english ? "System-wide" : "系统范围";
@@ -136,12 +136,12 @@ export component Toolbox inherits Window {
                 target := LineEdit {
                     horizontal-stretch: 1;
                     enabled: !root.busy && !root.confirming && operation.current-index != 0 && operation.current-index != 3;
-                    placeholder-text: operation.current-index < 4 ? "org.mozilla.firefox" : operation.current-index < 6 ? "GE-Proton11-17 / latest" : "APPID@/path/to/steamapps";
+                    placeholder-text: operation.current-index < 4 ? "org.mozilla.firefox" : operation.current-index < 6 ? "GE-Proton11-17 / latest" : operation.current-index == 11 ? "APPID#DELETE-SAVES@/path/to/steamapps" : "APPID@/path/to/steamapps";
                 }
                 Button {
                     text: root.english ? "Preview" : "预览";
                     enabled: !root.busy && !root.confirming;
-                    clicked => { root.preview(operation.current-index, system-scope.checked,
+                    clicked => { root.preview(operation.current-index < 8 ? operation.current-index : 31 + operation.current-index, operation.current-index < 4 && system-scope.checked,
                         operation.current-index == 0 || operation.current-index == 3 ? "" : target.text); }
                 }
             }

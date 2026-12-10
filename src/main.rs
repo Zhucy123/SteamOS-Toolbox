@@ -403,6 +403,28 @@ fn report(view: View) -> Report {
                     format!("  Proton 兼容数据：{compat}"),
                     format!("  Proton compatdata: {compat}"),
                 );
+                for ((ids, more), zh, en) in
+                    steamdeck_toolbox::maintenance::parked_ids(&library.steamapps)
+                        .into_iter()
+                        .zip([
+                            ("已备份着色器", "Parked shader caches"),
+                            ("已备份兼容前缀", "Parked compatibility prefixes"),
+                        ])
+                        .map(|(result, (zh, en))| (result, zh, en))
+                {
+                    if !ids.is_empty() {
+                        let ids = ids
+                            .iter()
+                            .map(u32::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let suffix = if more { " …" } else { "" };
+                        out.line(
+                            format!("  {zh}：{ids}{suffix}"),
+                            format!("  {en}: {ids}{suffix}"),
+                        );
+                    }
+                }
                 let skipped = library
                     .shaders
                     .skipped
@@ -549,6 +571,10 @@ fn gui() -> Result<(), slint::PlatformError> {
             36 => "battlenet-launch",
             37 => "battlenet-remove",
             38 => "battlenet-restore",
+            39 => "shader-purge",
+            40 => "compat-backup",
+            41 => "compat-restore",
+            42 => "compat-purge",
             _ => return,
         };
         let scope = if system {
@@ -690,7 +716,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store [--en]\n--action flathub|flathub-mirror|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback|clover-backup|clover-rehearse|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store [--en]\n--action flathub|flathub-mirror|install|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|zram-export|ntfs-draft|ntfs-rollback|clover-backup|clover-rehearse|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--action") => return action_cli(&args[1..]),

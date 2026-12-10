@@ -1,9 +1,7 @@
 use crate::{
     clover, decky, decky_service, decky_store,
     flatpak::{self, Scope},
-    gaming, launchers,
-    maintenance::ShaderTarget,
-    ntfs, proton, zram,
+    gaming, launchers, maintenance, ntfs, proton, zram,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -16,7 +14,7 @@ pub enum Action {
     Update(Scope),
     ProtonInstall(String),
     ProtonRemove(String),
-    ShaderMove(ShaderTarget, bool),
+    SteamCache(maintenance::Request),
     Gaming(gaming::Request),
     ZramDraft(zram::Profile),
     NtfsDraft(ntfs::Selection),
@@ -108,8 +106,14 @@ impl Action {
                 }
                 launchers::Request::parse(action).map(Self::Launcher)
             }
-            "shader-backup" | "shader-restore" => {
-                ShaderTarget::parse(target).map(|t| Self::ShaderMove(t, op == "shader-restore"))
+            "shader-backup" | "shader-restore" | "shader-purge" | "compat-backup"
+            | "compat-restore" | "compat-purge" => {
+                if !matches!(scope, Scope::User) {
+                    return Err(
+                        "Steam cache maintenance only acts on the current user's libraries.",
+                    );
+                }
+                maintenance::Request::parse(op, target).map(Self::SteamCache)
             }
             _ => Err("Invalid action or target; choose an exact app ID or GE-Proton tag."),
         }
@@ -189,22 +193,7 @@ impl Action {
                     )
                 }
             }
-            (Self::ShaderMove(t, false), true) => format!(
-                "Move the shader cache for {} to a reversible backup in this library. No space is freed yet; compatdata is untouched. Quit Steam first.",
-                t.show()
-            ),
-            (Self::ShaderMove(t, false), false) => format!(
-                "在同一游戏库内移出 {} 的着色器缓存，可恢复。不会释放空间，也不会碰 compatdata。请先退出 Steam。",
-                t.show()
-            ),
-            (Self::ShaderMove(t, true), true) => format!(
-                "Restore the shader cache for {} without overwriting a new cache. Quit Steam first.",
-                t.show()
-            ),
-            (Self::ShaderMove(t, true), false) => format!(
-                "恢复 {} 的着色器缓存，不覆盖 Steam 新建的缓存。请先退出 Steam。",
-                t.show()
-            ),
+            (Self::SteamCache(request), _) => request.describe(en),
             (Self::Flathub(_), true) => "Add the official Flathub remote if missing.".to_owned(),
             (Self::Flathub(_), false) => "仅在缺失时添加官方 Flathub 软件源。".to_owned(),
             (Self::Install(_, ids), true) => format!(
@@ -305,9 +294,9 @@ impl Action {
                     .map(|p| Some(p.display().to_string()))
                     .map_err(|e| e.to_string());
             }
-            Self::ShaderMove(target, restore) => {
-                return target
-                    .execute(*restore)
+            Self::SteamCache(request) => {
+                return request
+                    .execute()
                     .map(|p| Some(p.display().to_string()))
                     .map_err(|e| e.to_string());
             }

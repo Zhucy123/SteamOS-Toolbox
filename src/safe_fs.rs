@@ -48,6 +48,7 @@ pub(crate) fn require_steam_closed() -> io::Result<()> {
             name,
             "steam" | "steamwebhelper" | "wineserver" | "pressure-vessel" | "reaper"
         ) || name.starts_with("steam-")
+            || name.starts_with("wineserver")
         {
             return Err(io::Error::other(
                 "Close Steam and running games before making this change.",
