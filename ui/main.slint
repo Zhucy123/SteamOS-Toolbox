@@ -16,6 +16,8 @@ export component Toolbox inherits Window {
     background: root.light ? #eef3f7 : #101720;
 
     in property <bool> clover-only;
+    in property <bool> calibrate-sticks;
+    in property <bool> calibrate-triggers;
     in-out property <bool> windows-detected;
     in-out property <bool> english: false;
     in-out property <bool> light: false;
@@ -131,6 +133,7 @@ export component Toolbox inherits Window {
                   : root.page == 3 ? (root.english ? "APPLICATIONS & GE-PROTON" : "应用与 GE-PROTON")
                   : root.page == 4 ? (root.english ? "SYSTEM CHECKS & DRAFTS" : "高级检查与草稿")
                   : root.page == 7 ? (root.english ? "CLOVER SETTINGS" : "Clover 引导设置")
+                  : root.page == 8 ? (root.english ? "DEVICE & HOSTS TOOLS" : "设备与 Hosts 工具")
                   : (root.english ? "GAME PLATFORMS & DECKY" : "游戏平台与 DECKY"));
             color: root.light ? #095d5b : #73d9d2;
             font-size: 15px;
@@ -442,10 +445,36 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(15, false, clover-input.text); }
             }
         }
-        if !root.about && root.page == 4 : Button {
-            text: root.english ? "Clover settings" : "Clover 引导设置";
-            enabled: !root.busy && !root.confirming;
-            clicked => { root.load(7); }
+        if !root.about && root.page == 4 : HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: root.english ? "Clover settings" : "Clover 引导设置";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.load(7); }
+            }
+            Button {
+                text: root.english ? "Device & Hosts tools" : "设备与 Hosts 工具";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.load(8); }
+            }
+        }
+        if !root.about && root.page == 8 : HorizontalLayout {
+            spacing: 8px;
+            if root.calibrate-sticks : Button {
+                text: root.english ? "Calibrate Deck thumbsticks" : "校准 Deck 摇杆";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(54, false, ""); }
+            }
+            if root.calibrate-triggers : Button {
+                text: root.english ? "Calibrate Deck triggers" : "校准 Deck 扳机";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(55, false, ""); }
+            }
+            Button {
+                text: root.english ? "Preview Steam hosts cleanup draft" : "预览 Steam hosts 清理草稿";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(56, false, ""); }
+            }
         }
         if !root.about && root.page == 7 : HorizontalLayout {
             spacing: 8px;
@@ -472,7 +501,7 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(46, false, settings-source.text + "|" + (seconds.text == "" ? "-" : seconds.text) + "|" + (default-volume.text == "" ? "-" : default-volume.text) + "|" + (theme.text == "" ? "-" : theme.text)); }
             }
         }
-        if !root.about && (root.page == 3 || root.page == 4 || root.page == 5 || root.page == 6 || root.page == 7) : VerticalLayout {
+        if !root.about && (root.page == 3 || root.page == 4 || root.page == 5 || root.page == 6 || root.page == 7 || root.page == 8) : VerticalLayout {
             spacing: 7px;
             if root.notice-en != "" : TextEdit {
                 read-only: true;

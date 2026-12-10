@@ -937,3 +937,34 @@ fn zram_runtime_cli_previews_without_requesting_auth_and_rejects_other_units() {
     }
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn device_tools_do_not_start_vendor_commands_or_read_hosts_on_preview() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .output()
+            .unwrap()
+    };
+    assert!(run(&["--inspect", "device", "--en"]).status.success());
+    for op in [
+        "deck-calibrate-sticks",
+        "deck-calibrate-triggers",
+        "hosts-steam-draft",
+    ] {
+        let preview = run(&["--action", op]);
+        assert!(preview.status.success());
+        let text = String::from_utf8_lossy(&preview.stdout);
+        assert!(text.contains("No changes made"));
+        assert!(!run(&["--action", op, "/tmp/alternate"]).status.success());
+        assert!(
+            !run(&["--action", op, "--system", "--apply"])
+                .status
+                .success()
+        );
+    }
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+}

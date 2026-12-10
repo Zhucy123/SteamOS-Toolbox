@@ -1,8 +1,8 @@
 use std::sync::atomic::AtomicBool;
 use std::{env, fmt::Write as _, process::ExitCode};
 use steamdeck_toolbox::{
-    actions::Action, advanced, cache, catalog, clover, decky_store, dualboot, flatpak, gaming,
-    launchers, ntfs, proton, size, system, zram, zram_runtime,
+    actions::Action, advanced, cache, catalog, clover, decky_store, device_tools, dualboot,
+    flatpak, gaming, launchers, ntfs, proton, size, system, zram, zram_runtime,
 };
 
 #[derive(Clone, Copy)]
@@ -15,6 +15,7 @@ enum View {
     Gaming,
     DeckyStore,
     Clover,
+    Device,
 }
 
 impl View {
@@ -28,6 +29,7 @@ impl View {
             5 => Self::Gaming,
             6 => Self::DeckyStore,
             7 => Self::Clover,
+            8 => Self::Device,
             _ => Self::System,
         }
     }
@@ -237,6 +239,41 @@ fn report(view: View) -> Report {
                 }
                 out.line(entry.guide(), entry.guide());
             }
+        }
+        View::Device => {
+            let info = system::inspect();
+            if device_tools::Calibration::allowed_on(info.host_os, info.family) {
+                for (zh, en, op) in [
+                    (
+                        "摇杆校准",
+                        "Thumbstick calibration",
+                        device_tools::Calibration::Thumbsticks,
+                    ),
+                    (
+                        "扳机校准",
+                        "Trigger calibration",
+                        device_tools::Calibration::Triggers,
+                    ),
+                ] {
+                    if op.available() {
+                        out.line(
+                            format!("{zh}：可打开原厂工具"),
+                            format!("{en}: built-in calibration available"),
+                        );
+                    } else {
+                        out.line(
+                            format!("{zh}：缺少设备自带工具或 Konsole"),
+                            format!("{en}: built-in tool or Konsole unavailable"),
+                        );
+                    }
+                }
+            } else {
+                out.line("Valve 的内置校准仅适用于运行 SteamOS 的 Steam Deck。", "Valve’s built-in calibration is only available on a Steam Deck running SteamOS.");
+            }
+            out.line(
+                "Hosts 操作只导出备份和建议，不改系统文件或 DNS。",
+                "Hosts tools export a backup and proposal. System files and DNS are not changed.",
+            );
         }
         View::Clover => {
             out.line(
@@ -575,6 +612,8 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
     use slint::ComponentHandle;
     let app = Toolbox::new()?;
     app.set_clover_only(clover_only);
+    app.set_calibrate_sticks(device_tools::Calibration::Thumbsticks.available());
+    app.set_calibrate_triggers(device_tools::Calibration::Triggers.available());
     let prefs = steamdeck_toolbox::preferences::read();
     app.on_catalog_contains(|selection, id| selection.split(',').any(|s| s.trim() == id.as_str()));
     app.on_catalog_toggle(|selection, id, selected| {
@@ -749,6 +788,9 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
             51 => "ntfs-unregister",
             52 => "zram-pause",
             53 => "zram-resume",
+            54 => "deck-calibrate-sticks",
+            55 => "deck-calibrate-triggers",
+            56 => "hosts-steam-draft",
             _ => return,
         };
         let scope = if system {
@@ -896,7 +938,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--clover-settings opens the standalone settings window.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store|clover [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-shortcut|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|zram-export|zram-pause|zram-resume|ntfs-draft|ntfs-rollback|ntfs-mount-ro|ntfs-unmount|ntfs-check|ntfs-register-ro|ntfs-unregister|clover-backup|clover-rehearse|clover-settings-draft|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n--clover-settings opens the standalone settings window.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store|clover|device [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-shortcut|uninstall|update|ge-install|ge-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|zram-export|zram-pause|zram-resume|deck-calibrate-sticks|deck-calibrate-triggers|hosts-steam-draft|ntfs-draft|ntfs-rollback|ntfs-mount-ro|ntfs-unmount|ntfs-check|ntfs-register-ro|ntfs-unregister|clover-backup|clover-rehearse|clover-settings-draft|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-store-install|decky-store-update|decky-service-install|decky-service-remove|decky-service-start|decky-service-stop|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--search-flathub") if (2..=3).contains(&args.len()) => {
@@ -933,6 +975,7 @@ fn main() -> ExitCode {
                 "gaming" => View::Gaming,
                 "decky-store" => View::DeckyStore,
                 "clover" => View::Clover,
+                "device" => View::Device,
                 _ => {
                     eprintln!("Expected system, flatpak, caches, manage, advanced or gaming.");
                     return ExitCode::from(2);

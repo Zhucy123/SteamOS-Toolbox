@@ -1,8 +1,8 @@
 use crate::{
-    clover, decky, decky_service, decky_store,
+    clover, decky, decky_service, decky_store, device_tools,
     flatpak::{self, Scope},
-    gaming, launchers, maintenance, ntfs, ntfs_persistent, ntfs_session, proton, shortcuts, zram,
-    zram_runtime,
+    gaming, hosts, launchers, maintenance, ntfs, ntfs_persistent, ntfs_session, proton, shortcuts,
+    zram, zram_runtime,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -22,6 +22,8 @@ pub enum Action {
     Gaming(gaming::Request),
     ZramDraft(zram::Profile),
     ZramRuntime(zram_runtime::Request),
+    Calibration(device_tools::Calibration),
+    HostsDraft,
     NtfsDraft(ntfs::Selection),
     NtfsRollback(ntfs::Rollback),
     NtfsSession(ntfs_session::Request),
@@ -61,6 +63,17 @@ impl Action {
             }
             "game-install" | "game-launch" | "game-guide" => {
                 Err("Gaming handoffs do not support --system.")
+            }
+            "deck-calibrate-sticks" | "deck-calibrate-triggers"
+                if matches!(scope, Scope::User) && target.is_empty() =>
+            {
+                device_tools::Calibration::parse(op).map(Self::Calibration)
+            }
+            "hosts-steam-draft" if matches!(scope, Scope::User) && target.is_empty() => {
+                Ok(Self::HostsDraft)
+            }
+            "deck-calibrate-sticks" | "deck-calibrate-triggers" | "hosts-steam-draft" => {
+                Err("Use the desktop user with no target.")
             }
             "zram-pause" | "zram-resume" if matches!(scope, Scope::User) => {
                 zram_runtime::Request::parse(op, target).map(Self::ZramRuntime)
@@ -218,6 +231,8 @@ impl Action {
                 "校验 {} 内的两个私有副本，并生成回滚副本。不修改 /etc/fstab。",
                 draft.id()
             ),
+            (Self::Calibration(op), _) => op.describe(en),
+            (Self::HostsDraft, _) => hosts::describe(en),
             (Self::ZramRuntime(op), _) => op.describe(en),
             (Self::ZramDraft(profile), _) => {
                 let dest = zram::destination(*profile)
@@ -367,6 +382,8 @@ impl Action {
                     .map(|p| Some(p.display().to_string()))
                     .map_err(|e| e.to_string());
             }
+            Self::Calibration(op) => return op.launch().map(Some).map_err(|e| e.to_string()),
+            Self::HostsDraft => return hosts::export().map(Some).map_err(|e| e.to_string()),
             Self::ZramRuntime(request) => {
                 return request.execute().map(Some).map_err(|e| e.to_string());
             }
