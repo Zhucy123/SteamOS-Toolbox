@@ -27,11 +27,22 @@ if "$tool" --action clover-release-stage "$scratch/modified/CLOVERX64.efi.zip" -
   exit 1
 fi
 test "$(find "$root" -maxdepth 1 -type d -name 'clover-release-*' -printf '%f\n')" = "$folder"
+"$tool" --action clover-release-rehearse "$folder" --apply
+vm=$(find "$root" -maxdepth 1 -type d -name 'clover-vm-*' -print)
+cmp "$root/$folder/CLOVERX64.efi" "$vm/EFI/BOOT/BOOTX64.EFI"
+cmp "$vm/EFI/BOOT/BOOTX64.EFI" "$vm/EFI/CLOVER/CLOVERX64.efi"
+grep -F '<integer>-1</integer>' "$vm/EFI/CLOVER/config.plist"
+test "$(find "$vm" -type f | wc -l)" = 4
 touch "$root/$folder/extra.efi"
 if "$tool" --action clover-release-verify "$folder" --apply; then
   echo 'Unexpected file should prevent verification' >&2
   exit 1
 fi
+if "$tool" --action clover-release-rehearse "$folder" --apply; then
+  echo 'Foreign stage contents should prevent rehearsal' >&2
+  exit 1
+fi
+test "$(find "$root" -maxdepth 1 -type d -name 'clover-vm-*' -print)" = "$vm"
 rm "$root/$folder/extra.efi"
 printf '\000' | dd of="$root/$folder/CLOVERX64.efi" bs=1 seek=0 conv=notrunc status=none
 if "$tool" --action clover-release-verify "$folder" --apply; then

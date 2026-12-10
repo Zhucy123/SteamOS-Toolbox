@@ -26,6 +26,7 @@ const URL: &str =
 pub enum Release {
     Stage(PathBuf),
     Verify(String),
+    Rehearse(String),
 }
 
 impl Release {
@@ -45,12 +46,18 @@ impl Release {
                 }
                 Ok(Self::Stage(path.to_path_buf()))
             }
-            "clover-release-verify" => target
+            "clover-release-verify" | "clover-release-rehearse" => target
                 .strip_prefix("clover-release-")
                 .filter(|x| {
                     (5..=24).contains(&x.len()) && x.bytes().all(|b| b.is_ascii_alphanumeric())
                 })
-                .map(|_| Self::Verify(target.to_owned()))
+                .map(|_| {
+                    if op == "clover-release-verify" {
+                        Self::Verify(target.to_owned())
+                    } else {
+                        Self::Rehearse(target.to_owned())
+                    }
+                })
                 .ok_or("Use the clover-release- folder name shown by the staging operation."),
             _ => Err("Unknown Clover release operation."),
         }
@@ -64,6 +71,8 @@ impl Release {
             (Self::Stage(_), false) => format!(
                 "校验 Clover {VERSION} 官方文件，仅将校验后的 x86-64 引导文件保存到私有目录。不写入 EFI 或修改固件设置。"
             ),
+            (Self::Rehearse(_), true) => "Create a private UEFI rehearsal file tree for a disposable VM. Includes a virtual-media fallback path and no drivers, scripts, or automatic OS selection. Never write this rehearsal to a system EFI partition.".into(),
+            (Self::Rehearse(_), false) => "在私有目录生成 Clover 引导演练文件。仅用于单独的 VM。不自动启动系统，不写入 EFI 分区。".into(),
             (Self::Verify(_), true) => format!(
                 "Verify that the private Clover {VERSION} stage still contains only the original x86-64 loader and exact release record. Does not write EFI."
             ),
@@ -75,9 +84,14 @@ impl Release {
     pub(super) fn run(&self, home: &Path, uid: u32) -> io::Result<PathBuf> {
         match self {
             Self::Stage(zip) => stage(&read_archive(zip)?, home, uid),
+            Self::Rehearse(id) => {
+                let root = drafts(home, uid)?;
+                let loader = verified_private_loader(&root.join(id), uid)?;
+                prepare_rehearsal(&root, &loader)
+            }
             Self::Verify(id) => {
                 let path = drafts(home, uid)?.join(id);
-                verify(&path, uid)?;
+                verified_private_loader(&path, uid)?;
                 Ok(path)
             }
         }
@@ -178,7 +192,7 @@ fn record() -> io::Result<Vec<u8>> {
     .map_err(io::Error::other)
 }
 
-fn verify(path: &Path, uid: u32) -> io::Result<()> {
+fn verified_private_loader(path: &Path, uid: u32) -> io::Result<Vec<u8>> {
     private(path, uid, 0o077)?;
     let dir = snapshot::open_dir(path)?;
     let base = snapshot::fd_path(&dir);
@@ -205,7 +219,7 @@ fn verify(path: &Path, uid: u32) -> io::Result<()> {
     {
         return Err(invalid());
     }
-    Ok(())
+    Ok(loader)
 }
 
 fn stage(archive: &[u8], home: &Path, uid: u32) -> io::Result<PathBuf> {
@@ -217,9 +231,44 @@ fn stage(archive: &[u8], home: &Path, uid: u32) -> io::Result<PathBuf> {
         .tempdir_in(&root)?;
     file(stage.path(), LOADER, &loader)?;
     file(stage.path(), RECEIPT, &record()?)?;
-    verify(stage.path(), uid)?;
+    verified_private_loader(stage.path(), uid)?;
     snapshot::open_dir(stage.path())?.sync_all()?;
     snapshot::publish(stage, &root)
+}
+
+// The vendor documents -1 as a visible menu with automatic boot disabled.
+const VM_CONFIG: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>Boot</key>
+  <dict><key>Timeout</key><integer>-1</integer></dict>
+  <key>GUI</key>
+  <dict><key>TextOnly</key><true/></dict>
+</dict>
+</plist>
+"#;
+
+fn prepare_rehearsal(root: &Path, loader: &[u8]) -> io::Result<PathBuf> {
+    let work = tempfile::Builder::new()
+        .prefix(".clover-vm-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(root)?;
+    for path in ["EFI", "EFI/BOOT", "EFI/CLOVER"] {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(work.path().join(path))?;
+    }
+    file(&work.path().join("EFI/BOOT"), "BOOTX64.EFI", loader)?;
+    file(&work.path().join("EFI/CLOVER"), LOADER, loader)?;
+    file(&work.path().join("EFI/CLOVER"), "config.plist", VM_CONFIG)?;
+    file(work.path(), "clover-release-v1.json", &record()?)?;
+    // Only the private VM tree receives a fallback boot path. No machine
+    // mount, disk device, or virtual firmware state is touched by the app.
+    for path in ["EFI/BOOT", "EFI/CLOVER", "EFI", ""] {
+        snapshot::open_dir(&work.path().join(path))?.sync_all()?;
+    }
+    snapshot::publish(work, root)
 }
 
 #[cfg(test)]

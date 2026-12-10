@@ -518,8 +518,8 @@ export component Toolbox inherits Window {
             }
             esp-operation := ComboBox {
                 enabled: !root.busy && !root.confirming;
-                model: root.english ? ["Whole EFI backup", "Rehearse files", "Verify mounted EFI", "Stage official Clover ZIP", "Verify staged Clover"]
-                                    : ["完整 EFI 备份", "文件恢复演练", "校验 EFI 文件", "保存 Clover 引导文件", "校验 Clover 文件"];
+                model: root.english ? ["Whole EFI backup", "Rehearse files", "Verify mounted EFI", "Stage official Clover ZIP", "Verify staged Clover", "Prepare isolated Clover VM"]
+                                    : ["完整 EFI 备份", "文件恢复演练", "校验 EFI 文件", "保存 Clover 引导文件", "校验 Clover 文件", "生成 Clover 演练文件"];
             }
             Button {
                 text: root.english ? "Preview EFI action" : "预览 EFI 操作";

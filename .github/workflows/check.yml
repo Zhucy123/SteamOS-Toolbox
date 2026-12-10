@@ -43,6 +43,15 @@ jobs:
           trap 'rm -rf "$work"' EXIT
           curl --fail --silent --show-error --location --max-time 45 https://github.com/CloverHackyColor/CloverBootloader/releases/download/5176/CLOVERX64.efi.zip -o "$work/CLOVERX64.efi.zip"
           bash ci/clover-release-smoke.sh target/release/steamos-toolbox "$work/CLOVERX64.efi.zip"
+          sudo apt-get install -y qemu-system-x86 ovmf mtools tesseract-ocr dosfstools
+          bash ci/clover-ovmf-smoke.sh target/release/steamos-toolbox "$work/CLOVERX64.efi.zip"
+      - name: Preserve failed Clover VM display
+        if: failure() && github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: clover-ovmf-last-screen
+          path: ${{ runner.temp }}/clover-ovmf-last-screen.ppm
+          if-no-files-found: ignore
       - name: Verify both ZRAM profiles with the upstream generator in fixture mode
         run: |
           work=$(mktemp -d)
@@ -58,7 +67,7 @@ jobs:
         run: bash ci/hosts-smoke.sh target/release/steamos-toolbox-admin
       - name: Package beta
         run: |
-          pkg=steamos-toolbox-0.2.0-beta.37-linux-x86_64
+          pkg=steamos-toolbox-0.2.0-beta.38-linux-x86_64
           mkdir -p "dist/$pkg"
           install -m 755 target/release/steamos-toolbox "dist/$pkg/"
           install -m 755 target/release/steamos-toolbox-admin "dist/$pkg/"
@@ -100,7 +109,7 @@ jobs:
           '
       - uses: actions/upload-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.37-linux-x86_64
+          name: steamos-toolbox-0.2.0-beta.38-linux-x86_64
           path: dist/*.tar.gz*
 
 
@@ -112,7 +121,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.37-linux-x86_64
+          name: steamos-toolbox-0.2.0-beta.38-linux-x86_64
           path: dist
       - name: Build clean runtime-only test image
         run: docker build --pull -f ci/Dockerfile.runtime-smoke -t toolbox-runtime-smoke .

@@ -447,7 +447,7 @@ impl Request {
     pub fn parse(op: &str, target: &str) -> Result<Self, &'static str> {
         match op {
             "clover-backup" => Self::standard(target).map(Self::Backup),
-            "clover-release-stage" | "clover-release-verify" => {
+            "clover-release-stage" | "clover-release-verify" | "clover-release-rehearse" => {
                 release::Release::parse(op, target).map(Self::Release)
             }
             "clover-esp-backup" => Self::standard(target).map(Self::EspBackup),
