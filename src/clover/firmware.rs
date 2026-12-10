@@ -1,8 +1,13 @@
 //! Read-only UEFI inventory. An entry pointing at a loader is not proof that it boots.
+use super::{Request, release, snapshot};
 use std::{
+    ffi::OsStr,
     fs::{File, OpenOptions},
     io::{self, Read},
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, OpenOptionsExt},
+    },
     path::Path,
 };
 
@@ -225,6 +230,134 @@ pub fn inspect() -> io::Result<Inventory> {
     inventory(Path::new(&format!("/proc/self/fd/{fd}")))
 }
 
+/// A read-only reorder proposal for one already-existing, verified entry.
+#[derive(Debug, PartialEq, Eq)]
+pub struct OrderPlan {
+    pub clover: u16,
+    pub before: Vec<u16>,
+    pub after: Vec<u16>,
+    pub next: Option<u16>,
+}
+
+fn certified_esp_record(text: &str) -> io::Result<String> {
+    const ESP_TYPE: &str = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
+    fn field<'a>(text: &'a str, key: &str) -> io::Result<&'a str> {
+        let mut values = text.lines().filter_map(|line| line.strip_prefix(key));
+        let first = values.next().ok_or_else(invalid)?;
+        if values.next().is_some() {
+            return Err(invalid());
+        }
+        Ok(first)
+    }
+    let id = field(text, "E:ID_PART_ENTRY_UUID=")?;
+    let valid_guid = id.len() == 36
+        && id.bytes().enumerate().all(|(offset, byte)| {
+            if [8, 13, 18, 23].contains(&offset) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+        && id != "00000000-0000-0000-0000-000000000000";
+    if !valid_guid
+        || field(text, "E:ID_PART_ENTRY_SCHEME=")? != "gpt"
+        || !field(text, "E:ID_PART_ENTRY_TYPE=")?.eq_ignore_ascii_case(ESP_TYPE)
+    {
+        return Err(io::Error::other(
+            "The mounted device is not identified as a GPT ESP.",
+        ));
+    }
+    Ok(id.to_ascii_lowercase())
+}
+
+fn esp_id(esp: &File) -> io::Result<String> {
+    let device = esp.metadata()?.dev();
+    let name = format!(
+        "/run/udev/data/b{}:{}",
+        libc::major(device),
+        libc::minor(device)
+    );
+    let f = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(name)?;
+    let metadata = f.metadata()?;
+    if !metadata.is_file() || metadata.uid() != 0 || metadata.mode() & 0o022 != 0 {
+        return Err(invalid());
+    }
+    let mut text = String::new();
+    f.take(32 * 1024 + 1).read_to_string(&mut text)?;
+    if text.len() > 32 * 1024 {
+        return Err(invalid());
+    }
+    certified_esp_record(&text)
+}
+
+pub(super) fn checked_loader(esp: &File) -> io::Result<()> {
+    let efi = snapshot::named_dir(esp, "EFI")?;
+    let dir = snapshot::named_dir(&efi, "CLOVER")?;
+    let bytes = snapshot::bounded(&dir, OsStr::new("CLOVERX64.efi"), release::LOADER_LEN)?;
+    if !release::official_loader(&bytes) {
+        return Err(io::Error::other(
+            "The selected ESP does not contain the exact supported official Clover loader.",
+        ));
+    }
+    Ok(())
+}
+
+fn propose(inv: &Inventory, partition: &str) -> io::Result<OrderPlan> {
+    let mut clover = None;
+    for entry in &inv.ordered {
+        let option = entry.option.as_ref().ok_or_else(|| {
+            io::Error::other("An ordered firmware entry cannot be read and classified.")
+        })?;
+        if option.loader == Loader::Clover
+            && option.partition_id.as_deref() == Some(partition)
+            && (!option.active || clover.replace(entry.id).is_some())
+        {
+            return Err(io::Error::other(
+                "Clover is inactive or ambiguous on the selected partition.",
+            ));
+        }
+    }
+    let clover = clover.ok_or_else(|| {
+        io::Error::other("No active existing Clover entry matches the selected GPT ESP.")
+    })?;
+    let before = inv.ordered.iter().map(|entry| entry.id).collect::<Vec<_>>();
+    let mut after = Vec::with_capacity(before.len());
+    after.push(clover);
+    after.extend(before.iter().copied().filter(|entry| *entry != clover));
+    Ok(OrderPlan {
+        clover,
+        before,
+        after,
+        next: inv.next,
+    })
+}
+
+/// Restrict evidence to the explicitly selected standard mount, the system udev
+/// record keyed by its device, and a fresh read of the real EFI variables.
+/// This entry point has no firmware or disk write path.
+pub fn plan_first(mount: &str) -> io::Result<OrderPlan> {
+    let mount = Path::new(Request::standard(mount).map_err(io::Error::other)?);
+    let esp = snapshot::esp_root(mount)?;
+    let metadata = esp.metadata()?;
+    let partition = esp_id(&esp)?;
+    checked_loader(&esp)?;
+    let firmware = inspect()?;
+    let now = snapshot::esp_root(mount)?.metadata()?;
+    if (metadata.dev(), metadata.ino()) != (now.dev(), now.ino()) || esp_id(&esp)? != partition {
+        return Err(io::Error::other("The selected EFI mount changed; retry."));
+    }
+    checked_loader(&esp)?;
+    if firmware != inspect()? {
+        return Err(io::Error::other(
+            "Firmware boot options changed while checking; retry.",
+        ));
+    }
+    propose(&firmware, &partition)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,6 +429,58 @@ mod tests {
         write("BootOrder", &[7, 0, 0, 0, 2, 0]);
         write("BootNext", &[7, 0, 0, 0, 1]);
         assert!(inventory(root).is_err());
+    }
+
+    #[test]
+    fn order_plan_preserves_every_other_entry_and_rejects_ambiguous_targets() {
+        let target = "00112233-4455-6677-8899-aabbccddeeff";
+        let option = |id, data: Vec<u8>| Entry {
+            id,
+            option: parse_option(&data),
+        };
+        let mut inv = Inventory {
+            current: Some(3),
+            next: Some(9),
+            ordered: vec![
+                option(3, boot_option(STEAMOS, true)),
+                option(9, boot_option(WINDOWS, true)),
+                option(4, boot_option(CLOVER, true)),
+                option(22, boot_option(FALLBACK, true)),
+            ],
+        };
+        let plan = propose(&inv, target).unwrap();
+        assert_eq!(plan.before, [3, 9, 4, 22]);
+        assert_eq!(plan.after, [4, 3, 9, 22]);
+        assert_eq!(plan.next, Some(9));
+        assert!(propose(&inv, "ffffffff-ffff-ffff-ffff-ffffffffffff").is_err());
+        inv.ordered.push(option(5, boot_option(CLOVER, true)));
+        assert!(propose(&inv, target).is_err());
+        inv.ordered.pop();
+        inv.ordered[2].option.as_mut().unwrap().active = false;
+        assert!(propose(&inv, target).is_err());
+        inv.ordered[2].option.as_mut().unwrap().active = true;
+        inv.ordered[1].option = None;
+        assert!(propose(&inv, target).is_err());
+    }
+
+    #[test]
+    fn udev_evidence_requires_one_valid_nonzero_gpt_esp_identity() {
+        let pattern = "E:ID_PART_ENTRY_UUID=00112233-4455-6677-8899-AABBCCDDEEFF\nE:ID_PART_ENTRY_SCHEME=gpt\nE:ID_PART_ENTRY_TYPE=C12A7328-F81F-11D2-BA4B-00A0C93EC93B\n";
+        assert_eq!(
+            certified_esp_record(pattern).unwrap(),
+            "00112233-4455-6677-8899-aabbccddeeff"
+        );
+        assert!(certified_esp_record(&format!("{pattern}E:ID_PART_ENTRY_SCHEME=dos\n")).is_err());
+        assert!(certified_esp_record(&pattern.replace("=gpt", "=dos")).is_err());
+        assert!(certified_esp_record(&pattern.replace("C12A", "FFAA")).is_err());
+        assert!(
+            certified_esp_record(&pattern.replace(
+                "00112233-4455-6677-8899-AABBCCDDEEFF",
+                "00000000-0000-0000-0000-000000000000"
+            ))
+            .is_err()
+        );
+        assert!(plan_first("/tmp/not-an-esp").is_err());
     }
 
     #[test]

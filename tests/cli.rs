@@ -1348,3 +1348,31 @@ fn clover_inspection_reports_firmware_order_read_only_without_creating_state() {
     );
     assert!(!home.exists());
 }
+
+#[test]
+fn clover_reorder_is_read_only_and_has_no_apply_or_path_override() {
+    let temp = tempfile::tempdir().unwrap();
+    let fake = temp.path().join("EFI-not-mounted");
+    std::fs::create_dir(&fake).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", temp.path())
+            .output()
+            .unwrap()
+    };
+    let err = run(&["--clover-order-plan", fake.to_str().unwrap()]);
+    assert!(!err.status.success());
+    assert!(
+        String::from_utf8_lossy(&err.stderr)
+            .contains("Cannot generate a verified Clover order plan:")
+    );
+    assert_eq!(
+        run(&["--clover-order-plan", "/esp", "--apply"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 1);
+    assert_eq!(std::fs::read_dir(&fake).unwrap().count(), 0);
+}

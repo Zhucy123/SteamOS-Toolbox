@@ -411,6 +411,15 @@ mod tests {
         assert!(run().is_err());
         let installed = mount.join("EFI/CLOVER");
         assert!(installed.join(LOADER).is_file());
+        super::super::firmware::checked_loader(&esp).unwrap();
+        let loader_path = installed.join(LOADER);
+        let official = fs::read(&loader_path).unwrap();
+        let mut changed = official.clone();
+        let last = changed.last_mut().unwrap();
+        *last ^= 1;
+        fs::write(&loader_path, changed).unwrap();
+        assert!(super::super::firmware::checked_loader(&esp).is_err());
+        fs::write(&loader_path, official).unwrap();
         assert!(!mount.join("EFI/BOOT").exists());
         fs::write(installed.join(CONFIG), b"unrelated edit").unwrap();
         assert!(undo(&efi, &receipt, uid, current()).is_err());
