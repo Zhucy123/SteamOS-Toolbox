@@ -4,7 +4,7 @@ use ring::signature::{ED25519, UnparsedPublicKey};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{File, OpenOptions},
-    io::{self, Read, Seek, Write},
+    io::{self, BufRead, BufReader, Read, Seek, Write},
     os::unix::fs::OpenOptionsExt,
     path::Path,
 };
@@ -189,6 +189,46 @@ pub fn verify(
     verify_inner(archive, manifest, sig, public_key, None)
 }
 
+/// Produce the exact bytes to sign. This does not establish provenance or
+/// require any private key; the maintainer must review the input separately.
+pub fn prepare_manifest(archive: &Path) -> io::Result<Vec<u8>> {
+    let name = archive
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| invalid("A canonical Toolbox release archive name is required."))?;
+    let ver = name
+        .strip_prefix("steamos-toolbox-")
+        .and_then(|s| s.strip_suffix("-linux-x86_64.tar.gz"))
+        .filter(|s| version(s))
+        .ok_or_else(|| invalid("A canonical Toolbox release archive name is required."))?;
+    let mut source = regular(archive, MAX_ARCHIVE)?.take(MAX_ARCHIVE + 1);
+    let mut snapshot = tempfile::tempfile()?;
+    let mut digest = Sha256::new();
+    let mut count = 0;
+    let mut buf = [0; 65_536];
+    loop {
+        let n = source.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        count += n as u64;
+        if count > MAX_ARCHIVE {
+            return Err(invalid("Release archive exceeds its size limit."));
+        }
+        digest.update(&buf[..n]);
+        snapshot.write_all(&buf[..n])?;
+    }
+    snapshot.rewind()?;
+    inspect_archive(snapshot, ver, None)?;
+    let manifest = format!(
+        "{DOMAIN}\ntarget={TARGET}\nversion={ver}\narchive={name}\nsize={count}\nsha256={:x}\n",
+        digest.finalize()
+    )
+    .into_bytes();
+    parse(&manifest)?;
+    Ok(manifest)
+}
+
 pub fn stage(
     archive: &Path,
     manifest: &Path,
@@ -334,13 +374,18 @@ pub fn select(
 }
 
 fn extract_binaries(snapshot: impl Read, version: &str, output: &Path) -> io::Result<()> {
+    inspect_archive(snapshot, version, Some(output))
+}
+
+fn inspect_archive(snapshot: impl Read, version: &str, output: Option<&Path>) -> io::Result<()> {
     use std::collections::HashSet;
     const BAD: &str = "Signed archive is not in the supported Toolbox release layout.";
     const MAX_PAYLOAD: u64 = 96 * 1024 * 1024;
     const PROGRAMS: [&str; 2] = ["steamos-toolbox", "steamos-toolbox-admin"];
     let root = format!("steamos-toolbox-{version}-{TARGET}");
     let prefix = format!("{root}/");
-    let decoder = flate2::read::GzDecoder::new(snapshot).take(MAX_PAYLOAD + 1024 * 1024);
+    let decoder =
+        flate2::bufread::GzDecoder::new(BufReader::new(snapshot)).take(MAX_PAYLOAD + 1024 * 1024);
     let mut archive = tar::Archive::new(decoder);
     let mut seen = HashSet::new();
     let mut payload = 0;
@@ -377,16 +422,22 @@ fn extract_binaries(snapshot: impl Read, version: &str, output: &Path) -> io::Re
                 if &header[..7] != b"\x7fELF\x02\x01\x01" || header[18..20] != [0x3e, 0] {
                     return Err(invalid(BAD));
                 }
-                let mut file = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o500)
-                    .open(output.join(name))?;
-                file.write_all(&header)?;
-                if io::copy(&mut entry, &mut file)? != size - 20 {
+                let copied = if let Some(output) = output {
+                    let mut file = OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o500)
+                        .open(output.join(name))?;
+                    file.write_all(&header)?;
+                    let copied = io::copy(&mut entry, &mut file)?;
+                    file.sync_all()?;
+                    copied
+                } else {
+                    io::copy(&mut entry, &mut io::sink())?
+                };
+                if copied != size - 20 {
                     return Err(invalid(BAD));
                 }
-                file.sync_all()?;
             }
             "steamdeck-toolbox" | "clover-settings"
                 if kind.is_symlink()
@@ -412,6 +463,30 @@ fn extract_binaries(snapshot: impl Read, version: &str, output: &Path) -> io::Re
             .all(|p| seen.contains(&format!("{prefix}{p}")))
     {
         return Err(invalid(BAD));
+    }
+    if output.is_none() {
+        // Sign only a complete single gzip stream and reject bytes hidden
+        // past the tar terminator. Tar already consumed the first zero block.
+        let mut trailer = archive.into_inner();
+        let mut buf = [0_u8; 4096];
+        let mut count = 0;
+        loop {
+            let n = trailer.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            count += n;
+            if buf[..n].iter().any(|byte| *byte != 0) {
+                return Err(invalid(BAD));
+            }
+        }
+        if count < 512
+            || count % 512 != 0
+            || trailer.limit() == 0
+            || !trailer.into_inner().into_inner().fill_buf()?.is_empty()
+        {
+            return Err(invalid(BAD));
+        }
     }
     Ok(())
 }

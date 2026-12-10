@@ -19,7 +19,9 @@ openssl pkey -in "$work/private.pem" -pubout -outform DER -out "$work/public.der
 key=$(od -An -v -tx1 -j12 "$work/public.der" | tr -d ' \n')
 set -- $(sha256sum "$archive")
 printf 'SteamOS Toolbox release manifest v1\ntarget=linux-x86_64\nversion=%s\narchive=%s\nsize=%s\nsha256=%s\n' \
-  "$version" "$name" "$(stat -c %s "$archive")" "$1" > "$work/manifest"
+  "$version" "$name" "$(stat -c %s "$archive")" "$1" > "$work/independent-manifest"
+"$binary" --prepare-release-manifest "$archive" > "$work/manifest"
+cmp "$work/manifest" "$work/independent-manifest"
 openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$work/manifest" -out "$work/signature"
 "$binary" --verify-release "$archive" "$work/manifest" "$work/signature" --public-key "$key" | grep -F "Verified SteamOS Toolbox $version"
 staged="$work/staged"
@@ -40,6 +42,30 @@ if "$binary" --verify-release "$work/$name" "$work/manifest" "$work/signature" -
   echo 'Corrupted archive unexpectedly passed' >&2
   exit 1
 fi
+mkdir "$work/bad-trailer" "$work/bad-crc" "$work/link" "$work/tar-tail"
+cp "$archive" "$work/bad-trailer/$name"
+printf 'not part of this gzip stream' >> "$work/bad-trailer/$name"
+cp "$archive" "$work/bad-crc/$name"
+python3 - "$work/bad-crc/$name" <<'PY_CRC'
+import sys
+with open(sys.argv[1], 'r+b') as f:
+    f.seek(-8, 2)
+    old = f.read(1)[0]
+    f.seek(-8, 2)
+    f.write(bytes([old ^ 1]))
+PY_CRC
+ln -s "$archive" "$work/link/$name"
+{ gzip -dc "$archive"; printf 'unapproved tar data after the terminator'; } | gzip -c > "$work/tar-tail/$name"
+wrong_version="$work/steamos-toolbox-99.0.0-beta.2-linux-x86_64.tar.gz"
+cp "$archive" "$wrong_version"
+for bad in "$work"/{bad-trailer,bad-crc,link,tar-tail}/"$name" "$work/$name" "$wrong_version"; do
+  if "$binary" --prepare-release-manifest "$bad" > "$work/rejected-manifest"; then
+    echo 'Malformed or symlinked package produced signing input' >&2
+    exit 1
+  fi
+  test ! -s "$work/rejected-manifest"
+done
+echo 'Canonical signing input matches an independent manifest; bad gzip CRC, trailing data and symlinks refused.'
 echo 'Actual release archive and independently generated Ed25519 test signature verified; corrupted copy rejected.'
 if "$binary" --stage-release "$work/$name" "$work/manifest" "$work/signature" --public-key "$key" --to "$work/bad-stage"; then
   echo 'Corrupted archive unexpectedly staged' >&2

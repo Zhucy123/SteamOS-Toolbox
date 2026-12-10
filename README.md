@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.74`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.75`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -244,6 +244,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 
 ### 离线验证发布包
 
+维护者可先在离线机器上运行 `./steamos-toolbox --prepare-release-manifest ARCHIVE > release.manifest`。命令检查发行包文件名、x86-64 二进制布局和压缩包完整性，再输出待签名的原始字节；不会读取密钥、安装或执行包内程序。签名前仍须独立核对包的构建来源。已有可信 Ed25519 私钥时，在离线环境运行 `openssl pkeyutl -sign -rawin -inkey /私钥路径 -in release.manifest -out release.sig`。只分发压缩包、原样清单和 64 字节签名，不上传私钥。正式签名密钥、公钥分发和自动更新尚未启用。
+
 `./steamos-toolbox --verify-release ARCHIVE MANIFEST SIGNATURE --public-key HEX` 使用你从独立可信渠道取得的原始 Ed25519 公钥（32 字节，64 个小写十六进制字符）验证签名，并核对压缩包的文件名、大小和 SHA-256。不要信任与待验包同时下载、但未经独立验证的公钥。成功只说明文件与所提供公钥签名的清单一致；不会解压、运行、安装或自动更新。项目目前尚未设置正式发布签名公钥，CI 的临时密钥不作为项目发布信任来源。
 
 清单格式为下列六行（ASCII，每行一个 LF，包括末行；SHA-256 为 64 个小写十六进制字符）。签名文件是对清单原字节的 64 字节原始 Ed25519 签名：
@@ -251,8 +253,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.74
-archive=steamos-toolbox-0.2.0-beta.74-linux-x86_64.tar.gz
+version=0.2.0-beta.75
+archive=steamos-toolbox-0.2.0-beta.75-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```
