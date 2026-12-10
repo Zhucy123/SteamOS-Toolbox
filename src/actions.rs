@@ -17,6 +17,7 @@ pub enum Action {
     Uninstall(Scope, Vec<String>),
     Update(Scope),
     ProtonInstall(proton::SteamTarget, String),
+    ProtonOffline(proton::SteamTarget, proton::OfflineRequest),
     ProtonXzInstall(proton::SteamTarget, proton::XzFamily, String),
     ProtonRemove(proton::SteamTarget, String),
     SteamCache(maintenance::Request),
@@ -47,6 +48,13 @@ impl Action {
         } else {
             (op, proton::SteamTarget::Native)
         };
+        if proton_op == "proton-offline" {
+            if !matches!(scope, Scope::User) {
+                return Err("Proton compatibility tools are per-user, not system-wide.");
+            }
+            return proton::OfflineRequest::parse(target)
+                .map(|request| Self::ProtonOffline(steam_target, request));
+        }
         if matches!(
             proton_op,
             "ge-install"
@@ -297,6 +305,7 @@ impl Action {
             self,
             Self::ProtonInstall(_, _)
                 | Self::ProtonXzInstall(_, _, _)
+                | Self::ProtonOffline(_, _)
                 | Self::NativeLsfg(lsfg_native::Request::Stage)
                 | Self::Watt(watt::Request::Install, _)
                 | Self::DeckyStore(_)
@@ -429,6 +438,16 @@ impl Action {
                 "Update all Flatpak apps and runtimes in this scope.".to_owned()
             }
             (Self::Update(_), false) => "更新此范围内所有 Flatpak 应用及运行库。".to_owned(),
+            (Self::ProtonOffline(target, request), true) => format!(
+                "Install {} into {} from a local archive matching the pinned publisher SHA-256. No network access and no overwrite.",
+                request.tag(),
+                target.label(en)
+            ),
+            (Self::ProtonOffline(target, request), false) => format!(
+                "核对固定的发行包 SHA-256 后，将 {} 从本地安装到 {}；不联网、不覆盖。",
+                request.tag(),
+                target.label(en)
+            ),
             (Self::ProtonXzInstall(target, family, tag), true) => format!(
                 "Verify the publisher's stable x86_64 {} ({tag}) SHA-256 and install only for {}. Never touch the other Steam directory. Restart the selected Steam client.",
                 family.label(),
@@ -478,6 +497,12 @@ impl Action {
             }
             Self::Uninstall(scope, id) => flatpak::uninstall(*scope, id),
             Self::Update(scope) => flatpak::update(*scope),
+            Self::ProtonOffline(target, request) => {
+                return request
+                    .install(*target, cancel)
+                    .map(Some)
+                    .map_err(|e| e.to_string());
+            }
             Self::ProtonXzInstall(target, family, tag) => {
                 return proton::install_xz(*target, *family, tag, cancel)
                     .map(Some)

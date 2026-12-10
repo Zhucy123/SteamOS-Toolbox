@@ -1018,6 +1018,56 @@ fn proton_vendor_plans_require_family_specific_stable_tags_and_scope() {
 }
 
 #[test]
+fn offline_proton_preview_requires_pinned_version_and_user_scope() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .output()
+            .unwrap()
+    };
+    for (op, target, label) in [
+        (
+            "proton-offline",
+            "GE-Proton11-17|/does/not/exist.tar.gz",
+            "Native Steam",
+        ),
+        (
+            "proton-offline-flatpak",
+            "dwproton-11.0-18|/does/not/exist.tar.xz",
+            "Flatpak Steam",
+        ),
+    ] {
+        let preview = run(&["--action", op, target]);
+        assert!(preview.status.success());
+        let plan = String::from_utf8_lossy(&preview.stdout);
+        assert!(
+            plan.to_lowercase().contains(&label.to_lowercase())
+                && plan.contains("No network access"),
+            "{plan}"
+        );
+        assert!(
+            !run(&["--action", op, target, "--system", "--apply"])
+                .status
+                .success()
+        );
+    }
+    assert!(
+        !run(&["--action", "proton-offline", "latest|/tmp/archive"])
+            .status
+            .success()
+    );
+    assert!(
+        !run(&["--action", "proton-offline", "GE-Proton11-17|../archive"])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn cli_removal_keeps_same_version_in_other_steam_and_requires_flatpak_installation() {
     use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();

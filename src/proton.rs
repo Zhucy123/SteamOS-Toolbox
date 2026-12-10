@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256, Sha512};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     env, fs,
-    io::{self, BufReader, Read, Write},
+    io::{self, BufReader, Read, Seek, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, symlink},
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
@@ -647,6 +647,176 @@ fn github_agent() -> ureq::Agent {
         .into()
 }
 
+#[derive(Clone, Copy, Debug)]
+struct OfflineRelease {
+    tag: &'static str,
+    name: &'static str,
+    size: u64,
+    sha256: &'static str,
+}
+
+// Exact stable x86-64 assets and asset digests from the upstream GitHub
+// release metadata. The CLI accepts no user-provided checksum or release URL.
+const OFFLINE_RELEASES: &[OfflineRelease] = &[
+    OfflineRelease {
+        tag: "GE-Proton11-17",
+        name: "GE-Proton11-17-x86_64.tar.gz",
+        size: 598_770_705,
+        sha256: "2ea856b78585da26858095001c2f41daae4b418c024d26aa752e7b260fe94c78",
+    },
+    OfflineRelease {
+        tag: "cachyos-11.0-20261015-slr",
+        name: "proton-cachyos-11.0-20261015-slr-x86_64.tar.xz",
+        size: 347_335_620,
+        sha256: "35e16eab636724e3ed7aa8e2dbc33eb8e102e0c63bbc28b5a39af544c75d5bd3",
+    },
+    OfflineRelease {
+        tag: "dwproton-11.0-18",
+        name: "dwproton-11.0-18-x86_64.tar.xz",
+        size: 342_163_436,
+        sha256: "bfa4a6342238d0b88ab9588da3fd51ec69637008dfd82c2e2775a438e19e5290",
+    },
+];
+
+#[derive(Clone, Debug)]
+pub struct OfflineRequest {
+    release: OfflineRelease,
+    file: PathBuf,
+}
+
+impl OfflineRequest {
+    pub fn parse(target: &str) -> std::result::Result<Self, &'static str> {
+        let (tag, file) = target.split_once('|').ok_or(
+            "Use a supported exact Proton release tag and absolute archive path separated by |.",
+        )?;
+        let file = PathBuf::from(file);
+        if !file.is_absolute()
+            || file.file_name().is_none()
+            || file
+                .as_os_str()
+                .as_encoded_bytes()
+                .iter()
+                .any(|c| c.is_ascii_control() || *c == b'|')
+            || file.components().any(|c| matches!(c, Component::ParentDir))
+        {
+            return Err("Use a regular local archive at a clean absolute path.");
+        }
+        let release = OFFLINE_RELEASES
+            .iter()
+            .find(|r| r.tag == tag)
+            .copied()
+            .ok_or("This exact release is not pinned for offline installation.")?;
+        Ok(Self { release, file })
+    }
+
+    pub fn tag(&self) -> &'static str {
+        self.release.tag
+    }
+
+    pub fn install(&self, steam: SteamTarget, cancel: &AtomicBool) -> Result<String> {
+        if !cfg!(target_arch = "x86_64") || unsafe { libc::geteuid() } == 0 {
+            return Err("Use x86_64 and run as the regular Steam user.".into());
+        }
+        install_offline_at(&steam.root()?, &self.file, self.release, cancel)?;
+        Ok(self.release.tag.to_owned())
+    }
+}
+
+fn verified_offline_copy(
+    root: &Path,
+    input: &Path,
+    release: OfflineRelease,
+    cancel: &AtomicBool,
+) -> Result<fs::File> {
+    cancelled(cancel)?;
+    let mut source = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(input)?;
+    let metadata = source.metadata()?;
+    if !metadata.is_file()
+        || metadata.len() != release.size
+        || !(1..=MAX_DOWNLOAD).contains(&release.size)
+    {
+        return Err("Expected a regular local file of the exact published size.".into());
+    }
+    // Anonymous/open temporary file: extraction uses only the bytes we hashed,
+    // never reopens the source or hashes one pathname and extracts another.
+    let mut copy = tempfile::tempfile_in(root)?;
+    let mut hash = Sha256::new();
+    let mut total = 0;
+    let mut chunk = [0_u8; 128 * 1024];
+    loop {
+        cancelled(cancel)?;
+        let read = source.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        total += read as u64;
+        if total > release.size {
+            return Err("The archive changed during verification.".into());
+        }
+        let bytes = &chunk[..read];
+        hash.update(bytes);
+        copy.write_all(bytes)?;
+    }
+    if total != release.size || format!("{:x}", hash.finalize()) != release.sha256 {
+        return Err("The archive does not match the pinned official SHA-256.".into());
+    }
+    copy.rewind()?;
+    Ok(copy)
+}
+
+fn install_offline_at(
+    root: &Path,
+    input: &Path,
+    release: OfflineRelease,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let (stem, xz) = if let Some(stem) = release.name.strip_suffix(".tar.xz") {
+        (stem, true)
+    } else {
+        (
+            release
+                .name
+                .strip_suffix(".tar.gz")
+                .ok_or("Unknown offline archive format.")?,
+            false,
+        )
+    };
+    let archive = verified_offline_copy(root, input, release, cancel)?;
+    let dir = directory(root, true)?;
+    let final_path = dir.join(release.tag);
+    if fs::symlink_metadata(&final_path).is_ok() || fs::symlink_metadata(dir.join(stem)).is_ok() {
+        return Err("This Proton version already exists; nothing replaced.".into());
+    }
+    let stage = tempfile::Builder::new()
+        .prefix(".toolbox-proton-offline-")
+        .tempdir_in(&dir)?;
+    let unpacked = if xz {
+        let stream = xz2::stream::Stream::new_stream_decoder(256 * 1024 * 1024, 0)?;
+        extract_tar(
+            xz2::read::XzDecoder::new_stream(archive, stream),
+            stage.path(),
+            release.tag,
+            stem,
+            cancel,
+        )?
+    } else {
+        extract_tar(
+            GzDecoder::new(BufReader::new(archive)),
+            stage.path(),
+            release.tag,
+            stem,
+            cancel,
+        )?
+    };
+    cancelled(cancel)?;
+    fs::write(unpacked.join(MARKER), format!("{}\n", release.tag))?;
+    crate::safe_fs::rename_new(&unpacked, &final_path)?;
+    Ok(())
+}
+
 pub fn install(target: SteamTarget, requested: &str, cancel: &AtomicBool) -> Result<String> {
     if requested != "latest" && !valid_ge_tag(requested) {
         return Err("Invalid GE-Proton tag.".into());
@@ -906,6 +1076,69 @@ mod tests {
             assert!(select_xz(&release, family).is_err());
             release.prerelease = true;
             assert!(select_xz(&release, family).is_err());
+        }
+    }
+
+    #[test]
+    fn offline_proton_validates_both_formats_and_does_not_replace() {
+        let cancel = AtomicBool::new(false);
+        let test = tempfile::tempdir().unwrap();
+        for xz in [false, true] {
+            let name = if xz {
+                "GE-Proton11-17-x86_64.tar.xz"
+            } else {
+                "GE-Proton11-17-x86_64.tar.gz"
+            };
+            let tag = "GE-Proton11-17";
+            let base = test.path().join(if xz { "xz" } else { "gz" });
+            fs::create_dir(&base).unwrap();
+            let mut arch = tar::Builder::new(Vec::new());
+            for file in ["compatibilitytool.vdf", "proton"] {
+                let mut header = tar::Header::new_gnu();
+                let contents = b"fixture; never executed";
+                header.set_mode(0o755);
+                header.set_size(contents.len() as u64);
+                header.set_cksum();
+                arch.append_data(&mut header, format!("{tag}/{file}"), contents.as_slice())
+                    .unwrap();
+            }
+            let tar = arch.into_inner().unwrap();
+            let bytes = if xz {
+                let mut out = xz2::write::XzEncoder::new(Vec::new(), 1);
+                out.write_all(&tar).unwrap();
+                out.finish().unwrap()
+            } else {
+                let mut out = GzEncoder::new(Vec::new(), Compression::fast());
+                out.write_all(&tar).unwrap();
+                out.finish().unwrap()
+            };
+            let file = base.join("offline.pkg");
+            let hash = format!("{:x}", Sha256::digest(&bytes));
+            let spec = OfflineRelease {
+                tag,
+                name,
+                size: bytes.len() as u64,
+                sha256: Box::leak(hash.into_boxed_str()),
+            };
+            let mut wrong = bytes.clone();
+            wrong[0] ^= 1;
+            fs::write(&file, wrong).unwrap();
+            assert!(install_offline_at(&base, &file, spec, &cancel).is_err());
+            assert!(!base.join("compatibilitytools.d").exists());
+            fs::write(&file, &bytes).unwrap();
+            let link = base.join("linked.pkg");
+            symlink(&file, &link).unwrap();
+            assert!(install_offline_at(&base, &link, spec, &cancel).is_err());
+            cancel.store(true, Ordering::Relaxed);
+            assert!(install_offline_at(&base, &file, spec, &cancel).is_err());
+            cancel.store(false, Ordering::Relaxed);
+            install_offline_at(&base, &file, spec, &cancel).unwrap();
+            let installed = base.join("compatibilitytools.d").join(tag);
+            assert!(managed(&installed, tag));
+            fs::write(installed.join("proton"), b"local change").unwrap();
+            assert!(install_offline_at(&base, &file, spec, &cancel).is_err());
+            assert_eq!(fs::read(installed.join("proton")).unwrap(), b"local change");
+            assert_eq!(fs::read(file).unwrap(), bytes);
         }
     }
 

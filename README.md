@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.69`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.70`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -110,6 +110,12 @@ ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不
 磁盘 Swap 文件分两步：`steamos-toolbox-admin swap prepare 1g`（或 `2g`）和 `steamos-toolbox-admin swap arm`，均先预览，实际执行需管理员身份及 `--apply`。仅支持已可写的 ext4：完整写入分配空间并核验交换文件标记，至少保留 1 GiB 或 5% 文件系统空间，取较大值。第二步才登记单独的 systemd 交换单元，供下次启动使用，不改 fstab，不立即启用或重启。`swap rollback --apply` 仅移除工具箱的启动登记，保留数据和同一次启动已启用的交换区；之后仍可登记。普通 prepare 不接受 Btrfs，不会自动更改卷设置。不要把 Swap 文件复制或共享，内容可能含有内存数据。
 
 专用 Btrfs：`steamos-toolbox-admin swap prepare-btrfs 1g`（或 `2g`）需要预先把单设备、空的 Btrfs 顶层卷单独挂载到 `/var/lib/steamos_toolbox`（挂载根目录需由 root 拥有且权限为 0700）。需要系统自带 btrfs-progs 6.1 或更新版本。工具不分区、不格式化、不挂载；使用官方换页文件创建和映射检查，保留空间，之后仍要单独使用 `swap arm`，启动机器前应确保该卷能持久挂载。不要在共享系统卷或带其他数据的 Btrfs 卷使用交换文件；活跃交换文件会影响 Btrfs 的 scrub、balance 和快照。工具不启用休眠，也不会在当前会话启用交换。
+
+### 离线安装 Proton 兼容工具
+
+如果 SteamOS 设备无法联网，在另一台设备从发行页获取支持的 x86-64 包：[GE-Proton 11-17](https://github.com/GloriousEggroll/proton-ge-custom/releases/tag/GE-Proton11-17)、[CachyOS Proton SLR 11.0](https://github.com/CachyOS/proton-cachyos/releases/tag/cachyos-11.0-20261015-slr) 或 [DW Proton 11.0-18](https://github.com/dawn-winery/dwproton-mirror/releases/tag/dwproton-11.0-18)。工具箱只接受这三份稳定包与发行记录完全一致的大小和 SHA-256，不接受自行提供的哈希、`latest` 或其他版本。
+
+把包复制到设备后，预览 `./steamos-toolbox --action proton-offline 'GE-Proton11-17|/绝对路径/GE-Proton11-17-x86_64.tar.gz'`。若使用 Flatpak Steam，改为 `proton-offline-flatpak`。确认后加 `--apply`。没有联网请求，不执行包内程序，不覆盖已有版本。退出 Steam 后再安装，并预留原压缩包大小及解压空间；完成后重启所选 Steam 客户端。
 
 ### 恢复缺失的 Clover 目录
 
@@ -231,8 +237,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.69
-archive=steamos-toolbox-0.2.0-beta.69-linux-x86_64.tar.gz
+version=0.2.0-beta.70
+archive=steamos-toolbox-0.2.0-beta.70-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```
