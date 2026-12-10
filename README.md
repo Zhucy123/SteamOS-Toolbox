@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.81`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.82`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -262,6 +262,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 
 维护者可先在离线机器上运行 `./steamos-toolbox --prepare-release-manifest ARCHIVE > release.manifest`。命令检查发行包文件名、x86-64 二进制布局和压缩包完整性，再输出待签名的原始字节；不会读取密钥、安装或执行包内程序。签名前仍须独立核对包的构建来源。已有可信 Ed25519 私钥时，在离线环境运行 `openssl pkeyutl -sign -rawin -inkey /私钥路径 -in release.manifest -out release.sig`。只分发压缩包、原样清单和 64 字节签名，不上传私钥。正式签名密钥、公钥分发和自动更新尚未启用。
 
+可用 `--check-cached-update CACHE --public-key HEX --to PRIVATE_DIR --current CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE` 检查指定的本地缓存和已选中的桌面程序。缓存和选择目录须为自己所有、权限 `0700` 的绝对规范目录。缓存直接存放发布包和同名加 `.manifest`、`.sig` 后缀的清单与原始签名，最多检查 128 个条目。只认可显式可信公钥、较新版本及兼容发布渠道；若版本号最高的候选损坏或缺件，报错而不悄悄降级。检查不改动缓存或选中的程序，不联网、不后台运行、不安装。
+
 已有通过签名选中的桌面版时，可用 `--upgrade-release NEW_ARCHIVE NEW_MANIFEST NEW_SIGNATURE --public-key HEX --to PRIVATE_DIR --replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE` 离线预检。它用同一个可信公钥验证两套文件，比对私有目录中的桌面程序及当前包的程序字节，拒绝相同版本、降级和稳定版切换到 Beta。加 `--apply` 才重新验证并原子替换私有桌面程序；不会下载、启动或修改管理员程序。这里比较的是你提供的已签名当前包，不是联网更新渠道或全局防回退记录；有意回退仍使用独立的 `--select-release` 流程。
 
 `./steamos-toolbox --verify-release ARCHIVE MANIFEST SIGNATURE --public-key HEX` 使用你从独立可信渠道取得的原始 Ed25519 公钥（32 字节，64 个小写十六进制字符）验证签名，并核对压缩包的文件名、大小和 SHA-256。不要信任与待验包同时下载、但未经独立验证的公钥。成功只说明文件与所提供公钥签名的清单一致；不会解压、运行、安装或自动更新。项目目前尚未设置正式发布签名公钥，CI 的临时密钥不作为项目发布信任来源。
@@ -271,8 +273,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.81
-archive=steamos-toolbox-0.2.0-beta.81-linux-x86_64.tar.gz
+version=0.2.0-beta.82
+archive=steamos-toolbox-0.2.0-beta.82-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```

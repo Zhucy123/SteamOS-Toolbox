@@ -362,21 +362,15 @@ pub fn upgrade(
     select_inner(incoming, Some(current), key, directory, true, apply)
 }
 
-fn select_inner(
-    incoming: SignedRelease<'_>,
-    current: Option<SignedRelease<'_>>,
-    key: &str,
-    directory: &Path,
-    upgrade: bool,
-    apply: bool,
-) -> io::Result<Verified> {
-    use std::os::{fd::AsRawFd, unix::fs::MetadataExt};
-    const DESKTOP: &str = "steamos-toolbox";
-    const SELECTED: &str = "selected-steamos-toolbox";
+const DESKTOP: &str = "steamos-toolbox";
+const SELECTED: &str = "selected-steamos-toolbox";
+
+fn private_directory(directory: &Path) -> io::Result<File> {
+    use std::os::unix::fs::MetadataExt;
     let uid = unsafe { libc::geteuid() };
     if uid == 0 || !directory.is_absolute() || directory.canonicalize()? != directory {
         return Err(invalid(
-            "Select a release as a regular user in an absolute canonical private directory.",
+            "Use release directories as a regular user in an absolute canonical private directory.",
         ));
     }
     let pinned = OpenOptions::new()
@@ -389,12 +383,123 @@ fn select_inner(
             "Selection directory must be owned by you, with permissions 0700.",
         ));
     }
+    Ok(pinned)
+}
+
+fn pin_path(dir: &File) -> std::path::PathBuf {
+    use std::os::fd::AsRawFd;
+    format!("/proc/self/fd/{}", dir.as_raw_fd()).into()
+}
+
+fn check_selection(current_binary: &Path, selected: &Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let uid = unsafe { libc::geteuid() };
+    let dig = |path: &Path| -> io::Result<[u8; 32]> {
+        const LIMIT: u64 = 64 * 1024 * 1024;
+        let file = regular(path, LIMIT)?;
+        let meta = file.metadata()?;
+        if meta.uid() != uid || meta.mode() & 0o7777 != 0o500 || meta.nlink() != 1 {
+            return Err(invalid(
+                "Selected desktop has unexpected permissions or links.",
+            ));
+        }
+        let mut hash = Sha256::new();
+        if io::copy(&mut file.take(LIMIT + 1), &mut hash)? > LIMIT {
+            return Err(invalid("Selected desktop exceeded its size limit."));
+        }
+        Ok(hash.finalize().into())
+    };
+    if dig(selected)? != dig(current_binary)? {
+        return Err(invalid(
+            "Selected desktop does not match the verified current package; it was not replaced.",
+        ));
+    }
+    Ok(())
+}
+
+/// Check the newest compatible filename in a private explicitly supplied
+/// cache. Filenames are untrusted hints: a result requires bundle signature,
+/// content digest, package structure, and matching authenticated selection.
+pub fn check_cached_update(
+    cache: &Path,
+    current: SignedRelease<'_>,
+    key: &str,
+    selection: &Path,
+) -> io::Result<Option<Verified>> {
+    use std::os::fd::AsRawFd;
+    const MAX_ENTRIES: usize = 128;
+    let selected = private_directory(selection)?;
+    if unsafe { libc::flock(selected.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } != 0 {
+        return Err(io::Error::other(
+            "Could not lock the selection directory for reading.",
+        ));
+    }
+    let cache = private_directory(cache)?;
+    let cache_path = pin_path(&cache);
+    let scratch = tempfile::tempdir()?;
+    let baseline = current.unpack(key, scratch.path())?;
+    check_selection(
+        &scratch.path().join(DESKTOP),
+        &pin_path(&selected).join(SELECTED),
+    )?;
+
+    let mut best = None;
+    for (i, entry) in std::fs::read_dir(&cache_path)?.enumerate() {
+        if i >= MAX_ENTRIES {
+            return Err(invalid("Release cache exceeds 128 directory entries."));
+        }
+        let name = entry?.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(candidate) = name
+            .strip_prefix("steamos-toolbox-")
+            .and_then(|s| s.strip_suffix("-linux-x86_64.tar.gz"))
+        else {
+            continue;
+        };
+        if require_upgrade(&baseline.version, candidate).is_err() {
+            continue;
+        }
+        let number =
+            parse_version(candidate).ok_or_else(|| invalid("Unsupported cached version."))?;
+        if best.as_ref().is_none_or(|(highest, _)| number > *highest) {
+            best = Some((number, name.to_owned()));
+        }
+    }
+    let Some((_, name)) = best else {
+        return Ok(None);
+    };
+    // Ignore loose files but refuse the greatest eligible name if its
+    // companion files are missing, bad or changed. Do not silently fall back.
+    let mut snapshot = tempfile::tempfile()?;
+    let v = verify_inner(
+        &cache_path.join(&name),
+        &cache_path.join(format!("{name}.manifest")),
+        &cache_path.join(format!("{name}.sig")),
+        key,
+        Some(&mut snapshot),
+    )?;
+    require_upgrade(&baseline.version, &v.version)?;
+    snapshot.rewind()?;
+    inspect_archive(snapshot, &v.version, None)?;
+    Ok(Some(v))
+}
+
+fn select_inner(
+    incoming: SignedRelease<'_>,
+    current: Option<SignedRelease<'_>>,
+    key: &str,
+    directory: &Path,
+    upgrade: bool,
+    apply: bool,
+) -> io::Result<Verified> {
+    use std::os::fd::AsRawFd;
+    let pinned = private_directory(directory)?;
     if unsafe { libc::flock(pinned.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err(io::Error::other(
             "Could not exclusively lock the selection directory.",
         ));
     }
-    let pinned_path = std::path::PathBuf::from(format!("/proc/self/fd/{}", pinned.as_raw_fd()));
+    let pinned_path = pin_path(&pinned);
     let selection = pinned_path.join(SELECTED);
     let staged = tempfile::tempdir_in(&pinned_path)?;
     let result = incoming.unpack(key, staged.path())?;
@@ -407,26 +512,7 @@ fn select_inner(
             if upgrade {
                 require_upgrade(&baseline.version, &result.version)?;
             }
-            let dig = |path: &Path| -> io::Result<[u8; 32]> {
-                const LIMIT: u64 = 64 * 1024 * 1024;
-                let file = regular(path, LIMIT)?;
-                let meta = file.metadata()?;
-                if meta.uid() != uid || meta.mode() & 0o7777 != 0o500 || meta.nlink() != 1 {
-                    return Err(invalid(
-                        "Selected desktop has unexpected permissions or links.",
-                    ));
-                }
-                let mut hash = Sha256::new();
-                if io::copy(&mut file.take(LIMIT + 1), &mut hash)? > LIMIT {
-                    return Err(invalid("Selected desktop exceeded its size limit."));
-                }
-                Ok(hash.finalize().into())
-            };
-            if dig(&selection)? != dig(&current_staged.path().join(DESKTOP))? {
-                return Err(invalid(
-                    "Selected desktop does not match the verified current package; it was not replaced.",
-                ));
-            }
+            check_selection(&current_staged.path().join(DESKTOP), &selection)?;
             if apply {
                 std::fs::rename(&incoming_file, &selection)?;
             }

@@ -120,6 +120,49 @@ upgrade() {
   shift 3
   "$binary" --upgrade-release "${incoming[@]}" --public-key "$key" --to "$work/selection" --replace "$@"
 }
+cache="$work/cache"
+mkdir -m 700 "$cache"
+cached() {
+  "$binary" --check-cached-update "$cache" --public-key "$key" --to "$work/selection" --current "$@"
+}
+copy_into_cache() {
+  cp -- "$1" "$cache/${1##*/}"
+  cp -- "$2" "$cache/${1##*/}.manifest"
+  cp -- "$3" "$cache/${1##*/}.sig"
+}
+cached "${current[@]}" | grep -F 'No newer compatible package'
+copy_into_cache "$wrong" "$work/manifest-wrong" "$work/signature-wrong"
+copy_into_cache "${newer[@]}"
+copy_into_cache "${beta_release[@]}"
+cached "${current[@]}" | grep -F 'Verified cached update 99.1.0-beta.1.'
+if cached "${newer[@]}"; then
+  echo 'Cache accepted a mismatching baseline' >&2
+  exit 1
+fi
+rm -- "$cache/${beta##*/}.sig"
+if cached "${current[@]}"; then
+  echo 'Cache silently fell back from an incomplete newest package' >&2
+  exit 1
+fi
+head -c 64 /dev/zero > "$cache/${beta##*/}.sig"
+if cached "${current[@]}"; then
+  echo 'Cache accepted an invalid signature' >&2
+  exit 1
+fi
+rm -- "$cache/${beta##*/}.sig"
+ln -s -- "$work/signature-beta" "$cache/${beta##*/}.sig"
+if cached "${current[@]}"; then
+  echo 'Cache followed a symbolic link' >&2
+  exit 1
+fi
+mkdir -m 700 "$work/oversized-cache"
+for n in {1..129}; do touch "$work/oversized-cache/$n"; done
+if "$binary" --check-cached-update "$work/oversized-cache" --public-key "$key" --to "$work/selection" --current "${current[@]}"; then
+  echo 'Cache exceeded the entry bound' >&2
+  exit 1
+fi
+cmp "$selection" "$staged/steamos-toolbox"
+echo 'Offline cache selected the newest signed compatible package without writing; incomplete, linked and mismatched packages refused.'
 upgrade "${newer[@]}" "${current[@]}" | grep -F "No changes to selected desktop"
 cmp "$selection" "$staged/steamos-toolbox"
 if upgrade "${newer[@]}" "$wrong" "$work/manifest-wrong" "$work/signature-wrong" --apply 2>"$work/mismatch-log"; then
@@ -130,6 +173,14 @@ grep -F 'Selected desktop does not match the verified current package' "$work/mi
 cmp "$selection" "$staged/steamos-toolbox"
 upgrade "${newer[@]}" "${current[@]}" --apply
 cmp "$selection" "$work/$next_pkg/steamos-toolbox"
+cached "${newer[@]}" | grep -F 'No newer compatible package'
+chmod 755 "$cache"
+if cached "${newer[@]}"; then
+  echo 'Cache accepted a non-private directory' >&2
+  exit 1
+fi
+chmod 700 "$cache"
+
 if upgrade "${current[@]}" "${newer[@]}" --apply; then
   echo 'Upgrade unexpectedly accepted a downgrade' >&2
   exit 1
