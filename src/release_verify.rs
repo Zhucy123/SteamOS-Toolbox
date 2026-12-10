@@ -4,7 +4,7 @@ use ring::signature::{ED25519, UnparsedPublicKey};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{File, OpenOptions},
-    io::{self, Read},
+    io::{self, Read, Seek, Write},
     os::unix::fs::OpenOptionsExt,
     path::Path,
 };
@@ -126,11 +126,12 @@ pub struct Verified {
     pub key_sha256: String,
 }
 
-pub fn verify(
+fn verify_inner(
     archive: &Path,
     manifest: &Path,
     sig: &Path,
     public_key: &str,
+    mut snapshot: Option<&mut File>,
 ) -> io::Result<Verified> {
     let key = hex::<32>(public_key).ok_or_else(|| {
         invalid(
@@ -164,6 +165,9 @@ pub fn verify(
         }
         count += length as u64;
         digest.update(&buffer[..length]);
+        if let Some(output) = &mut snapshot {
+            output.write_all(&buffer[..length])?;
+        }
     }
     if count != parsed.bytes || <[u8; 32]>::from(digest.finalize()) != parsed.digest {
         return Err(invalid(
@@ -174,6 +178,150 @@ pub fn verify(
         version: parsed.version.to_owned(),
         key_sha256: format!("{:x}", Sha256::digest(key)),
     })
+}
+
+pub fn verify(
+    archive: &Path,
+    manifest: &Path,
+    sig: &Path,
+    public_key: &str,
+) -> io::Result<Verified> {
+    verify_inner(archive, manifest, sig, public_key, None)
+}
+
+pub fn stage(
+    archive: &Path,
+    manifest: &Path,
+    sig: &Path,
+    public_key: &str,
+    destination: &Path,
+) -> io::Result<Verified> {
+    use std::os::{fd::AsRawFd, unix::fs::MetadataExt};
+    let uid = unsafe { libc::geteuid() };
+    if uid == 0 {
+        return Err(invalid("Stage releases only as a regular user."));
+    }
+    let parent = destination
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| {
+            invalid("Specify a new absolute destination with an existing private parent.")
+        })?;
+    let name = destination
+        .file_name()
+        .filter(|name| destination.ends_with(Path::new(name)))
+        .ok_or_else(|| invalid("A new directory name is required."))?;
+    if !destination.is_absolute() || parent.canonicalize()? != parent {
+        return Err(invalid(
+            "The destination parent must be an absolute canonical path.",
+        ));
+    }
+    let pinned = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(parent)?;
+    let meta = pinned.metadata()?;
+    if meta.uid() != uid || meta.mode() & 0o022 != 0 {
+        return Err(invalid(
+            "The destination parent must be owned by you and not writable by others.",
+        ));
+    }
+    let pinned_path = std::path::PathBuf::from(format!("/proc/self/fd/{}", pinned.as_raw_fd()));
+    // Verify the exact bytes copied into a new unlinked file. Only that copy
+    // is later read by the extractor, never a reopened input path.
+    let scratch = tempfile::tempdir_in(&pinned_path)?;
+    let mut snapshot = tempfile::tempfile_in(scratch.path())?;
+    let verified = verify_inner(archive, manifest, sig, public_key, Some(&mut snapshot))?;
+    snapshot.rewind()?;
+    extract_binaries(snapshot, &verified.version, scratch.path())?;
+    File::open(scratch.path())?.sync_all()?;
+    crate::safe_fs::rename_new(scratch.path(), &pinned_path.join(name))?;
+    let _ = scratch.keep();
+    pinned.sync_all()?;
+    Ok(verified)
+}
+
+fn extract_binaries(snapshot: impl Read, version: &str, output: &Path) -> io::Result<()> {
+    use std::collections::HashSet;
+    const BAD: &str = "Signed archive is not in the supported Toolbox release layout.";
+    const MAX_PAYLOAD: u64 = 96 * 1024 * 1024;
+    const PROGRAMS: [&str; 2] = ["steamos-toolbox", "steamos-toolbox-admin"];
+    let root = format!("steamos-toolbox-{version}-{TARGET}");
+    let prefix = format!("{root}/");
+    let decoder = flate2::read::GzDecoder::new(snapshot).take(MAX_PAYLOAD + 1024 * 1024);
+    let mut archive = tar::Archive::new(decoder);
+    let mut seen = HashSet::new();
+    let mut payload = 0;
+    for (index, item) in archive.entries()?.raw(true).enumerate() {
+        if index >= 40 {
+            return Err(invalid(BAD));
+        }
+        let mut entry = item?;
+        let kind = entry.header().entry_type();
+        let bytes = entry.path_bytes().into_owned();
+        let path = std::str::from_utf8(&bytes).map_err(|_| invalid(BAD))?;
+        let path = if kind.is_dir() {
+            path.strip_suffix('/').unwrap_or(path)
+        } else {
+            path
+        };
+        let size = entry.size();
+        payload += size.min(MAX_PAYLOAD + 1);
+        if payload > MAX_PAYLOAD || path.len() > 180 || !seen.insert(path.to_owned()) {
+            return Err(invalid(BAD));
+        }
+        if path == root && kind.is_dir() && size == 0 {
+            continue;
+        }
+        let member = path.strip_prefix(&prefix).ok_or_else(|| invalid(BAD))?;
+        match member {
+            name if PROGRAMS.contains(&name)
+                && kind.is_file()
+                && (20..=64 * 1024 * 1024).contains(&size) =>
+            {
+                let mut header = [0; 20];
+                entry.read_exact(&mut header)?;
+                // ELF64 little-endian, current ELF version, EM_X86_64.
+                if &header[..7] != b"\x7fELF\x02\x01\x01" || header[18..20] != [0x3e, 0] {
+                    return Err(invalid(BAD));
+                }
+                let mut file = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o500)
+                    .open(output.join(name))?;
+                file.write_all(&header)?;
+                if io::copy(&mut entry, &mut file)? != size - 20 {
+                    return Err(invalid(BAD));
+                }
+                file.sync_all()?;
+            }
+            "steamdeck-toolbox" | "clover-settings"
+                if kind.is_symlink()
+                    && size == 0
+                    && entry.link_name_bytes().as_deref() == Some(b"steamos-toolbox") => {}
+            "licenses" if kind.is_dir() && size == 0 => {}
+            "README.md"
+            | "ROADMAP.md"
+            | "FEATURES.md"
+            | "PARITY.md"
+            | "COMPATIBILITY.md"
+            | "TEST-PLAN.md"
+            | "LICENSE"
+            | "licenses/LicenseRef-Slint-Royalty-free-2.0.md"
+            | "licenses/OFL-Toolbox-UI-SC.txt"
+                if kind.is_file() && size <= 1024 * 1024 => {}
+            _ => return Err(invalid(BAD)),
+        }
+    }
+    if !seen.contains(&root)
+        || !PROGRAMS
+            .iter()
+            .all(|p| seen.contains(&format!("{prefix}{p}")))
+    {
+        return Err(invalid(BAD));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

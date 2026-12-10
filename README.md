@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.53`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.54`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -217,8 +217,11 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.53
-archive=steamos-toolbox-0.2.0-beta.53-linux-x86_64.tar.gz
+version=0.2.0-beta.54
+archive=steamos-toolbox-0.2.0-beta.54-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```
+
+
+如需准备更新，可用 `--stage-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to /绝对路径/新目录`。仅普通用户可用，父目录须已经存在、归自己所有且他人不可写；目标目录必须不存在。它从同一份已验证的私有副本只提取两个 x86-64 ELF 程序，不安装、不运行、不创建链接、不触及现有版本。管理员程序仍须按管理员自己的可信部署流程处理，不要从普通用户可写的暂存路径直接用 sudo 运行。

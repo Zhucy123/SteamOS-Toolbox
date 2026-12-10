@@ -23,6 +23,18 @@ printf 'SteamOS Toolbox release manifest v1\ntarget=linux-x86_64\nversion=%s\nar
 openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$work/manifest" -out "$work/signature"
 rm -- "$work/private.pem"
 "$binary" --verify-release "$archive" "$work/manifest" "$work/signature" --public-key "$key" | grep -F "Verified SteamOS Toolbox $version"
+staged="$work/staged"
+"$binary" --stage-release "$archive" "$work/manifest" "$work/signature" --public-key "$key" --to "$staged"
+[[ $(stat -c '%a' "$staged") == 700 ]]
+for program in steamos-toolbox steamos-toolbox-admin; do
+  [[ -f "$staged/$program" && ! -L "$staged/$program" && $(stat -c '%a' "$staged/$program") == 500 ]]
+  tar -xOf "$archive" "${name%.tar.gz}/$program" | cmp "$staged/$program" -
+done
+[[ $(find "$staged" -mindepth 1 -maxdepth 1 | wc -l) == 2 ]]
+if "$binary" --stage-release "$archive" "$work/manifest" "$work/signature" --public-key "$key" --to "$staged"; then
+  echo 'Existing staging directory was replaced' >&2
+  exit 1
+fi
 cp -- "$archive" "$work/$name"
 printf '\000' | dd of="$work/$name" bs=1 seek=0 count=1 conv=notrunc status=none
 if "$binary" --verify-release "$work/$name" "$work/manifest" "$work/signature" --public-key "$key"; then
@@ -30,3 +42,9 @@ if "$binary" --verify-release "$work/$name" "$work/manifest" "$work/signature" -
   exit 1
 fi
 echo 'Actual release archive and independently generated Ed25519 test signature verified; corrupted copy rejected.'
+if "$binary" --stage-release "$work/$name" "$work/manifest" "$work/signature" --public-key "$key" --to "$work/bad-stage"; then
+  echo 'Corrupted archive unexpectedly staged' >&2
+  exit 1
+fi
+[[ ! -e "$work/bad-stage" ]]
+echo 'Signed package binaries staged without aliases, existing destination and corrupt inputs refused.'
