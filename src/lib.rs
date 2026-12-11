@@ -35,6 +35,7 @@ pub mod shortcuts;
 pub mod startup_cache;
 pub mod swap_system;
 pub mod system;
+pub mod vendor_guides;
 pub mod watt;
 pub mod watt_legacy_anchor;
 pub mod zram;

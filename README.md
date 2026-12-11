@@ -129,6 +129,20 @@ ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不
 
 把包复制到设备后，预览 `./steamos-toolbox --action proton-offline 'GE-Proton11-17|/绝对路径/GE-Proton11-17-x86_64.tar.gz'`。若使用 Flatpak Steam，改为 `proton-offline-flatpak`。确认后加 `--apply`。没有联网请求，不执行包内程序，不覆盖已有版本。退出 Steam 后再安装，并预留原压缩包大小及解压空间；完成后重启所选 Steam 客户端。
 
+### 第三方工具：官方支持入口
+
+在「应用」页选择厂商官方支持或下载页，预览将打开的网址和已知限制，确认后才交给默认浏览器。命令行同样可用，例如 `./steamos-toolbox --action vendor-guide anydesk`；确认打开时加 `--apply`。工具箱不下载安装、不发起远程会话，也不修改系统。厂商说支持 Linux、Arch 或 Steam Deck，不代表所有 SteamOS 设备都能使用。
+
+| 工具 | 官方页面与已知范围 |
+|---|---|
+| AnyDesk | [平台支持](https://support.anydesk.com/supported-operating-systems)未列出 SteamOS；Wayland 只能主动连出，接受连入需要 Xorg。 |
+| ToDesk | [Linux 下载说明](https://docs.todesk.com/linux.html)包含 Arch 选项和系统服务说明，未验证 SteamOS 安装。 |
+| AskLink | [个人版下载](https://www.asklink.com/download/personal)列出 Linux；SteamOS 安装、被控、卸载未验证。 |
+| 网易 UU | [主机加速官网](https://uu.163.com/console/)；未验证掌机本地安装包或非 Deck 设备。 |
+| 迅游 | [官方下载](https://www.xunyou.com/download.shtml)；未验证旧 Steam Deck 插件仍受支持。 |
+| 奇游联机宝 | [主机支持说明](https://www.qiyou.cn/main/ljb-overview)列出 Steam Deck 插件及外部路由器、加速盒方案，未验证本地安装。 |
+| ToMoon | [上游项目](https://github.com/YukiCoco/ToMoon)；未验证运行权限、网络改动和回退，不由工具箱安装或更新。 |
+
 ### NTFS 镜像引导扇区演练
 
 如果有已知非休眠、可丢弃的 NTFS 分区镜像，可以预览 `./steamos-toolbox --action ntfs-image-boot-rehearse 'NTFS-UUID|/绝对路径/image.img'`。必须提供该分区的真实十六进制 UUID。确认后加 `--apply`，仅当 512 字节主扇区的结尾恰好清零、其他字节与完整备份扇区一致且两份卷标志均为零时，才在私有目录生成只修改这两个字节的新镜像和 SHA-512 记录。仅支持不超过 2 GiB 的分区普通文件，不接受整盘或块设备，不会改源文件或挂载。工具不会确认 Windows 是否休眠、不能修复文件或替代 chkdsk，也不能用来判断是否能安全写入磁盘。镜像含有分区内的数据，不要分享。

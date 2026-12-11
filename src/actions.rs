@@ -2,7 +2,7 @@ use crate::{
     clover, decky, decky_service, decky_store, device_tools,
     flatpak::{self, Scope},
     gaming, hosts, launchers, lsfg, lsfg_native, maintenance, ntfs, ntfs_image, ntfs_persistent,
-    ntfs_session, proton, remote_desktop, shortcuts, watt, zram, zram_runtime,
+    ntfs_session, proton, remote_desktop, shortcuts, vendor_guides, watt, zram, zram_runtime,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -24,6 +24,7 @@ pub enum Action {
     ProtonRemove(proton::SteamTarget, String),
     SteamCache(maintenance::Request),
     Gaming(gaming::Request),
+    VendorGuide(vendor_guides::Guide),
     ZramDraft(zram::Profile),
     ZramRuntime(zram_runtime::Request),
     Calibration(device_tools::Calibration),
@@ -128,6 +129,10 @@ impl Action {
             "game-install" | "game-launch" | "game-guide" => {
                 Err("Gaming handoffs do not support --system.")
             }
+            "vendor-guide" if matches!(scope, Scope::User) => {
+                vendor_guides::Guide::parse(target).map(Self::VendorGuide)
+            }
+            "vendor-guide" => Err("Publisher guides only support the current desktop user."),
             "deck-calibrate-sticks" | "deck-calibrate-triggers"
                 if matches!(scope, Scope::User) && target.is_empty() =>
             {
@@ -384,6 +389,7 @@ impl Action {
         };
         let detail = match (self, en) {
             (Self::Gaming(request), _) => request.describe(en),
+            (Self::VendorGuide(guide), _) => guide.describe(en),
             (Self::Mirror(_, m), true) => format!(
                 "Switch only the existing Flathub URL to {} ({}) and refresh metadata. Keep existing GPG verification and restore the old URL after a failed refresh when it is safe to do so.",
                 m.label, m.url
@@ -580,6 +586,7 @@ impl Action {
                 proton::remove(*target, tag).map_err(|e| e.to_string())
             }
             Self::Gaming(request) => return request.execute(),
+            Self::VendorGuide(guide) => return guide.open(),
             Self::Launcher(op) => {
                 return op
                     .execute(cancel)

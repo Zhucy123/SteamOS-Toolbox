@@ -1894,3 +1894,100 @@ fn watt_tls_bundle_check_never_accepts_a_path_or_apply() {
             .success()
     );
 }
+
+#[test]
+fn publisher_page_handoff_is_inert_until_confirmed_and_has_no_user_supplied_url() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let directory = home.path();
+    let opener = directory.join("xdg-open");
+    fs::write(
+        &opener,
+        "#!/bin/sh\n[ \"$#\" = 1 ] || exit 8\nprintf '%s\\n' \"$1\" >> \"$HOME/opened\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&opener, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", directory)
+            .env("PATH", directory)
+            .output()
+            .unwrap()
+    };
+    let opened = directory.join("opened");
+    let expected = [
+        (
+            "anydesk",
+            "https://support.anydesk.com/supported-operating-systems",
+            "Wayland",
+        ),
+        (
+            "todesk",
+            "https://docs.todesk.com/linux.html",
+            "system service",
+        ),
+        (
+            "asklink",
+            "https://www.asklink.com/download/personal",
+            "not been verified",
+        ),
+        ("uu", "https://uu.163.com/console/", "non-Deck"),
+        (
+            "xunyou",
+            "https://www.xunyou.com/download.shtml",
+            "No SteamOS installer",
+        ),
+        (
+            "qiyou",
+            "https://www.qiyou.cn/main/ljb-overview",
+            "Steam Deck plugin",
+        ),
+        (
+            "tomoon",
+            "https://github.com/YukiCoco/ToMoon",
+            "safe rollback",
+        ),
+    ];
+    for (id, page, note) in expected {
+        let p = run(&["--action", "vendor-guide", id]);
+        assert!(p.status.success());
+        let stdout = String::from_utf8(p.stdout).unwrap();
+        assert!(stdout.contains(page) && stdout.contains(note));
+        assert!(stdout.contains("No installation") && stdout.contains("On confirmation"));
+    }
+    for invalid in [
+        "https://other.invalid",
+        "anydesk@evil.invalid",
+        "tomoon;true",
+        "",
+        "freedeck",
+    ] {
+        assert!(
+            !run(&["--action", "vendor-guide", invalid, "--apply"])
+                .status
+                .success()
+        );
+    }
+    assert!(
+        !run(&["--action", "vendor-guide", "qiyou", "--system", "--apply"])
+            .status
+            .success()
+    );
+    assert!(!opened.exists());
+    for (id, _, _) in expected {
+        let out = run(&["--action", "vendor-guide", id, "--apply"]);
+        if unsafe { libc::geteuid() } == 0 {
+            assert!(!out.status.success());
+        } else {
+            assert!(out.status.success(), "{:?}", out.stderr);
+        }
+    }
+    if unsafe { libc::geteuid() } != 0 {
+        let opened = fs::read_to_string(opened).unwrap();
+        assert_eq!(
+            opened.lines().collect::<Vec<_>>(),
+            expected.map(|(_, page, _)| page)
+        );
+    }
+}

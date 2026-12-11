@@ -258,16 +258,30 @@ export component Toolbox inherits Window {
             }
             HorizontalLayout {
                 spacing: 8px;
-                krdc-action := ComboBox {
+                remote-vendor-action := ComboBox {
                     horizontal-stretch: 1;
                     enabled: !root.busy && !root.confirming;
-                    model: root.english ? ["Install KRDC client", "Open KRDC client", "Remove KRDC client"]
-                                         : ["安装 KRDC 客户端", "打开 KRDC 客户端", "卸载 KRDC 客户端"];
+                    model: root.english
+                        ? ["Install KRDC client", "Open KRDC client", "Remove KRDC client", "AnyDesk official support", "ToDesk official Linux guide", "AskLink official download page", "NetEase UU official overview", "Xunyou official download page", "Qiyou official console guide", "ToMoon upstream project"]
+                        : ["安装 KRDC 客户端", "打开 KRDC 客户端", "卸载 KRDC 客户端", "AnyDesk 官方支持", "ToDesk 官方 Linux 指南", "AskLink 官方下载页", "网易 UU 主机加速官网", "迅游官方下载页", "奇游联机宝官方说明", "ToMoon 上游项目"];
                 }
                 Button {
                     text: root.english ? "Preview" : "预览";
-                    enabled: !root.busy && !root.confirming;
-                    clicked => { root.preview(88 + krdc-action.current-index, false, ""); }
+                    enabled: !root.busy && !root.confirming && remote-vendor-action.current-index >= 0;
+                    clicked => {
+                        if remote-vendor-action.current-index < 3 {
+                            root.preview(88 + remote-vendor-action.current-index, false, "");
+                        } else {
+                            root.preview(93, false,
+                                remote-vendor-action.current-index == 3 ? "anydesk" :
+                                remote-vendor-action.current-index == 4 ? "todesk" :
+                                remote-vendor-action.current-index == 5 ? "asklink" :
+                                remote-vendor-action.current-index == 6 ? "uu" :
+                                remote-vendor-action.current-index == 7 ? "xunyou" :
+                                remote-vendor-action.current-index == 8 ? "qiyou" :
+                                remote-vendor-action.current-index == 9 ? "tomoon" : "");
+                        }
+                    }
                 }
             }
             if operation.current-index == 4 || operation.current-index == 5 : HorizontalLayout {
