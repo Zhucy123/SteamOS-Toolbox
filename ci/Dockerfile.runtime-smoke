@@ -7,7 +7,8 @@ RUN apt-get update \
     libx11-6 libxcursor1 libxi6 libxrandr2 libxinerama1 libx11-xcb1 \
     xvfb xauth xdotool x11-apps imagemagick weston libglib2.0-bin \
  && rm -rf /var/lib/apt/lists/*
-RUN mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
+RUN mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix \
+ && rm -f /usr/bin/apt /usr/bin/apt-get /usr/bin/dpkg
 COPY ci/runtime-smoke.sh /opt/runtime-smoke.sh
 COPY ci/managed-desktop-smoke.sh /opt/managed-desktop-smoke.sh
 USER 10001:10001

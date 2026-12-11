@@ -5,7 +5,9 @@ RUN pacman -Syu --noconfirm --needed \
     wayland libxkbcommon-x11 libxcb libx11 libxcursor libxi libxrandr libxinerama \
     mesa xorg-server-xvfb xorg-xauth xdotool xorg-xwd \
  && pacman -Scc --noconfirm \
- && install -dm1777 /tmp/.X11-unix
+ && pacman -Q glibc ca-certificates-mozilla libxkbcommon-x11 xorg-server-xvfb > /opt/arch-packages.txt \
+ && install -dm1777 /tmp/.X11-unix \
+ && rm -f /usr/bin/pacman
 COPY ci/arch-runtime-smoke.sh /opt/arch-runtime-smoke.sh
 USER 10001:10001
 ENTRYPOINT ["/bin/bash", "/opt/arch-runtime-smoke.sh"]

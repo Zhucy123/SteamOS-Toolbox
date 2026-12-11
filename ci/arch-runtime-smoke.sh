@@ -28,7 +28,11 @@ export SLINT_BACKEND=winit-software
 mkdir -m 700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_RUNTIME_DIR"
 command -v python >/dev/null && { echo 'Unexpected Python in the tested runtime'; exit 1; }
 command -v python3 >/dev/null && { echo 'Unexpected Python3 in the tested runtime'; exit 1; }
-pacman -Q glibc ca-certificates-mozilla libxkbcommon-x11 xorg-server-xvfb > "$evidence/arch-packages.txt"
+if command -v pacman >/dev/null || [[ -x /usr/bin/pacman ]]; then
+  echo 'Pacman is unexpectedly available at runtime.' >&2
+  exit 1
+fi
+cp /opt/arch-packages.txt "$evidence/arch-packages.txt"
 ldd "$desktop" > "$evidence/arch-linked.txt"
 if grep -F 'not found' "$evidence/arch-linked.txt"; then exit 1; fi
 "$desktop" --version | tee "$evidence/arch-version.txt"
@@ -63,4 +67,4 @@ xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" bash -ceu '
     test -s "$2/arch-x11.xwd"
 ' bash "$desktop" "$evidence"
 [[ $(sha256sum "$bundle") == "$before" ]]
-echo 'Packaged CLI and X11 desktop started offline as an ordinary user in clean Arch Linux without Python.'
+echo 'Packaged CLI and X11 desktop started offline as an ordinary user in clean Arch Linux without Python or pacman.'

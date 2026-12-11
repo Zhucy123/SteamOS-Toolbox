@@ -6,6 +6,13 @@ if [[ $(id -u) == 0 ]]; then
   echo "Run the runtime smoke test as an ordinary user." >&2
   exit 2
 fi
+for tool in pacman apt apt-get dpkg; do
+  if command -v "$tool" >/dev/null || [[ -x "/usr/bin/$tool" ]]; then
+    echo "Package manager $tool is unexpectedly available." >&2
+    exit 1
+  fi
+done
+echo 'Exact archive under test: package management unavailable.'
 input=${1:-/artifact}
 output=${2:-/output}
 mode=${3:-all}
