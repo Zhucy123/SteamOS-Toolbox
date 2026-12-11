@@ -5,12 +5,12 @@ use std::{
     env,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
+    os::fd::AsRawFd,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
 
-const VERSION: &str = "4.4.2.6";
 const URL: &str = "https://dl.asklink.com/download/linux/AskLink-4.4.2.6-x86_64.deb";
 // Fixed integrity anchor measured from the publisher's HTTPS distribution,
 // not a publisher signature or a trust claim covering other versions.
@@ -36,7 +36,11 @@ pub fn plan(en: bool) -> &'static str {
     }
 }
 
-pub fn stage(local: Option<&Path>) -> io::Result<String> {
+const PARTS: [&str; 3] = [".local", "share", "steamos-toolbox"];
+const STAGED: &str = "asklink-4.4.2.6";
+const PARKED: &str = ".asklink-4.4.2.6-parked";
+
+fn user() -> io::Result<(PathBuf, u32)> {
     let uid = unsafe { libc::geteuid() };
     let home = env::var_os("HOME")
         .map(PathBuf::from)
@@ -45,19 +49,91 @@ pub fn stage(local: Option<&Path>) -> io::Result<String> {
         return Err(bad("Use a regular desktop user with a canonical HOME."));
     }
     checked_dir(&home, uid)?;
-    let final_name = format!("asklink-{VERSION}");
-    let parts = [".local", "share", "steamos-toolbox"];
-    let root = home.join(parts.join("/"));
-    let mut preflight = home.clone();
-    for part in parts {
-        preflight.push(part);
-        match checked_dir(&preflight, uid) {
-            Ok(()) => (),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
-            Err(e) => return Err(e),
-        }
+    Ok((home, uid))
+}
+
+// Walk each component relative to an already opened directory. Keep the
+// parent descriptor alive across verification, publication and rename.
+fn pinned(dir: &File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()))
+}
+
+fn directory(path: &Path, uid: u32, private: bool) -> io::Result<File> {
+    let dir = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)?;
+    let m = dir.metadata()?;
+    if m.uid() != uid || m.mode() & 0o022 != 0 || (private && m.mode() & 0o7777 != 0o700) {
+        return Err(bad("Unsafe AskLink directory ownership or permissions."));
     }
-    absent(&root.join(&final_name))?;
+    Ok(dir)
+}
+
+fn store(home: &Path, uid: u32, create: bool) -> io::Result<File> {
+    let mut parent = directory(home, uid, false)?;
+    for part in PARTS {
+        let path = pinned(&parent).join(part);
+        if create {
+            match fs::DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => (),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+                Err(e) => return Err(e),
+            }
+        }
+        parent = directory(&path, uid, false)?;
+    }
+    Ok(parent)
+}
+
+fn lock(root: &File) -> io::Result<()> {
+    if unsafe { libc::flock(root.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Empty,
+    Staged,
+    Parked,
+    Unavailable,
+}
+
+fn state(root: &File, uid: u32) -> io::Result<State> {
+    let exists = |name: &str| match directory(&pinned(root).join(name), uid, true) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    };
+    Ok(match (exists(STAGED)?, exists(PARKED)?) {
+        (true, false) => State::Staged,
+        (false, true) => State::Parked,
+        (false, false) => State::Empty,
+        _ => State::Unavailable,
+    })
+}
+
+// A presence hint only. Never claim that a non-empty tree has been verified.
+pub fn availability() -> State {
+    let Ok((home, uid)) = user() else {
+        return State::Unavailable;
+    };
+    match store(&home, uid, false) {
+        Ok(root) => state(&root, uid).unwrap_or(State::Unavailable),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => State::Empty,
+        Err(_) => State::Unavailable,
+    }
+}
+
+pub fn stage(local: Option<&Path>) -> io::Result<String> {
+    let (home, uid) = user()?;
+    if availability() != State::Empty {
+        return Err(bad(
+            "Check the existing AskLink stage or restore the parked copy first.",
+        ));
+    }
     let mut bytes = Vec::with_capacity(LENGTH);
     if let Some(path) = local {
         let file = OpenOptions::new()
@@ -99,17 +175,15 @@ pub fn stage(local: Option<&Path>) -> io::Result<String> {
     }
     let data = data_tar(&bytes)?;
     // Do not create user directories when the upstream package fails validation.
-    let mut at = home;
-    for part in parts {
-        at.push(part);
-        match fs::DirBuilder::new().mode(0o700).create(&at) {
-            Ok(()) => (),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
-            Err(e) => return Err(e),
-        }
-        checked_dir(&at, uid)?;
-    }
-    publish(&root, &final_name, data).map(|path| path.display().to_string())
+    let root = store(&home, uid, true)?;
+    lock(&root)?;
+    absent(&pinned(&root).join(PARKED))?;
+    publish(&pinned(&root), STAGED, data)?;
+    Ok(home
+        .join(PARTS.join("/"))
+        .join(STAGED)
+        .display()
+        .to_string())
 }
 
 fn absent(path: &Path) -> io::Result<()> {
@@ -252,9 +326,175 @@ fn publish(root: &Path, name: &str, data: &[u8]) -> io::Result<PathBuf> {
     ] {
         File::open(temp.path().join(dir))?.sync_all()?;
     }
+    let uid = unsafe { libc::geteuid() };
+    verify_tree(&directory(temp.path(), uid, true)?, uid)?;
     crate::safe_fs::rename_new(temp.path(), &dest)?;
     File::open(root)?.sync_all()?;
     Ok(dest)
+}
+
+// SHA-256 of the three files in the DEB pinned above. Never take the
+// expected hashes from a writable receipt next to the staged executable.
+const PAYLOAD: [&str; 3] = [
+    "457c6e074429acae039f720591144b583b11d823061f43e9aeb67c1138058ee4",
+    "e1607a81f44bce6846d78d240b8d85ead1563a90c25609c1a5542dfb96ef7fee",
+    "be435be749dfab89605777f8dcec09a320ce20cdc2acc96d41959cea1f707259",
+];
+
+fn exact(dir: &File, names: &[&str]) -> io::Result<()> {
+    let mut count = 0;
+    for entry in fs::read_dir(pinned(dir))? {
+        let name = entry?.file_name();
+        if !names.iter().any(|expected| name == *expected) {
+            return Err(bad("Unexpected item in the AskLink stage."));
+        }
+        count += 1;
+    }
+    if count != names.len() {
+        return Err(bad("Incomplete AskLink stage."));
+    }
+    Ok(())
+}
+
+fn check_file(
+    dir: &File,
+    uid: u32,
+    name: &str,
+    mode: u32,
+    length: u64,
+    hash: &str,
+) -> io::Result<()> {
+    let path = pinned(dir).join(name);
+    let valid = |m: &fs::Metadata| {
+        m.is_file()
+            && m.nlink() == 1
+            && m.uid() == uid
+            && m.mode() & 0o7777 == mode
+            && m.len() == length
+    };
+    let before = fs::symlink_metadata(&path)?;
+    if !valid(&before) {
+        return Err(bad("Invalid AskLink file, size, link or permissions."));
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(&path)?;
+    let m = file.metadata()?;
+    let mut digest = Sha256::new();
+    if !valid(&m)
+        || m.ino() != before.ino()
+        || m.dev() != before.dev()
+        || io::copy(&mut file.take(length + 1), &mut digest)? != length
+        || format!("{:x}", digest.finalize()) != hash
+    {
+        return Err(bad("AskLink file verification failed."));
+    }
+    Ok(())
+}
+
+fn verify_tree(dir: &File, uid: u32) -> io::Result<()> {
+    exact(dir, &["AskLink", "SOURCE.txt", "SkinSources"])?;
+    let receipt = format!(
+        "{URL}\nSHA-256 {DIGEST}\nStaged only. No shortcut, service, or autostart enrolled.\n"
+    );
+    check_file(
+        dir,
+        uid,
+        "SOURCE.txt",
+        0o600,
+        receipt.len() as u64,
+        &format!("{:x}", Sha256::digest(receipt)),
+    )?;
+    let child = |dir: &File, name: &str| directory(&pinned(dir).join(name), uid, true);
+    let resources = child(dir, "SkinSources")?;
+    exact(&resources, &["Fonts", "Skin"])?;
+    let fonts = child(&resources, "Fonts")?;
+    exact(&fonts, &["SC"])?;
+    let chinese = child(&fonts, "SC")?;
+    exact(&chinese, &["Noto_Sans_SC.pack"])?;
+    let skin = child(&resources, "Skin")?;
+    exact(&skin, &["Skin"])?;
+    check_file(dir, uid, "AskLink", 0o700, FILES[0].1, PAYLOAD[0])?;
+    check_file(
+        &chinese,
+        uid,
+        "Noto_Sans_SC.pack",
+        0o600,
+        FILES[1].1,
+        PAYLOAD[1],
+    )?;
+    check_file(&skin, uid, "Skin", 0o600, FILES[2].1, PAYLOAD[2])
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Request {
+    Verify,
+    Park,
+    Restore,
+}
+
+impl Request {
+    pub fn plan(self, en: bool) -> &'static str {
+        match (self, en) {
+            (Self::Verify, true) => {
+                "Check the staged or parked AskLink 4.4.2.6 files against the pinned SHA-256 values offline. No launch or changes."
+            }
+            (Self::Verify, false) => {
+                "离线复核暂存或已移出的 AskLink 4.4.2.6 文件和固定 SHA-256。不启动，不修改。"
+            }
+            (Self::Park, true) => {
+                "Close AskLink first. Verify and move the staged 4.4.2.6 directory aside. No deletion, launch or change to settings."
+            }
+            (Self::Park, false) => {
+                "请先退出 AskLink。离线校验并移出暂存的 4.4.2.6 目录，可恢复。不删除、不启动、不改设置。"
+            }
+            (Self::Restore, true) => {
+                "Verify and restore the parked AskLink 4.4.2.6 stage without overwriting, launching or changing settings."
+            }
+            (Self::Restore, false) => {
+                "离线校验后恢复已移出的 AskLink 4.4.2.6 暂存目录。不覆盖、不启动、不改设置。"
+            }
+        }
+    }
+
+    pub fn execute(self) -> io::Result<String> {
+        let (home, uid) = user()?;
+        let root = store(&home, uid, false)?;
+        lock(&root)?;
+        let (from, to) = match (state(&root, uid)?, self) {
+            (State::Staged, Self::Verify | Self::Park) => (STAGED, PARKED),
+            (State::Parked, Self::Verify | Self::Restore) => (PARKED, STAGED),
+            _ => return Err(bad("Missing or conflicting AskLink stage. Nothing moved.")),
+        };
+        let source = pinned(&root).join(from);
+        let dest = pinned(&root).join(to);
+        let dir = directory(&source, uid, true)?;
+        let id = dir.metadata()?;
+        verify_tree(&dir, uid)?;
+        let same = |path: &Path| -> io::Result<()> {
+            let current = fs::symlink_metadata(path)?;
+            if !current.is_dir() || current.dev() != id.dev() || current.ino() != id.ino() {
+                return Err(bad(
+                    "AskLink directory changed concurrently. Inspect both paths.",
+                ));
+            }
+            Ok(())
+        };
+        same(&source)?;
+        let result = if self == Self::Verify {
+            from
+        } else {
+            crate::safe_fs::rename_new(&source, &dest)?;
+            root.sync_all()?;
+            same(&dest)?;
+            to
+        };
+        Ok(format!(
+            "SHA-256 OK · {}",
+            home.join(PARTS.join("/")).join(result).display()
+        ))
+    }
 }
 
 #[cfg(test)]

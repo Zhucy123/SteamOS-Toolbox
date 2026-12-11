@@ -1,6 +1,6 @@
 pub mod actions;
 pub mod advanced;
-mod asklink;
+pub mod asklink;
 pub mod cache;
 pub mod catalog;
 pub mod clover;

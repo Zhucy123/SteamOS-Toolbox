@@ -82,7 +82,7 @@ import hashlib, json, pathlib, plistlib, sys
 path = pathlib.Path(sys.argv[1])
 loader = b"legacy fixture, never executed"
 config = plistlib.dumps({"Boot": {"Timeout": 3, "DefaultVolume": "SteamOS & Windows", "DefaultLoader": "untrusted.efi"},
-                         "GUI": {"Theme": "embedded", "TextOnly": True},
+                         "GUI": {"Theme": "embedded", "TextOnly": True, "ScreenResolution": "1920x1200"},
                          "Drivers": ["untrusted.efi"]})
 (path / "CLOVERX64.efi").write_bytes(loader)
 (path / "config.plist").write_bytes(config)
@@ -107,8 +107,17 @@ assert plistlib.loads((migrated / "config.plist").read_bytes()) == {
     "GUI": {"TextOnly": False, "Theme": "embedded"},
 }
 PY_MENU
+display=$("$tool" --action clover-upstream-migrate-display "$zip|clover-OLDMENU" --apply)
+[[ "$display" == "Done. $root/clover-vendor-"* ]]
+display=${display#Done. }
+python3 - "$migrated/CLOVER/config.plist" "$display/CLOVER/config.plist" <<'PY_DISPLAY'
+import pathlib, plistlib, sys
+original, display = [plistlib.loads(pathlib.Path(name).read_bytes()) for name in sys.argv[1:]]
+original["GUI"]["ScreenResolution"] = "1920x1200"
+assert original == display
+PY_DISPLAY
 [[ $(sha512sum -- "$legacy"/*) == "$before" ]]
 printf 'edited source' >> "$legacy/config.plist"
 if "$tool" --action clover-upstream-migrate "$zip|clover-OLDMENU" --apply; then exit 1; fi
-[[ $(find "$root" -mindepth 1 -maxdepth 1 | wc -l) == $((count + 1)) ]]
-echo 'Legacy Clover preferences migrated to the pinned official tree; only shipped theme and safe volume, no auto boot or EFI write.'
+[[ $(find "$root" -mindepth 1 -maxdepth 1 | wc -l) == $((count + 2)) ]]
+echo 'Legacy Clover preferences migrated to the pinned official tree; menu with and without explicit resolution, no auto boot or EFI write.'

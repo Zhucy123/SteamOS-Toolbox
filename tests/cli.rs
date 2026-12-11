@@ -832,7 +832,28 @@ fn clover_cli_exports_checked_settings_from_private_backup_only() {
             .output()
             .unwrap()
     };
-    let target = "clover-Testing|9|Windows|classic";
+    for bad in ["640x400", "1280X800", "1280x800|extra", ""] {
+        assert!(
+            !run(&[
+                "--action",
+                "clover-settings-draft",
+                &format!("clover-Testing|-|-|-|{bad}"),
+                "--apply"
+            ])
+            .status
+            .success()
+        );
+    }
+    assert!(
+        run(&[
+            "--action",
+            "clover-settings-draft",
+            "clover-Testing|9|Windows|classic"
+        ])
+        .status
+        .success()
+    );
+    let target = "clover-Testing|9|Windows|classic|1920x1200";
     assert!(run(&["--inspect", "clover", "--en"]).status.success());
     assert!(
         run(&["--action", "clover-settings-draft", target])
@@ -874,6 +895,10 @@ fn clover_cli_exports_checked_settings_from_private_backup_only() {
     );
     assert_eq!(fs::read(folder.join("config.plist")).unwrap(), config);
     let edited = std::fs::read_to_string(path.join("config.plist")).unwrap();
+    assert!(
+        edited.contains("<key>ScreenResolution</key>")
+            && edited.contains("<string>1920x1200</string>")
+    );
     assert!(edited.contains("<integer>9</integer>") && edited.contains("<string>yes</string>"));
     fs::write(folder.join("config.plist"), b"tampered").unwrap();
     assert!(
@@ -2033,4 +2058,112 @@ fn anydesk_legacy_preview_is_user_only_and_does_not_create_files() {
         assert!(!run(&["--action", action, "--apply"]).status.success());
     }
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn asklink_controls_are_user_only_and_never_create_a_missing_stage() {
+    let home = tempfile::tempdir().unwrap();
+    let check = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    for op in ["asklink-verify", "asklink-park", "asklink-restore"] {
+        assert!(check(&["--action", op]));
+        assert!(!check(&["--action", op, "--system"]));
+        assert!(!check(&["--action", op, "/tmp/example"]));
+        assert!(!check(&["--action", op, "--apply"]));
+    }
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+    let real = home.path().join("unmanaged");
+    fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, home.path().join(".local")).unwrap();
+    assert!(!check(&["--action", "asklink-park", "--apply"]));
+    assert_eq!(fs::read_dir(real).unwrap().count(), 0);
+}
+
+#[test]
+#[ignore = "needs TOOLBOX_ASKLINK_PACKAGE, no network and no launch"]
+fn asklink_offline_cli_checks_and_moves_only_the_exact_stage() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path().to_path_buf();
+    let package = std::env::var("TOOLBOX_ASKLINK_PACKAGE").unwrap();
+    assert!(std::path::Path::new(&package).is_absolute());
+    let root = home.join(".local/share/steamos-toolbox");
+    let staged = root.join("asklink-4.4.2.6");
+    let parked = root.join(".asklink-4.4.2.6-parked");
+    let refuses = |args: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", &home)
+            .env("PATH", &home)
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "{args:?}");
+    };
+    let stage = ["--action", "asklink-stage", &package, "--apply"];
+    let verify = ["--action", "asklink-verify", "--apply"];
+    let park = ["--action", "asklink-park", "--apply"];
+    let restore = ["--action", "asklink-restore", "--apply"];
+    run(&stage[..3], &home);
+    assert!(!root.exists());
+    run(&stage, &home);
+    let inode = fs::metadata(&staged).unwrap().ino();
+    assert!(run(&["--inspect", "manage", "--en"], &home).contains("stage present"));
+    assert!(run(&verify, &home).contains("SHA-256 OK"));
+    refuses(&stage);
+    refuses(&restore);
+    let receipt = staged.join("SOURCE.txt");
+    let original = fs::read(&receipt).unwrap();
+    fs::write(&receipt, vec![b'x'; original.len()]).unwrap();
+    refuses(&park);
+    fs::write(&receipt, original).unwrap();
+    let extra = staged.join("extra");
+    fs::write(&extra, b"unknown").unwrap();
+    refuses(&park);
+    fs::remove_file(&extra).unwrap();
+    let exe = staged.join("AskLink");
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+    refuses(&verify);
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+    let link = home.join("external");
+    fs::hard_link(&exe, &link).unwrap();
+    refuses(&park);
+    fs::remove_file(&link).unwrap();
+    fs::rename(&exe, &link).unwrap();
+    symlink(&link, &exe).unwrap();
+    refuses(&verify);
+    fs::remove_file(&exe).unwrap();
+    fs::rename(&link, &exe).unwrap();
+    run(&park, &home);
+    assert!(!staged.exists());
+    assert!(run(&["--inspect", "manage", "--en"], &home).contains("parked"));
+    run(&verify, &home);
+    refuses(&park);
+    refuses(&stage);
+    symlink(&parked, &staged).unwrap();
+    refuses(&restore);
+    fs::remove_file(&staged).unwrap();
+    fs::create_dir(&staged).unwrap();
+    refuses(&restore);
+    fs::remove_dir(&staged).unwrap();
+    let skin = parked.join("SkinSources/Skin/Skin");
+    let mut bytes = fs::read(&skin).unwrap();
+    bytes[1] ^= 1;
+    fs::write(&skin, &bytes).unwrap();
+    refuses(&restore);
+    assert!(!staged.exists());
+    bytes[1] ^= 1;
+    fs::write(&skin, &bytes).unwrap();
+    run(&restore, &home);
+    assert_eq!(fs::metadata(&staged).unwrap().ino(), inode);
+    assert!(!parked.exists());
+    assert!(!home.join(".config").exists());
+    assert!(!home.join(".local/share/applications").exists());
 }

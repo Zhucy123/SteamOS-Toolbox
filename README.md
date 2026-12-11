@@ -101,6 +101,17 @@ Decky 本地管理仅支持已有、当前用户可维护的标准安装。安�
 
 旧工具箱安装的 AnyDesk 用户便携版，可在远程工具菜单确认后原样移出或恢复。先退出 AnyDesk；仅当原目录、旧桌面快捷方式和命令链接形状一致时才移出，不运行或删除程序文件，不覆盖其他安装。快捷方式与命令链接本身不修改，移出期间会暂时失效。Flatpak、系统包、个人设置不受影响。此功能不安装或更新 AnyDesk。远程工具也可单独暂存 AskLink 4.4.2.6 的 x86_64 官方程序和资源（由工具箱核对固定下载的 SHA-256，不是厂商签名）。暂存不使用包管理器或提权，不改系统、不创建服务或自启，不会打开应用。运行所需的音频和 X11 库及 SteamOS 兼容性尚待实机确认。若厂商下载在当前网络不可用，先从官方站点取得固定版本的 DEB，再用 `--action asklink-stage /绝对路径/AskLink-4.4.2.6-x86_64.deb --apply` 离线暂存；两条路径验证同一 SHA-256。
 
+管理页按目录状态提供 AskLink 操作。发现目录只表示存在，请先退出应用，再选择校验、移出或恢复。命令行默认预览，加 `--apply` 执行。
+
+```sh
+./steamos-toolbox --inspect manage
+./steamos-toolbox --action asklink-verify
+./steamos-toolbox --action asklink-park
+./steamos-toolbox --action asklink-restore
+```
+
+仅处理 `~/.local/share/steamos-toolbox/` 下的 `asklink-4.4.2.6` 与 `.asklink-4.4.2.6-parked`。校验对两种状态都有效。它逐项核对文件名、权限、归属、来源记录和三份程序资源的固定 SHA-256。链接、额外文件、改动或两处并存会阻止移动。移出后禁止重复暂存，恢复时不覆盖任何目标。移动保留全部文件，不释放空间，不停止后台进程，不接触应用的个人设置，也不代表应用已卸载。
+
 没有系统 Wine 时，在「游戏与插件」选中厂商，再选「只下载 EXE（Bottles）」。确认后工具箱只保存厂商安装器与 SHA-256，显示完整文件路径，不启动安装器。可从软件库按用户安装 [Bottles Flatpak](https://flathub.org/apps/com.usebottles.bottles)，为每个平台新建一个独立容器，在容器内用「运行可执行文件」选择下载的 EXE。在文件选择器中可粘贴完整路径；不需要给 Flatpak 授权整个主目录。Bottles 自行管理兼容运行时和前缀，工具箱不会查看、覆盖或卸载这些容器。本流程不代表所有启动器已通过兼容性验收。
 
 由工具箱直接安装和管理这三个 Windows 启动器时，需要可用的本机 Wine 与桌面会话，下载源分别来自 [Ubisoft](https://www.ubisoft.com/en-us/ubisoft-connect)、[Epic Games](https://store.epicgames.com/en-US/download) 和 [Battle.net](https://download.battle.net/en-us/desktop)。工具箱只接受已核对的 HTTPS 分发地址、重定向和 Windows EXE 格式，记录实际下载的 SHA-256，不当作厂商签名。独立前缀只隔离配置，不是进程沙盒。卸载会移出并保留整个前缀，已有备份时不会覆盖；恢复也不会覆盖活动前缀。它不会代为登录、安装游戏或导入旧版预制前缀。安装器在云端完成下载检查，未执行，Wine 兼容性需实机验收。
@@ -156,6 +167,8 @@ ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不
 
 如果已有工具箱校验过的 `clover-BACKUP`，可预览 `--action clover-upstream-migrate '/绝对路径/CloverV2-5176.zip|clover-BACKUP'`。确认后加 `--apply` 只在私有目录生成候选：迁移官方归档里确实存在的主题，以及可识别的静态默认卷高亮。自动启动持续关闭；不复制旧倒计时、引导文件路径、驱动、自定义启动项或来路不明的主题。不认得的配置会拒绝。候选仍须走既有次要 EFI 替换和校验、回退流程；此命令本身不写 EFI 或 NVRAM。
 
+默认不迁移显示模式。若已确认目标固件支持原显示模式，可选「迁移菜单和分辨率」或 `--action clover-upstream-migrate-display '/绝对路径/CloverV2-5176.zip|clover-BACKUP'`。此项额外读取备份中 `GUI/ScreenResolution`，必须是旧版使用的 `1280x800`、`1920x1080`、`1920x1200` 或 `2560x1600`。工具箱不按设备型号猜测固件支持情况。只改已有配置的显示模式时可在独立配置页选取，或预览 `--action clover-settings-draft 'clover-BACKUP|-|-|-|1920x1200'`。第五项省略或填 `-` 时保留原值。生成草稿不会改引导分区。
+
 ### NTFS 镜像引导扇区演练
 
 如果有已知非休眠、可丢弃的 NTFS 分区镜像，可以预览 `./steamos-toolbox --action ntfs-image-boot-rehearse 'NTFS-UUID|/绝对路径/image.img'`。必须提供该分区的真实十六进制 UUID。确认后加 `--apply`，仅当 512 字节主扇区的结尾恰好清零、其他字节与完整备份扇区一致且两份卷标志均为零时，才在私有目录生成只修改这两个字节的新镜像和 SHA-512 记录。仅支持不超过 2 GiB 的分区普通文件，不接受整盘或块设备，不会改源文件或挂载。工具不会确认 Windows 是否休眠、不能修复文件或替代 chkdsk，也不能用来判断是否能安全写入磁盘。镜像含有分区内的数据，不要分享。
@@ -198,7 +211,7 @@ ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不
 
 NTFS 会话挂载用系统 UDisks2 与桌面授权，不需要 sudo。工具箱只允许按唯一 UUID 挂载未配置、未挂载的分区，使用只读、不恢复、禁执行的参数；不支持这些参数时不会改用较宽松的挂载。卸载前复核当前会话记录以及挂载 ID，不接管已有或后来替换的挂载，不强制卸载。只读一致性检查由 UDisks 执行，不等同于 Windows chkdsk 或修复。持久挂载另有明确授权入口：UDisks2 将单个带标记的只读按需挂载条目写入 fstab，事先保留私有备份，不会立即挂载或自动重启。撤销只移除原样条目，不覆盖整份配置；完成后由用户择时重启。草稿命令仍然只生成副本。
 
-Windows 专用图形入口只在挂载的 EFI 分区有可识别 Windows 引导文件，或 UEFI 启动顺序有指向该文件的活动条目时显示。仅发现 NTFS 不算双系统。固件条目可能过期，检测也不证明 Windows 能启动。诊断仍可读取；不会自动挂载未访问的 EFI 分区。可直接运行包内 `clover-settings`，或运行 `steamos-toolbox --clover-settings` 打开独立配置页；单击独立页的「添加桌面快捷方式」并确认，可在当前用户的 XDG 桌面创建入口；也可用 `--action clover-settings-shortcut --apply`。只指向当前运行的工具箱程序，建议先把程序放在固定位置；已有同名文件不覆盖。创建快捷方式不需要 EFI 已挂载，不影响引导。图形页可导出带原始备份的超时、默认卷和主题草稿。检测到已可写的 EFI 时，独立页会列出可选挂载点，并提供应用与撤销的预览。必须明确选择挂载点并确认，未确认不写 EFI。
+Windows 专用图形入口只在挂载的 EFI 分区有可识别 Windows 引导文件，或 UEFI 启动顺序有指向该文件的活动条目时显示。仅发现 NTFS 不算双系统。固件条目可能过期，检测也不证明 Windows 能启动。诊断仍可读取；不会自动挂载未访问的 EFI 分区。可直接运行包内 `clover-settings`，或运行 `steamos-toolbox --clover-settings` 打开独立配置页；单击独立页的「添加桌面快捷方式」并确认，可在当前用户的 XDG 桌面创建入口；也可用 `--action clover-settings-shortcut --apply`。只指向当前运行的工具箱程序，建议先把程序放在固定位置；已有同名文件不覆盖。创建快捷方式不需要 EFI 已挂载，不影响引导。图形页可导出带原始备份的超时、默认卷、主题和分辨率草稿。检测到已可写的 EFI 时，独立页会列出可选挂载点，并提供应用与撤销的预览。必须明确选择挂载点并确认，未确认不写 EFI。
 
 图形页和 `--inspect clover` 只读列出 UEFI 当前启动项、一次性启动项和固件顺序。可解析的条目显示启用状态、实际引导文件分类及 GPT 分区 ID（如有）。标签不参与判断；此列表不测试能否启动，也不修改固件。
 
@@ -224,6 +237,10 @@ Clover 备份从已挂载的标准 VFAT 路径只读复制整个 Clover 目录�
 在 Proton 卸载页可用完整目录名移出或恢复外部安装的 GE-Proton、CachyOS SLR 和 DW Proton。先退出 Steam 和游戏；操作只把兼容层目录移到同一 Steam 根目录下的私有停放区，不删除、不覆盖、不改游戏前缀或启动参数。已移出版本可在管理报告中查到。CLI 对应 `--action proton-external-park 名称` 或 `--action proton-external-restore 名称`，Flatpak Steam 用相应的 `-flatpak` 后缀。默认预览，不验证外部文件来自何处，也不运行它们。
 
 ## 开发与验证
+
+本候选分支的 `.github/workflows/check.yml` 仅声明 `workflow_dispatch`，保留原有七项作业和此前仅在推送时运行的测试。合入默认分支前，默认分支的自动触发规则仍然有效，手动入口也可能尚不可用。运行托管作业会消耗额度。日常开发在普通 Linux x86_64 测试账号使用 `bash ci/local-batch.sh`，它不调用 GitHub，不需要管理员权限。
+
+本地批量脚本检查格式、命令行和 Slint 发布测试、临时打包、Decky 用户数据夹具和签名更新（临时密钥与本机 HTTPS）。需要 Rust、Python 3、OpenSSL、可用的系统 TrueType 字体和本机回环网络。已缓存依赖时可设 `CARGO_NET_OFFLINE=true`。安装 dosfstools、ntfs-3g 和 blkid 可追加普通镜像测试。提供干净的 X11 测试显示和 xwininfo 可检查两种窗口。可设 `TOOLBOX_ASKLINK_PACKAGE` 和 `TOOLBOX_CLOVER_ZIP` 指向上述官方原包，增加离线验证。检查日志中的 `SKIP` 行。该脚本不挂载镜像，不运行厂商程序，不覆盖容器、虚拟机、ARM64 或 SteamOS 实机验收。
 
 Ubuntu 22.04 CI 构建 Linux x86_64 包，执行 Rust 测试，并在核验 SHA-256 后解包启动主界面和独立 Clover 界面。另设干净 Ubuntu 运行容器以普通用户、断网验证 X11 与原生 Wayland，保存中英文 X11 截图及协议日志；只有对应 CI 成功才算通过，截图仍需目视核验。它不能代表所有 SteamOS 设备均已实测。新增模块按[兼容性规则](COMPATIBILITY.md)和[跨设备验收清单](TEST-PLAN.md)验证。
 

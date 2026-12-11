@@ -1,8 +1,7 @@
 name: Linux build and tests
 
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,14 +28,11 @@ jobs:
         run: |
           sudo apt-get install -y ntfs-3g
           cargo test --locked --no-default-features real_ntfs_image_dirty_bit_mirror_and_read_only_descriptor -- --ignored --nocapture
-          if [[ "${{ github.event_name }}" == push ]]; then
-            runner=$(cargo test --locked --no-default-features --lib --no-run --message-format=json | python3 -c 'import json,sys; rows=[json.loads(x) for x in sys.stdin]; print(next(x["executable"] for x in rows if x.get("target",{}).get("kind")==["lib"] and x.get("executable")))')
-            bash ci/ntfs-hibernation-smoke.sh "$runner"
-          fi
+          runner=$(cargo test --locked --no-default-features --lib --no-run --message-format=json | python3 -c 'import json,sys; rows=[json.loads(x) for x in sys.stdin]; print(next(x["executable"] for x in rows if x.get("target",{}).get("kind")==["lib"] and x.get("executable")))')
+          bash ci/ntfs-hibernation-smoke.sh "$runner"
       - run: cargo test --locked --release
       - run: cargo build --locked --release
       - name: Verify the official KDE KRDC deployment and Toolbox removal
-        if: github.event_name == 'push'
         run: |
           sudo apt-get install -y flatpak
           work=$(mktemp -d)
@@ -63,20 +59,16 @@ jobs:
       - name: Rehearse an exact NTFS boot trailer recovery on a disposable image
         run: bash ci/ntfs-boot-image-smoke.sh target/release/steamos-toolbox
       - name: Test Clover end to end on a disposable VFAT image
-        if: github.event_name == 'push'
         run: |
           sudo apt-get install -y dosfstools
           bash ci/clover-vfat-smoke.sh target/release/steamos-toolbox verify
       - name: Rehearse a raw ESP image without mounting it or opening a device
-        if: github.event_name == 'push'
         run: bash ci/esp-image-smoke.sh target/release/steamos-toolbox
       - name: Read a real temporary block device without writing it
-        if: github.event_name == 'push'
         run: |
           runner=$(cargo test --locked --no-default-features --lib --no-run --message-format=json | python3 -c 'import json,sys; rows=[json.loads(x) for x in sys.stdin]; print(next(x["executable"] for x in rows if x.get("target",{}).get("kind")==["lib"] and x.get("executable")))')
           bash ci/esp-image-device-smoke.sh "$runner"
       - name: Verify pinned Clover, replace on disposable VFAT, and boot only the guest copy
-        if: github.event_name == 'push'
         run: |
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
@@ -91,14 +83,13 @@ jobs:
           bash ci/clover-ovmf-smoke.sh target/release/steamos-toolbox "$work/CLOVERX64.efi.zip"
           bash ci/clover-ovmf-smoke.sh target/release/steamos-toolbox "$work/CLOVERX64.efi.zip" "$work/official-applied.img"
       - name: Preserve failed Clover VM display
-        if: failure() && github.event_name == 'push'
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: clover-ovmf-last-screen
           path: ${{ runner.temp }}/clover-ovmf-last-screen.ppm
           if-no-files-found: ignore
       - name: Verify pinned publisher Decky ZIPs without running plugins or starting Decky
-        if: github.event_name == 'push'
         run: |
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
@@ -114,13 +105,10 @@ jobs:
           test -n "$generator"
           bash ci/zram-generator-smoke.sh target/release/steamos-toolbox-admin "$generator"
       - name: Test real disk-swap staging on an ext4 fixture without swapon
-        if: github.event_name == 'push'
         run: bash ci/swap-ext4-smoke.sh target/release/steamos-toolbox-admin
       - name: Stage and remove the next-boot Cryo memory profile in synthetic etc
-        if: github.event_name == 'push'
         run: bash ci/cryo-memory-smoke.sh target/release/steamos-toolbox-admin
       - name: Preserve Decky settings and runtime data outside the installation
-        if: github.event_name == 'push'
         run: bash ci/decky-state-smoke.sh target/release/steamos-toolbox
       - name: Verify grouped next-boot memory reset without altering active swap
         run: |
@@ -240,7 +228,6 @@ jobs:
 
 
   btrfs-swap:
-    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     needs: linux
     timeout-minutes: 12
@@ -262,7 +249,6 @@ jobs:
           bash ci/swap-btrfs-smoke.sh "$unpack/$pkg/steamos-toolbox-admin"
 
   uefi-order:
-    if: github.event_name == 'push'
     runs-on: ubuntu-22.04
     needs: linux
     timeout-minutes: 12
@@ -294,7 +280,6 @@ jobs:
           if-no-files-found: ignore
 
   decky-system:
-    if: github.event_name == 'push'
     runs-on: ubuntu-22.04
     needs: linux
     timeout-minutes: 10

@@ -17,6 +17,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// Modes offered by the old configuration tool and its device profiles.
+// Firmware support cannot be inferred from the device model.
+const RESOLUTIONS: [&str; 4] = ["1280x800", "1920x1080", "1920x1200", "2560x1600"];
 const STANDARD: [&str; 4] = ["/esp", "/efi", "/boot/efi", "/boot"];
 const KEY_FILES: [(&str, u64); 2] = [
     ("CLOVERX64.efi", 32 * 1024 * 1024),
@@ -272,6 +275,7 @@ pub struct Settings {
     timeout: Option<u8>,
     volume: Option<String>,
     theme: Option<String>,
+    resolution: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -309,8 +313,18 @@ fn verified_backup_config(id: &str, home: &Path, uid: u32) -> io::Result<Vec<u8>
 impl Settings {
     fn parse(target: &str) -> Result<Self, &'static str> {
         let fields = target.split('|').map(str::trim).collect::<Vec<_>>();
-        let [source, timeout, volume, theme] = fields.as_slice() else {
-            return Err("Use SOURCE|TIMEOUT|DEFAULT_VOLUME|THEME; use - to keep a value.");
+        let [source, timeout, volume, theme, tail @ ..] = fields.as_slice() else {
+            return Err("Use SOURCE|TIMEOUT|DEFAULT_VOLUME|THEME[|RESOLUTION].");
+        };
+        let resolution = match tail {
+            [] => "-",
+            [mode] => *mode,
+            _ => return Err("Expected a single resolution."),
+        };
+        let resolution = match resolution {
+            "-" => None,
+            mode if RESOLUTIONS.contains(&mode) => Some(mode.to_owned()),
+            _ => return Err("Choose 1280x800, 1920x1080, 1920x1200, 2560x1600 or -."),
         };
         let source = match STANDARD.into_iter().find(|p| p == source) {
             Some(path) => Source::Mount(path),
@@ -344,7 +358,7 @@ impl Settings {
         };
         let volume = clean(volume, 128, false)?;
         let theme = clean(theme, 48, true)?;
-        if timeout.is_none() && volume.is_none() && theme.is_none() {
+        if timeout.is_none() && volume.is_none() && theme.is_none() && resolution.is_none() {
             return Err("Set at least one value.");
         }
         Ok(Self {
@@ -352,6 +366,7 @@ impl Settings {
             timeout,
             volume,
             theme,
+            resolution,
         })
     }
 
@@ -405,6 +420,9 @@ impl Settings {
         if let Some(theme) = &self.theme {
             section(root, "GUI")?.insert("Theme".into(), Value::String(theme.clone()));
         }
+        if let Some(mode) = &self.resolution {
+            section(root, "GUI")?.insert("ScreenResolution".into(), Value::String(mode.clone()));
+        }
         let mut out = Vec::new();
         value.to_writer_xml(&mut out).map_err(io::Error::other)?;
         if Value::from_reader_xml(out.as_slice()).map_err(io::Error::other)? != value {
@@ -443,7 +461,7 @@ pub enum Request {
     Live(live::Change),
     Release(release::Release),
     VendorTree(PathBuf, bool),
-    VendorMigration(PathBuf, String),
+    VendorMigration(PathBuf, String, bool),
     Install(install::Operation),
     Image(image::Image),
 }
@@ -480,13 +498,14 @@ impl Request {
             | "esp-image-rehearse" => image::Image::parse(op, target).map(Self::Image),
             "clover-upstream-stage" | "clover-upstream-candidate" => vendor_tree::parse(target)
                 .map(|path| Self::VendorTree(path, op.ends_with("-candidate"))),
-            "clover-upstream-migrate" => {
+            "clover-upstream-migrate" | "clover-upstream-migrate-display" => {
                 let (archive, id) = target
                     .split_once('|')
                     .ok_or("Use absolute CloverV2-5176.zip|clover-BACKUP.")?;
                 Ok(Self::VendorMigration(
                     vendor_tree::parse(archive)?,
                     backup_id(id)?,
+                    op.ends_with("-display"),
                 ))
             }
             "clover-backup" => Self::standard(target).map(Self::Backup),
@@ -536,17 +555,19 @@ impl Request {
             (Self::VendorTree(_, false), false) => "校验 Clover 5176 官方 ZIP，并在私有目录准备 x86-64 UEFI 文件。不安装 Clover，不写入 EFI。".into(),
             (Self::VendorTree(_, true), true) => "Prepare an exact official Clover 5176 UEFI replacement candidate with a new menu-only configuration. Does not copy old settings or write an EFI partition.".into(),
             (Self::VendorTree(_, true), false) => "准备官方 Clover 5176 UEFI 替换候选，使用全新的手动启动菜单配置。不复制旧设置，不写入 EFI 分区。".into(),
-            (Self::VendorMigration(_, id), true) => format!("Build a private official 5176 candidate with only the shipped theme and safe default volume from {id}; automatic boot remains off. No existing files, EFI partition or firmware are modified."),
-            (Self::VendorMigration(_, id), false) => format!("从 {id} 只迁移官方包内主题和可识别的默认卷，生成私有 Clover 5176 替换候选；自动启动保持关闭。不写 EFI、固件或既有文件。"),
+            (Self::VendorMigration(_, id, true),true)=>format!("Create a private Clover 5176 candidate with the menu preferences and display resolution from {id}. Use only with matching firmware display support. No automatic boot or EFI writes."),
+            (Self::VendorMigration(_, id, true),false)=>format!("从 {id} 迁移菜单偏好和原分辨率到私有 Clover 5176 候选。请先确认固件支持原显示模式。不自动启动，不写 EFI。"),
+            (Self::VendorMigration(_, id, false), true) => format!("Build a private official 5176 candidate with only the shipped theme and safe default volume from {id}; automatic boot remains off. No existing files, EFI partition or firmware are modified."),
+            (Self::VendorMigration(_, id, false), false) => format!("从 {id} 只迁移官方包内主题和可识别的默认卷，生成私有 Clover 5176 替换候选；自动启动保持关闭。不写 EFI、固件或既有文件。"),
             (Self::Release(release), en) => release.describe(en),
             (Self::Live(change), en) => change.describe(en),
             (Self::Settings(config), true) => format!(
-                "Export a private Clover XML settings draft and verified original. Timeout: {:?}, default volume: {:?}, theme: {:?}. Unspecified values are unchanged. Does not modify EFI or the next boot.",
-                config.timeout, config.volume, config.theme
+                "Export a private Clover XML settings draft and verified original. Timeout: {:?}, default volume: {:?}, theme: {:?}, resolution: {}. Unspecified values are unchanged. Does not modify EFI or the next boot.",
+                config.timeout, config.volume, config.theme, config.resolution.as_deref().unwrap_or("-")
             ),
             (Self::Settings(config), false) => format!(
-                "导出 Clover 配置草稿和经校验的原始文件。超时：{:?}，默认卷：{:?}，主题：{:?}。未填写项保持不变，不写 EFI 或修改下次启动。",
-                config.timeout, config.volume, config.theme
+                "导出 Clover 配置草稿和经校验的原始文件。超时：{:?}，默认卷：{:?}，主题：{:?}，分辨率：{}。未填写项保持不变，不写 EFI 或修改下次启动。",
+                config.timeout, config.volume, config.theme, config.resolution.as_deref().unwrap_or("-")
             ),
             (Self::Backup(m), true) => format!(
                 "Copy the Clover directory from the mounted VFAT filesystem at {m}, with SHA-512 checks. Does not copy other bootloaders or firmware settings."
@@ -586,9 +607,13 @@ impl Request {
             Self::VendorTree(path, candidate) => {
                 vendor_tree::stage(path, &home, uid, *candidate, None)
             }
-            Self::VendorMigration(path, id) => {
+            Self::VendorMigration(path, id, display) => {
                 let old = verified_backup_config(id, &home, uid)?;
-                let prefs = vendor_preferences::Preferences::read(&old)?;
+                let prefs = if *display {
+                    vendor_preferences::Preferences::with_display(&old)?
+                } else {
+                    vendor_preferences::Preferences::read(&old)?
+                };
                 vendor_tree::stage(path, &home, uid, true, Some(&prefs))
             }
             Self::Release(release) => release.run(&home, uid),

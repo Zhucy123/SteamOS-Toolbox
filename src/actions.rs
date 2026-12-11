@@ -36,6 +36,7 @@ pub enum Action {
     RemoteDesktop(remote_desktop::Request),
     LegacyAnyDesk(legacy_anydesk::Request),
     AskLinkStage(Option<std::path::PathBuf>),
+    AskLink(asklink::Request),
     Watt(watt::Request, Option<std::path::PathBuf>),
     NtfsDraft(ntfs::Selection),
     NtfsImage(ntfs_image::Request),
@@ -151,6 +152,16 @@ impl Action {
                 if matches!(scope, Scope::User) && target.is_empty() =>
             {
                 device_tools::Calibration::parse(op).map(Self::Calibration)
+            }
+            "asklink-verify" | "asklink-park" | "asklink-restore" => {
+                if !matches!(scope, Scope::User) || !target.is_empty() {
+                    return Err("AskLink stage management is user-only and accepts no target.");
+                }
+                Ok(Self::AskLink(match op {
+                    "asklink-verify" => asklink::Request::Verify,
+                    "asklink-park" => asklink::Request::Park,
+                    _ => asklink::Request::Restore,
+                }))
             }
             "asklink-stage" if matches!(scope, Scope::User) => {
                 let path = std::path::Path::new(target);
@@ -277,6 +288,7 @@ impl Action {
             | "esp-image-verify"
             | "esp-image-rehearse"
             | "clover-upstream-migrate"
+            | "clover-upstream-migrate-display"
             | "clover-upstream-candidate"
             | "clover-upstream-stage"
             | "clover-release-stage"
@@ -310,6 +322,7 @@ impl Action {
             | "esp-image-verify"
             | "esp-image-rehearse"
             | "clover-upstream-migrate"
+            | "clover-upstream-migrate-display"
             | "clover-upstream-candidate"
             | "clover-upstream-stage"
             | "clover-release-stage"
@@ -499,6 +512,7 @@ impl Action {
             }
             (Self::RemoteDesktop(op), _) => op.describe(en).into(),
             (Self::LegacyAnyDesk(op), _) => op.describe(en).into(),
+            (Self::AskLink(op), _) => op.plan(en).into(),
             (Self::AskLinkStage(None), _) => asklink::plan(en).into(),
             (Self::AskLinkStage(Some(path)), _) if en => format!("Verify the pinned local AskLink package {} and stage to a new private user directory, without downloading or running it.", path.display()),
             (Self::AskLinkStage(Some(path)), _) => format!("核对固定版本的本地 AskLink 包 {}，只暂存到当前用户新的私有目录，不下载或启动。", path.display()),
@@ -725,6 +739,7 @@ impl Action {
             }
             Self::Calibration(op) => return op.launch().map(Some).map_err(|e| e.to_string()),
             Self::RemoteDesktop(op) => return op.execute().map(Some),
+            Self::AskLink(op) => return op.execute().map(Some).map_err(|e| e.to_string()),
             Self::AskLinkStage(path) => {
                 return asklink::stage(path.as_deref())
                     .map(Some)
@@ -775,6 +790,15 @@ mod architecture_tests {
             ("clover-esp-backup", "/esp", false),
             ("lsfg-native-install", "", false),
             ("krdc-install", "", false),
+            ("asklink-stage", "", false),
+            ("asklink-verify", "", false),
+            ("asklink-park", "", false),
+            ("asklink-restore", "", false),
+            (
+                "clover-upstream-migrate-display",
+                "/tmp/CloverV2-5176.zip|clover-Testing",
+                false,
+            ),
         ] {
             let op = Action::parse(op, Scope::User, arg).unwrap();
             assert!(op.allowed_on(BuildArchitecture::X86_64));

@@ -1,4 +1,4 @@
-//! Translate only two declarative menu preferences onto a new pinned tree.
+//! Translate only allowlisted menu preferences onto a new pinned tree.
 //! No executable settings, boot timeout, drivers, or custom entries are carried.
 use super::release::VM_CONFIG;
 use plist::{Dictionary, Value};
@@ -14,6 +14,7 @@ fn bad() -> io::Error {
 pub(super) struct Preferences {
     theme: Option<String>,
     volume: Option<String>,
+    resolution: Option<String>,
 }
 
 fn read_dictionary(xml: &[u8]) -> io::Result<Dictionary> {
@@ -42,7 +43,30 @@ fn value(root: &Dictionary, section: &str, key: &str) -> io::Result<Option<Strin
 
 impl Preferences {
     pub(super) fn read(xml: &[u8]) -> io::Result<Self> {
+        Self::from_xml(xml, false)
+    }
+
+    pub(super) fn with_display(xml: &[u8]) -> io::Result<Self> {
+        let prefs = Self::from_xml(xml, true)?;
+        if prefs.resolution.is_none() {
+            return Err(bad());
+        }
+        Ok(prefs)
+    }
+
+    fn from_xml(xml: &[u8], include_display: bool) -> io::Result<Self> {
         let root = read_dictionary(xml)?;
+        let resolution = if include_display {
+            value(&root, "GUI", "ScreenResolution")?
+        } else {
+            None
+        };
+        if resolution
+            .as_deref()
+            .is_some_and(|v| !super::RESOLUTIONS.contains(&v))
+        {
+            return Err(bad());
+        }
         let theme = value(&root, "GUI", "Theme")?;
         if theme.as_ref().is_some_and(|name| {
             name.is_empty()
@@ -65,10 +89,14 @@ impl Preferences {
         }) {
             return Err(bad());
         }
-        if theme.is_none() && volume.is_none() {
+        if theme.is_none() && volume.is_none() && resolution.is_none() {
             return Err(bad());
         }
-        Ok(Self { theme, volume })
+        Ok(Self {
+            theme,
+            volume,
+            resolution,
+        })
     }
 
     pub(super) fn render(&self, has_theme: impl FnOnce(&str) -> bool) -> io::Result<Vec<u8>> {
@@ -87,6 +115,13 @@ impl Preferences {
             gui.insert("Theme".into(), Value::String(theme.into()));
             gui.insert("TextOnly".into(), Value::Boolean(false));
         }
+        if let Some(resolution) = &self.resolution {
+            let gui = root
+                .get_mut("GUI")
+                .and_then(Value::as_dictionary_mut)
+                .ok_or_else(bad)?;
+            gui.insert("ScreenResolution".into(), Value::String(resolution.clone()));
+        }
         if let Some(volume) = self.volume.as_deref() {
             let boot = root
                 .get_mut("Boot")
@@ -103,7 +138,7 @@ impl Preferences {
 }
 
 pub(super) fn verify(xml: &[u8], exists: impl FnOnce(&str) -> bool) -> io::Result<()> {
-    let exact = Preferences::read(xml)?.render(exists)?;
+    let exact = Preferences::from_xml(xml, true)?.render(exists)?;
     if exact.as_slice() != xml {
         return Err(bad());
     }
@@ -113,6 +148,40 @@ pub(super) fn verify(xml: &[u8], exists: impl FnOnce(&str) -> bool) -> io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_requires_opt_in_and_exact_legacy_values() {
+        let old = r#"<plist version="1.0"><dict><key>Boot</key><dict><key>Timeout</key><integer>1</integer><key>DefaultVolume</key><string>esp</string><key>DefaultLoader</key><string>custom.efi</string></dict><key>GUI</key><dict><key>Theme</key><string>embedded</string><key>ScreenResolution</key><string>1280x800</string></dict></dict></plist>"#;
+        let default = Preferences::read(old.as_bytes())
+            .unwrap()
+            .render(|_| true)
+            .unwrap();
+        assert!(
+            !std::str::from_utf8(&default)
+                .unwrap()
+                .contains("ScreenResolution")
+        );
+        assert!(Preferences::with_display(&default).is_err());
+        for mode in super::super::RESOLUTIONS {
+            let input = old.replace("1280x800", mode);
+            let prefs = Preferences::with_display(input.as_bytes()).unwrap();
+            let xml = prefs.render(|_| true).unwrap();
+            verify(&xml, |_| true).unwrap();
+            let out = std::str::from_utf8(&xml).unwrap();
+            assert!(out.contains(mode) && out.contains("<integer>-1</integer>"));
+            assert!(!out.contains("custom.efi"));
+            assert!(verify(out.replace(mode, "1920x1080@60").as_bytes(), |_| true).is_err());
+            assert!(
+                verify(out.replace("<integer>-1", "<integer>1").as_bytes(), |_| {
+                    true
+                })
+                .is_err()
+            );
+        }
+        for bad in ["1280X800", "../other", " 1280x800", "640x400", ""] {
+            assert!(Preferences::with_display(old.replace("1280x800", bad).as_bytes()).is_err());
+        }
+    }
 
     #[test]
     fn derives_only_the_official_theme_and_highlight_with_no_auto_boot() {
