@@ -1,4 +1,4 @@
-//! Official Windows launchers in separate, reversible user Wine prefixes.
+//! Official Windows launchers in separate, reversible user Wine prefixes or export-only.
 use crate::safe_fs;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -6,7 +6,7 @@ use std::{
     env, fs,
     io::{self, Read, Seek, SeekFrom, Write},
     os::unix::{
-        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
         process::CommandExt,
     },
     path::{Component, Path, PathBuf},
@@ -129,6 +129,7 @@ pub struct Request {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
     Install,
+    Export,
     Launch,
     Remove,
     Restore,
@@ -153,6 +154,7 @@ impl Request {
         };
         let op = match op {
             "install" => Operation::Install,
+            "export-installer" => Operation::Export,
             "launch" => Operation::Launch,
             "remove" => Operation::Remove,
             "restore" => Operation::Restore,
@@ -169,6 +171,12 @@ impl Request {
             ),
             (Operation::Install, true) => format!(
                 "Download the official Windows installer for {name} and run it with Wine in a dedicated prefix. Requires working Wine and a desktop session; does not sign in or install games."
+            ),
+            (Operation::Export, false) => format!(
+                "只下载并保存 {name} 官方 Windows 安装器与 SHA-256。不需要系统 Wine，不会启动或安装。可在 Bottles Flatpak 内选择独立容器手动运行；下载的摘要不代表厂商签名。"
+            ),
+            (Operation::Export, true) => format!(
+                "Save the official {name} Windows installer and its SHA-256 without running it or requiring system Wine. Use a separate bottle in Bottles Flatpak to run it manually. The digest is not a vendor signature."
             ),
             (Operation::Launch, false) => {
                 format!("启动工具箱管理的 {name}，不使用其他 Wine 前缀。")
@@ -191,7 +199,7 @@ impl Request {
 
     pub fn execute(self, cancel: &AtomicBool) -> io::Result<PathBuf> {
         let paths = Paths::for_user(self.vendor)?;
-        let _lock = paths.lock(self.op == Operation::Install)?;
+        let _lock = paths.lock(matches!(self.op, Operation::Install | Operation::Export))?;
         match self.op {
             Operation::Install => {
                 cancel_check(cancel)?;
@@ -203,6 +211,11 @@ impl Request {
                     let child = wine_command(prefix, file).spawn()?;
                     finish(child, cancel, Duration::from_secs(1200))
                 })
+            }
+            Operation::Export => {
+                cancel_check(cancel)?;
+                let (installer, sha) = download(self.vendor, cancel)?;
+                paths.export_installer(&sha, installer.as_ref(), cancel)
             }
             Operation::Launch => {
                 let exe = paths.launch_path()?;
@@ -427,6 +440,85 @@ impl Paths {
         })?;
         self.discover(&self.active)
             .map_err(|e| io::Error::other(format!("{e} The installation was not confirmed.")))
+    }
+    fn export_installer(
+        &self,
+        digest: &str,
+        installer: &Path,
+        cancel: &AtomicBool,
+    ) -> io::Result<PathBuf> {
+        cancel_check(cancel)?;
+        if digest.len() != 64
+            || !digest
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        {
+            return Err(io::Error::other("Invalid installer digest."));
+        }
+        self.parent(false)?;
+        let name = format!("{}-installer", self.vendor.id());
+        let target = self.base.join(format!("{name}-{digest}"));
+        let filename = format!("{name}.exe");
+        let draft = tempfile::Builder::new()
+            .prefix(".installer-export-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(&self.base)?;
+        let mut input = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(installer)?;
+        let meta = input.metadata()?;
+        if !meta.is_file()
+            || meta.uid() != self.uid
+            || meta.nlink() != 1
+            || meta.mode() & 0o077 != 0
+            || meta.len() > MAX_DOWNLOAD
+            || !is_pe(&input)?
+        {
+            return Err(io::Error::other(
+                "The export source is not a private, staged Windows installer.",
+            ));
+        }
+        input.seek(SeekFrom::Start(0))?;
+        let mut output = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(draft.path().join(&filename))?;
+        let mut hash = Sha256::new();
+        let mut buf = [0u8; 65536];
+        let mut total = 0;
+        loop {
+            cancel_check(cancel)?;
+            let n = input.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            total += n as u64;
+            if total > MAX_DOWNLOAD {
+                return Err(io::Error::other("The installer exceeded the export limit."));
+            }
+            hash.update(&buf[..n]);
+            output.write_all(&buf[..n])?;
+        }
+        if format!("{:x}", hash.finalize()) != digest {
+            return Err(io::Error::other(
+                "The staged installer digest changed; nothing was exported.",
+            ));
+        }
+        output.sync_all()?;
+        let mut receipt = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(draft.path().join(format!("{filename}.sha256")))?;
+        writeln!(receipt, "{digest}  {filename}")?;
+        receipt.sync_all()?;
+        fs::File::open(draft.path())?.sync_all()?;
+        cancel_check(cancel)?;
+        safe_fs::rename_new(draft.path(), &target)?;
+        fs::File::open(&self.base)?.sync_all()?;
+        Ok(target.join(filename))
     }
     fn discover(&self, root: &Path) -> io::Result<PathBuf> {
         let prefix = root.join("pfx");
@@ -872,6 +964,56 @@ mod tests {
                 .kind(),
             io::ErrorKind::Interrupted
         );
+    }
+
+    #[test]
+    fn export_only_keeps_exact_installer_private_and_never_creates_a_prefix() {
+        let home = tempfile::tempdir().unwrap();
+        let data = pe_fixture();
+        let cancel = AtomicBool::new(false);
+        let (installer, digest) = stage_installer(data.as_slice(), &cancel).unwrap();
+        for vendor in Vendor::ALL {
+            let paths = Paths::new(home.path().into(), unsafe { libc::geteuid() }, vendor);
+            let _lock = paths.lock(true).unwrap();
+            assert!(
+                paths
+                    .export_installer(&"0".repeat(64), installer.as_ref(), &cancel)
+                    .is_err()
+            );
+            assert!(
+                paths
+                    .export_installer(&digest, installer.as_ref(), &AtomicBool::new(true))
+                    .is_err()
+            );
+            let path = paths
+                .export_installer(&digest, installer.as_ref(), &cancel)
+                .unwrap();
+            assert_eq!(fs::read(&path).unwrap(), data);
+            assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+            assert_eq!(
+                fs::metadata(path.parent().unwrap()).unwrap().mode() & 0o777,
+                0o700
+            );
+            let name = path.file_name().unwrap().to_str().unwrap();
+            assert_eq!(
+                fs::read_to_string(path.with_extension("exe.sha256")).unwrap(),
+                format!("{digest}  {name}\n")
+            );
+            assert!(
+                paths
+                    .export_installer(&digest, installer.as_ref(), &cancel)
+                    .is_err()
+            );
+            assert!(matches!(paths.status().unwrap(), Installed::None));
+            assert!(!paths.active.exists() && !paths.parked.exists());
+            assert!(!fs::read_dir(&paths.base).unwrap().any(|entry| {
+                entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".installer-export-")
+            }));
+        }
     }
 
     #[test]

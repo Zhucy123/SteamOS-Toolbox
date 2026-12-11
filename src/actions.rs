@@ -404,7 +404,7 @@ impl Action {
                 | Self::Watt(watt::Request::Install, _)
                 | Self::DeckyStore(_)
                 | Self::Launcher(launchers::Request {
-                    op: launchers::Operation::Install,
+                    op: launchers::Operation::Install | launchers::Operation::Export,
                     ..
                 })
         )

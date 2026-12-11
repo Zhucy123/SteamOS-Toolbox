@@ -39,6 +39,11 @@ pub const APPS: &[(&str, &str, &str)] = &[
     ),
     ("RustDesk", "RustDesk", "com.rustdesk.RustDesk"),
     ("Remmina", "Remmina", "org.remmina.Remmina"),
+    (
+        "Bottles（Windows 兼容环境）",
+        "Bottles (Windows compatibility)",
+        "com.usebottles.bottles",
+    ),
     ("Lutris", "Lutris", "net.lutris.Lutris"),
     ("Heroic", "Heroic", "com.heroicgameslauncher.hgl"),
     (

@@ -470,6 +470,23 @@ fn official_launcher_previews_are_local_state_only_and_never_system_wide() {
         let preview = run(&["--action", &action]);
         assert!(preview.status.success());
         assert!(String::from_utf8_lossy(&preview.stdout).contains("official Windows installer"));
+        let export = format!("{vendor}-export-installer");
+        let export_preview = run(&["--action", &export]);
+        assert!(export_preview.status.success());
+        assert!(
+            String::from_utf8_lossy(&export_preview.stdout)
+                .contains("without running it or requiring system Wine")
+        );
+        assert!(
+            !run(&["--action", &export, "--system", "--apply"])
+                .status
+                .success()
+        );
+        assert!(
+            !run(&["--action", &export, "arbitrary.exe"])
+                .status
+                .success()
+        );
         assert!(
             !run(&["--action", &action, "--system", "--apply"])
                 .status

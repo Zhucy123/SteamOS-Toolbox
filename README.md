@@ -99,7 +99,9 @@ Steam 缓存操作只在已识别、当前用户拥有的游戏库内执行，�
 
 Decky 本地管理仅支持已有、当前用户可维护的标准安装。安装/更新需要可信上游 ZIP 与单独核对的 SHA-256；官方商店入口按 ID 和确切版本解析下载，只接受上游标准 CDN 和目录 SHA-256，不支持任意下载地址。可在原生 Steam 的 x86_64 SteamOS 安装或卸载单独的非 root Decky 用户服务；不覆盖既有官方服务，不支持 root 插件或 ZIP 之外的二进制。安装会为当前用户启用 Steam CEF 本地调试，需重启 Steam；卸载只撤销本工具箱创建且未被改动的标记，并保留插件与设置。用户服务暂不使用 Decky 内置更新器。退出 Decky 后才允许操作；更新与卸载都会保留插件目录备份，不删除设置。恢复可交换同一插件的两份版本；已有备份时不再覆盖，请先自行归档旧副本。
 
-三个 Windows 启动器需要可用的本机 Wine 与桌面会话，下载源分别来自 [Ubisoft](https://www.ubisoft.com/en-us/ubisoft-connect)、[Epic Games](https://store.epicgames.com/en-US/download) 和 [Battle.net](https://download.battle.net/en-us/desktop)。工具箱只接受已核对的 HTTPS 分发地址、重定向和 Windows EXE 格式，记录实际下载的 SHA-256，不当作厂商签名。独立前缀只隔离配置，不是进程沙盒。卸载会移出并保留整个前缀，已有备份时不会覆盖；恢复也不会覆盖活动前缀。它不会代为登录、安装游戏或导入旧版预制前缀。安装器在云端完成下载检查，未执行，Wine 兼容性需实机验收。
+没有系统 Wine 时，在「游戏与插件」选中厂商，再选「只下载 EXE（Bottles）」。确认后工具箱只保存厂商安装器与 SHA-256，显示完整文件路径，不启动安装器。可从软件库按用户安装 [Bottles Flatpak](https://flathub.org/apps/com.usebottles.bottles)，为每个平台新建一个独立容器，在容器内用「运行可执行文件」选择下载的 EXE。在文件选择器中可粘贴完整路径；不需要给 Flatpak 授权整个主目录。Bottles 自行管理兼容运行时和前缀，工具箱不会查看、覆盖或卸载这些容器。本流程不代表所有启动器已通过兼容性验收。
+
+由工具箱直接安装和管理这三个 Windows 启动器时，需要可用的本机 Wine 与桌面会话，下载源分别来自 [Ubisoft](https://www.ubisoft.com/en-us/ubisoft-connect)、[Epic Games](https://store.epicgames.com/en-US/download) 和 [Battle.net](https://download.battle.net/en-us/desktop)。工具箱只接受已核对的 HTTPS 分发地址、重定向和 Windows EXE 格式，记录实际下载的 SHA-256，不当作厂商签名。独立前缀只隔离配置，不是进程沙盒。卸载会移出并保留整个前缀，已有备份时不会覆盖；恢复也不会覆盖活动前缀。它不会代为登录、安装游戏或导入旧版预制前缀。安装器在云端完成下载检查，未执行，Wine 兼容性需实机验收。
 
 应用页的 Watt Toolkit 入口使用 [官方 Linux x86_64 Native AOT 包](https://github.com/BeyondDimension/SteamTools/releases/tag/3.4.0)。也可用 `--action watt-install /绝对路径/官方归档.tgz` 预览离线安装，仍校验同一官方摘要。安装只把校验通过的程序文件放进用户私有目录，不运行包内安装脚本，不自动启动。移出和恢复只处理工具箱自己的安装，不覆盖其他版本，不删除设置。打开客户端需当前桌面会话；客户端不是沙盒，工具箱不会替你开代理或安装证书。
 
