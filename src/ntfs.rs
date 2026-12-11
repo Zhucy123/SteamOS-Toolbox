@@ -53,6 +53,9 @@ impl Volume {
     pub fn name(&self) -> &str {
         &self.name
     }
+    pub fn partuuid(&self) -> Option<&str> {
+        self.partuuid.as_deref()
+    }
     pub fn mounted(&self) -> bool {
         self.mountpoint.as_ref().is_some_and(|m| !m.is_empty())
     }
@@ -91,6 +94,12 @@ impl Selection {
 
 fn user_ids() -> (u32, u32) {
     unsafe { (libc::geteuid(), libc::getegid()) }
+}
+
+pub fn gpt_capture_selector(part: &str, uuid: &str) -> Option<String> {
+    let part = crate::ntfs_boot_capture::partition_id(part).ok()?;
+    let uuid = Selection::parse(uuid).ok()?;
+    Some(format!("{part}|{}", uuid.uuid()))
 }
 
 pub fn discover() -> io::Result<Vec<Volume>> {

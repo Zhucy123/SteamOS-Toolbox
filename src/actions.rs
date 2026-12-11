@@ -213,13 +213,13 @@ impl Action {
                 "Use the normal desktop user; UDisks requests system authorization for the exact change.",
             ),
             "ntfs-mount-ro" | "ntfs-unmount" | "ntfs-check" | "ntfs-flags" | "ntfs-hibernation"
+            | "ntfs-boot-capture"
                 if matches!(scope, Scope::User) =>
             {
                 ntfs_session::Request::parse(op, target).map(Self::NtfsSession)
             }
-            "ntfs-mount-ro" | "ntfs-unmount" | "ntfs-check" | "ntfs-flags" | "ntfs-hibernation" => {
-                Err("NTFS session actions do not support --system.")
-            }
+            "ntfs-mount-ro" | "ntfs-unmount" | "ntfs-check" | "ntfs-flags" | "ntfs-hibernation"
+            | "ntfs-boot-capture" => Err("NTFS session actions do not support --system."),
             "ntfs-image-boot-rehearse"
             | "ntfs-image-backup-boot-rehearse"
             | "ntfs-image-zeroed-primary-rehearse"

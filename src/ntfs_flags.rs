@@ -92,6 +92,50 @@ fn boot(buf: &[u8], capacity: u64) -> io::Result<Boot> {
     })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct BootEvidence {
+    pub primary: [u8; 512],
+    pub backup: [u8; 512],
+    pub status: &'static str,
+}
+
+/// Read only the two partition-boundary sectors. Never search for alternate
+/// boot records, inspect files, infer repair safety, or modify a descriptor.
+pub(crate) fn boot_evidence(file: &File, capacity: u64, uuid: &str) -> io::Result<BootEvidence> {
+    let last = capacity
+        .checked_sub(512)
+        .filter(|n| *n >= 512 && *n % 512 == 0)
+        .ok_or_else(unsupported)?;
+    let mut primary = [0; 512];
+    let mut backup = [0; 512];
+    file.read_exact_at(&mut primary, 0)?;
+    file.read_exact_at(&mut backup, last)?;
+    let first = boot(&primary, capacity).ok();
+    let second = boot(&backup, capacity).ok();
+    let matches_volume = |b: &Boot| {
+        b.declared_bytes == last && b.serial != 0 && format!("{:016X}", b.serial) == uuid
+    };
+    let zeroed = |candidate: &[u8; 512], intact: &[u8; 512]| {
+        candidate.iter().all(|b| *b == 0)
+            || (candidate[..510] == intact[..510] && candidate[510..] == [0, 0])
+    };
+    let status = match (&first, &second) {
+        (Some(p), Some(b)) if p == b && matches_volume(p) => "matching-geometry",
+        (Some(p), None) if matches_volume(p) && zeroed(&backup, &primary) => "zeroed-backup",
+        (None, Some(b)) if matches_volume(b) && zeroed(&primary, &backup) => "zeroed-primary",
+        _ => {
+            return Err(io::Error::other(
+                "No unambiguous NTFS boot-sector evidence for this UUID and partition boundary.",
+            ));
+        }
+    };
+    Ok(BootEvidence {
+        primary,
+        backup,
+        status,
+    })
+}
+
 fn volume(mut buf: Vec<u8>) -> io::Result<Flags> {
     let size = buf.len();
     if array::<4>(&buf, 0)? != *b"FILE" {

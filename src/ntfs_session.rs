@@ -1,5 +1,5 @@
 //! User-session NTFS operations through UDisks2, never sudo or fs repair.
-use crate::{ntfs, ntfs_flags, ntfs_hiber};
+use crate::{ntfs, ntfs_boot_capture, ntfs_flags, ntfs_hiber};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -31,6 +31,7 @@ enum Operation {
     Unmount,
     Check,
     Flags,
+    BootCapture,
     Hibernation,
 }
 
@@ -38,20 +39,34 @@ enum Operation {
 pub struct Request {
     op: Operation,
     uuid: String,
+    capture_partuuid: Option<String>,
 }
 
 impl Request {
     pub fn parse(op: &str, target: &str) -> Result<Self, &'static str> {
+        let (capture_partuuid, target) = if op == "ntfs-boot-capture" {
+            let (partition, uuid) = target
+                .split_once('|')
+                .ok_or("Use GPT-PARTUUID|NTFS-UUID.")?;
+            (Some(ntfs_boot_capture::partition_id(partition)?), uuid)
+        } else {
+            (None, target)
+        };
         let uuid = ntfs::Selection::parse(target)?.uuid().to_owned();
         let op = match op {
             "ntfs-mount-ro" => Operation::Mount,
             "ntfs-unmount" => Operation::Unmount,
             "ntfs-check" => Operation::Check,
             "ntfs-flags" => Operation::Flags,
+            "ntfs-boot-capture" => Operation::BootCapture,
             "ntfs-hibernation" => Operation::Hibernation,
             _ => return Err("Invalid NTFS session action."),
         };
-        Ok(Self { op, uuid })
+        Ok(Self {
+            op,
+            uuid,
+            capture_partuuid,
+        })
     }
 
     pub fn describe(&self, en: bool) -> String {
@@ -74,6 +89,12 @@ impl Request {
             (Operation::Flags, false) => {
                 "只读取此未挂载 NTFS 分区的状态信息，系统可能要求授权。不检查 Windows 状态，不挂载、不修复、不写入分区。"
             }
+            (Operation::BootCapture, true) => {
+                "Privately save two 512-byte boot sectors from the selected unmounted NTFS GPT partition. UDisks may ask for authorization. Reads no files; does not mount, repair, or check Windows hibernation."
+            }
+            (Operation::BootCapture, false) => {
+                "从选定且未挂载的 GPT 上的 NTFS 分区，只读保存两个 512 字节的引导扇区。系统可能要求授权。不读取用户文件，不挂载、不修复、不判断休眠。"
+            }
             (Operation::Hibernation, true) => {
                 "Read only the hibernation marker of this Toolbox-authenticated read-only NTFS mount. Does not mount, write, remove the hibernation file or establish write safety."
             }
@@ -87,7 +108,11 @@ impl Request {
                 "通过 UDisks 对未挂载的 NTFS 分区做只读一致性检查。不修复、不挂载。"
             }
         };
-        format!("{text}\n\nUUID={}", self.uuid)
+        let mut plan = format!("{text}\n\nUUID={}", self.uuid);
+        if let Some(partition) = &self.capture_partuuid {
+            plan.push_str(&format!("  PARTUUID={partition}"));
+        }
+        plan
     }
 
     pub fn execute(&self) -> io::Result<String> {
@@ -114,7 +139,19 @@ impl Request {
         if self.op == Operation::Mount {
             ntfs::ensure_no_fstab_entry(&volume)?;
         }
-        let client = Udisks::resolve(&volume, self.op == Operation::Flags)?;
+        if let Some(partition) = &self.capture_partuuid
+            && !volume
+                .partuuid()
+                .is_some_and(|p| p.eq_ignore_ascii_case(partition))
+        {
+            return Err(io::Error::other(
+                "GPT PARTUUID does not match the selected NTFS partition.",
+            ));
+        }
+        let client = Udisks::resolve(
+            &volume,
+            matches!(self.op, Operation::Flags | Operation::BootCapture),
+        )?;
         self.apply(&client, &state.join(format!("{}.json", self.uuid)))
     }
 
@@ -219,6 +256,19 @@ impl Request {
                 }
                 Ok(format!("{}: {}", self.uuid, api.flags()?.report()))
             }
+            Operation::BootCapture => {
+                if !points.is_empty() {
+                    return Err(io::Error::other(
+                        "Unmount this partition before capturing its boot sectors.",
+                    ));
+                }
+                let part = self
+                    .capture_partuuid
+                    .as_deref()
+                    .ok_or_else(|| io::Error::other("A confirmed GPT PARTUUID is required."))?;
+                api.capture_boot(part)
+                    .map(|path| path.display().to_string())
+            }
             Operation::Check => {
                 if !points.is_empty() {
                     return Err(io::Error::other("Unmount this volume before checking it."));
@@ -319,6 +369,7 @@ pub(crate) trait Backend {
     fn unmount(&self) -> io::Result<()>;
     fn check(&self) -> io::Result<bool>;
     fn flags(&self) -> io::Result<ntfs_flags::Flags>;
+    fn capture_boot(&self, partition: &str) -> io::Result<PathBuf>;
     fn hibernation(&self, point: &str, identity: &Identity) -> io::Result<ntfs_hiber::Marker>;
 }
 
@@ -429,6 +480,96 @@ impl Udisks {
     fn fs(&self) -> io::Result<Proxy<'_>> {
         self.proxy("org.freedesktop.UDisks2.Filesystem")
     }
+
+    fn size_unmounted(&self) -> io::Result<u64> {
+        self.verify_block(true)?;
+        let capacity: u64 = self
+            .proxy("org.freedesktop.UDisks2.Block")?
+            .get_property("Size")
+            .map_err(io::Error::other)?;
+        let dev = format!("{}:{}", libc::major(self.device), libc::minor(self.device));
+        let sysfs = Path::new("/sys/dev/block").join(&dev);
+        let mountinfo = fs::read_to_string("/proc/self/mountinfo")?;
+        if !(1024..).contains(&capacity)
+            || capacity % 512 != 0
+            || !sysfs.join("partition").is_file()
+            || fs::read_to_string(sysfs.join("size"))?
+                .trim()
+                .parse::<u64>()
+                .ok()
+                .and_then(|sectors| sectors.checked_mul(512))
+                != Some(capacity)
+            || mountinfo
+                .lines()
+                .any(|line| line.split_ascii_whitespace().nth(2) == Some(dev.as_str()))
+            || !self.mount_points()?.is_empty()
+        {
+            return Err(io::Error::other(
+                "Cannot verify the size of an unmounted NTFS partition.",
+            ));
+        }
+        Ok(capacity)
+    }
+
+    fn exact_gpt_ntfs(&self, expected: &str) -> io::Result<u64> {
+        let capacity = self.size_unmounted()?;
+        let part = self.proxy("org.freedesktop.UDisks2.Partition")?;
+        let part_guid: String = part.get_property("UUID").map_err(io::Error::other)?;
+        let kind: String = part.get_property("Type").map_err(io::Error::other)?;
+        let length: u64 = part.get_property("Size").map_err(io::Error::other)?;
+        let table: OwnedObjectPath = part.get_property("Table").map_err(io::Error::other)?;
+        let table = Proxy::new(
+            &self.conn,
+            SERVICE,
+            table,
+            "org.freedesktop.UDisks2.PartitionTable",
+        )
+        .map_err(io::Error::other)?;
+        let table_kind: String = table.get_property("Type").map_err(io::Error::other)?;
+        if !part_guid.eq_ignore_ascii_case(expected)
+            || !kind.eq_ignore_ascii_case("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7")
+            || table_kind != "gpt"
+            || capacity != length
+        {
+            return Err(io::Error::other(
+                "Expected the matching GPT Microsoft Basic Data NTFS partition.",
+            ));
+        }
+        Ok(capacity)
+    }
+
+    fn open_read_only(&self) -> io::Result<fs::File> {
+        let options = Dict::from([("flags", Value::from(libc::O_EXCL | libc::O_CLOEXEC))]);
+        let fd: OwnedFd = self
+            .proxy("org.freedesktop.UDisks2.Block")?
+            .call_with_flags(
+                "OpenDevice",
+                MethodFlags::AllowInteractiveAuth.into(),
+                &("r", options),
+            )
+            .map_err(io::Error::other)?
+            .ok_or_else(|| io::Error::other("UDisks returned no read-only descriptor."))?;
+        let fd: std::os::fd::OwnedFd = fd.into();
+        let file = fs::File::from(fd);
+        self.verify_read_only(&file)?;
+        Ok(file)
+    }
+
+    fn verify_read_only(&self, file: &fs::File) -> io::Result<()> {
+        let mode = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+        let meta = file.metadata()?;
+        if mode < 0
+            || mode & libc::O_ACCMODE != libc::O_RDONLY
+            || mode & libc::O_PATH != 0
+            || !meta.file_type().is_block_device()
+            || meta.rdev() != self.device
+        {
+            return Err(io::Error::other(
+                "Unexpected device or descriptor access mode.",
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Backend for Udisks {
@@ -489,40 +630,37 @@ impl Backend for Udisks {
     }
 
     fn flags(&self) -> io::Result<ntfs_flags::Flags> {
-        self.verify_block(true)?;
-        if !self.mount_points()?.is_empty() {
-            return Err(io::Error::other("Device already mounted."));
-        }
-        let block = self.proxy("org.freedesktop.UDisks2.Block")?;
-        let capacity: u64 = block.get_property("Size").map_err(io::Error::other)?;
-        let options = Dict::from([("flags", Value::from(libc::O_EXCL | libc::O_CLOEXEC))]);
-        let fd: OwnedFd = block
-            .call_with_flags(
-                "OpenDevice",
-                MethodFlags::AllowInteractiveAuth.into(),
-                &("r", options),
-            )
-            .map_err(io::Error::other)?
-            .ok_or_else(|| io::Error::other("UDisks returned no read-only descriptor."))?;
-        let fd: std::os::fd::OwnedFd = fd.into();
-        let file = fs::File::from(fd);
-        let meta = file.metadata()?;
-        let mode = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
-        if mode < 0
-            || mode & libc::O_ACCMODE != libc::O_RDONLY
-            || mode & libc::O_PATH != 0
-            || !meta.file_type().is_block_device()
-            || meta.rdev() != self.device
-        {
+        let capacity = self.size_unmounted()?;
+        let file = self.open_read_only()?;
+        if self.size_unmounted()? != capacity {
             return Err(io::Error::other(
-                "Unexpected device or descriptor access mode.",
+                "The partition size changed while opening it.",
             ));
         }
-        self.verify_block(true)?;
-        if !self.mount_points()?.is_empty() {
-            return Err(io::Error::other("Device became mounted."));
-        }
         ntfs_flags::inspect(&file, capacity, &self.uuid)
+    }
+
+    fn capture_boot(&self, partition: &str) -> io::Result<PathBuf> {
+        let capacity = self.exact_gpt_ntfs(partition)?;
+        let file = self.open_read_only()?;
+        let uid = unsafe { libc::geteuid() };
+        ntfs_boot_capture::save(
+            &file,
+            capacity,
+            &self.uuid,
+            partition,
+            &ntfs::user_home()?,
+            uid,
+            || {
+                self.verify_read_only(&file)?;
+                if self.exact_gpt_ntfs(partition)? != capacity {
+                    return Err(io::Error::other(
+                        "The partition identity changed; no bundle was published.",
+                    ));
+                }
+                Ok(())
+            },
+        )
     }
 
     fn check(&self) -> io::Result<bool> {
@@ -644,6 +782,10 @@ mod tests {
             self.calls.borrow_mut().push("hibernation");
             Ok(ntfs_hiber::Marker::Found)
         }
+        fn capture_boot(&self, _: &str) -> io::Result<PathBuf> {
+            self.calls.borrow_mut().push("capture");
+            Ok(PathBuf::from("/private/ntfs-boot-fixture"))
+        }
         fn flags(&self) -> io::Result<ntfs_flags::Flags> {
             self.calls.borrow_mut().push("flags");
             Err(io::Error::other("No test disk"))
@@ -672,6 +814,28 @@ mod tests {
         fake.mount_id.set(8);
         assert!(request.apply(&fake, &ledger).is_err());
         assert_eq!(*fake.calls.borrow(), vec!["mount", "hibernation"]);
+    }
+
+    #[test]
+    fn boot_capture_requires_both_identifiers_and_never_captures_a_mounted_part() {
+        let op = "ntfs-boot-capture";
+        let target = format!("e91f106a-b0c2-42d1-9053-a1c92838e760|{UUID}");
+        assert!(Request::parse(op, UUID).is_err());
+        assert!(Request::parse(op, &format!("/dev/fake|{UUID}")).is_err());
+        let request = Request::parse(op, &target).unwrap();
+        let fake = Fake::default();
+        let tmp = tempfile::tempdir().unwrap();
+        let ledger = tmp.path().join("unused.json");
+        fake.point.replace(Some(POINT.to_owned()));
+        assert!(request.apply(&fake, &ledger).is_err());
+        assert!(fake.calls.borrow().is_empty());
+        fake.point.replace(None);
+        assert_eq!(
+            request.apply(&fake, &ledger).unwrap(),
+            "/private/ntfs-boot-fixture"
+        );
+        assert_eq!(*fake.calls.borrow(), ["capture"]);
+        assert!(!ledger.exists());
     }
 
     #[test]

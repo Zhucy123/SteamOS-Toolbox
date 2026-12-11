@@ -21,6 +21,7 @@ pub mod lsfg_native;
 pub mod maintenance;
 pub mod memory_reset;
 pub mod ntfs;
+mod ntfs_boot_capture;
 mod ntfs_flags;
 mod ntfs_hiber;
 pub mod ntfs_image;
