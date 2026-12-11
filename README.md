@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.98`，用于集中验证，不是正式发布。只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.99`，用于集中验证，不是正式发布。只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -340,8 +340,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.98
-archive=steamos-toolbox-0.2.0-beta.98-linux-x86_64.tar.gz
+version=0.2.0-beta.99
+archive=steamos-toolbox-0.2.0-beta.99-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```
@@ -363,5 +363,7 @@ sha256=<压缩包的 SHA-256>
 ### Arch Linux 运行环境验证
 
 CI 额外在[官方 Arch Linux 容器](https://hub.docker.com/_/archlinux)中，以普通用户离线运行同一个 x86_64 发布包，检查动态库、实际 X11 窗口，以及用 OpenSSL 独立对照 Arch 生成的 TLS 包。记录所用软件包版本，不安装 Python，不刷新或改变系统证书。这是对 Arch 用户空间的补充验证，不等于 SteamOS 内核、Game Mode、设备驱动或真实机器验收。
+
+在 Clover 设置页，「准备官方整套文件」「迁移菜单偏好」可以生成候选；页面只在发现可写且具备独立 SteamOS 启动证据的次要 EFI 时显示首次安装和撤回。先查看分区、候选与备份编号，再确认。
 
 已有按官方 ZIP 生成的手动菜单候选和最新的整分区文件备份时，`--action clover-vendor-install-new '/esp|clover-vendor-ID|esp-files-ID'` 可预览次要 EFI 上的整套首次安装。只有当前 SteamOS 从另一 GPT 分区启动、是启动顺序首项、没有 BootNext、且 Secure Boot 可证实已关闭时，才能显式应用。仅新建缺失的 EFI/CLOVER，不改启动顺序、备用引导器或固件变量。以 `--action clover-vendor-install-park '/esp|clover-vinstall-ID'` 预览原挂载上的撤回；目标树或其他文件有变动时拒绝，不删除移出的文件。不是主 EFI 重装或实机引导验证。

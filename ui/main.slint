@@ -32,6 +32,8 @@ export component Toolbox inherits Window {
 
     in property <bool> clover-only;
     in property <[string]> clover-mounts;
+    in property <[string]> clover-vendor-mounts;
+    out property <bool> clover-vendor-available: !root.about && root.page == 7 && root.clover-vendor-mounts.length > 1;
     in-out property <string> clover-draft-id;
     out property <bool> clover-live-available: !root.about && root.page == 7 && root.clover-mounts.length > 1;
     in property <bool> calibrate-sticks;
@@ -584,17 +586,19 @@ export component Toolbox inherits Window {
             esp-input := LineEdit {
                 horizontal-stretch: 1;
                 enabled: !root.busy && !root.confirming;
-                placeholder-text: root.english ? "EFI path, backup ID, or release ZIP path" : "EFI 路径、备份目录名或 ZIP 路径";
+                placeholder-text: esp-operation.current-index == 7
+                    ? (root.english ? "/absolute/CloverV2-5176.zip|clover-backup ID" : "官方 ZIP 绝对路径|clover- 备份目录名")
+                    : (root.english ? "EFI path, backup ID, or release ZIP path" : "EFI 路径、备份目录名或 ZIP 路径");
             }
             esp-operation := ComboBox {
                 enabled: !root.busy && !root.confirming;
-                model: root.english ? ["Whole EFI backup", "Rehearse files", "Verify mounted EFI", "Stage official Clover ZIP", "Verify staged Clover", "Prepare isolated Clover VM"]
-                                    : ["完整 EFI 备份", "文件恢复演练", "校验 EFI 文件", "保存 Clover 引导文件", "校验 Clover 文件", "生成 Clover 演练文件"];
+                model: root.english ? ["Whole EFI backup", "Rehearse files", "Verify mounted EFI", "Stage official Clover ZIP", "Verify staged Clover", "Prepare isolated Clover VM", "Prepare full official tree", "Carry over menu settings"]
+                                    : ["完整 EFI 备份", "文件恢复演练", "校验 EFI 文件", "保存 Clover 引导文件", "校验 Clover 文件", "生成 Clover 演练文件", "准备官方整套文件", "迁移菜单偏好"];
             }
             Button {
                 text: root.english ? "Preview EFI action" : "预览 EFI 操作";
                 enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(79 + esp-operation.current-index, false, esp-input.text); }
+                clicked => { root.preview(esp-operation.current-index <= 5 ? 79 + esp-operation.current-index : 90 + esp-operation.current-index, false, esp-input.text); }
             }
         }
         if !root.about && root.page == 4 : HorizontalLayout {
@@ -660,6 +664,32 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(91, false, ""); }
             }
             Rectangle { horizontal-stretch: 1; }
+        }
+        if root.clover-vendor-available : HorizontalLayout {
+            spacing: 8px;
+            vendor-efi-mount := ComboBox {
+                model: root.clover-vendor-mounts;
+                enabled: !root.busy && !root.confirming;
+            }
+            vendor-tree-id := LineEdit {
+                horizontal-stretch: 1;
+                enabled: !root.busy && !root.confirming;
+                placeholder-text: vendor-efi-operation.current-index == 0 ? "clover-vendor-ID" : "clover-vinstall-ID";
+            }
+            vendor-backup-id := LineEdit {
+                horizontal-stretch: 1;
+                enabled: !root.busy && !root.confirming && vendor-efi-operation.current-index == 0;
+                placeholder-text: vendor-efi-operation.current-index == 0 ? "esp-files-ID" : "";
+            }
+            vendor-efi-operation := ComboBox {
+                enabled: !root.busy && !root.confirming;
+                model: root.english ? ["First full install", "Park initial install"] : ["首次整套安装", "撤回首次安装"];
+            }
+            Button {
+                text: root.english ? "Preview secondary EFI" : "预览次要 EFI 操作";
+                enabled: !root.busy && !root.confirming && vendor-efi-mount.current-index > 0 && vendor-tree-id.text != "" && (vendor-efi-operation.current-index == 1 || vendor-backup-id.text != "");
+                clicked => { root.preview(98 + vendor-efi-operation.current-index, false, vendor-efi-mount.current-value + "|" + vendor-tree-id.text + (vendor-efi-operation.current-index == 0 ? "|" + vendor-backup-id.text : "")); }
+            }
         }
         if root.clover-live-available : HorizontalLayout {
             spacing: 8px;

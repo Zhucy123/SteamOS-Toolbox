@@ -41,6 +41,8 @@ struct Report {
     en: String,
     #[cfg(feature = "gui")]
     clover_mounts: Vec<slint::SharedString>,
+    #[cfg(feature = "gui")]
+    clover_vendor_mounts: Vec<slint::SharedString>,
 }
 
 impl Report {
@@ -50,6 +52,8 @@ impl Report {
             en: String::new(),
             #[cfg(feature = "gui")]
             clover_mounts: vec!["[ EFI ]".into()],
+            #[cfg(feature = "gui")]
+            clover_vendor_mounts: vec!["[ EFI ]".into()],
         }
     }
     fn line(&mut self, zh: impl std::fmt::Display, en: impl std::fmt::Display) {
@@ -290,6 +294,12 @@ fn report(view: View) -> Report {
         }
         View::Clover => {
             out.line("Clover 引导设置", "Clover boot settings");
+            #[cfg(feature = "gui")]
+            out.clover_vendor_mounts.extend(
+                clover::vendor_install_mounts()
+                    .into_iter()
+                    .map(slint::SharedString::from),
+            );
             match clover::inspect() {
                 Ok(items) if !items.is_empty() => for item in items {
                     let (zh, en) = if item.settings_writable {
@@ -810,6 +820,9 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
                 app.set_clover_mounts(
                     std::rc::Rc::new(slint::VecModel::from(data.clover_mounts)).into(),
                 );
+                app.set_clover_vendor_mounts(
+                    std::rc::Rc::new(slint::VecModel::from(data.clover_vendor_mounts)).into(),
+                );
                 app.set_summary_zh(data.zh.into());
                 app.set_summary_en(data.en.into());
                 app.set_busy(false);
@@ -870,6 +883,16 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
         }
         if matches!(index, 72 | 73)
             && !clover_target_available(app.get_page(), &app.get_clover_mounts(), &target)
+        {
+            return;
+        }
+        if matches!(index, 98 | 99)
+            && (system
+                || !clover_target_available(
+                    app.get_page(),
+                    &app.get_clover_vendor_mounts(),
+                    &target,
+                ))
         {
             return;
         }
@@ -970,6 +993,10 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
             93 => "vendor-guide",
             94 => "decky-service-update",
             95 => "decky-service-rollback-update",
+            96 => "clover-upstream-candidate",
+            97 => "clover-upstream-migrate",
+            98 => "clover-vendor-install-new",
+            99 => "clover-vendor-install-park",
             _ => return,
         };
         let scope = if system {
@@ -1051,6 +1078,9 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
                 app.set_notice_en(en.into());
                 app.set_clover_mounts(
                     std::rc::Rc::new(slint::VecModel::from(data.clover_mounts)).into(),
+                );
+                app.set_clover_vendor_mounts(
+                    std::rc::Rc::new(slint::VecModel::from(data.clover_vendor_mounts)).into(),
                 );
                 app.set_summary_zh(data.zh.into());
                 app.set_summary_en(data.en.into());
@@ -1749,6 +1779,40 @@ mod render_tests {
         assert!(!clover_target_available(4, &mounts, &format!("/esp|{id}")));
         gui.set_page(4);
         assert!(!gui.get_clover_live_available());
+    }
+
+    #[test]
+    fn full_clover_controls_do_not_require_an_existing_clover_config() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        assert!(set_platform(Box::new(Headless(window))).is_ok());
+        let gui = Toolbox::new().unwrap();
+        gui.set_page(7);
+        assert!(!gui.get_clover_vendor_available());
+        assert!(!gui.get_clover_live_available());
+        let vendor = Rc::new(slint::VecModel::from(vec![
+            slint::SharedString::from("[ EFI ]"),
+            "/efi".into(),
+        ]))
+        .into();
+        gui.set_clover_vendor_mounts(vendor);
+        assert!(gui.get_clover_vendor_available());
+        assert!(!gui.get_clover_live_available());
+        let targets = gui.get_clover_vendor_mounts();
+        let test = "/efi|clover-vendor-Abc123|esp-files-Xyz123";
+        assert!(clover_target_available(7, &targets, test));
+        assert!(!clover_target_available(
+            7,
+            &targets,
+            "/esp|clover-vendor-Abc123|esp-files-Xyz123"
+        ));
+        let plan = Action::parse("clover-vendor-install-new", flatpak::Scope::User, test).unwrap();
+        assert!(plan.plan(true).contains("secondary ESP /efi"));
+        assert!(plan.plan(false).contains("次要 EFI 分区 /efi"));
+        assert!(Action::parse("clover-vendor-install-new", flatpak::Scope::System, test).is_err());
+        gui.set_english(false);
+        assert!(gui.get_clover_vendor_available());
+        gui.set_page(4);
+        assert!(!gui.get_clover_vendor_available());
     }
 
     #[test]

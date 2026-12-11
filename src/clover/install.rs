@@ -157,42 +157,44 @@ impl Operation {
             (
                 Self::RestoreMissing {
                     mount,
+                    clover,
+                    baseline,
                     vendor: true,
-                    ..
                 },
                 true,
             ) => format!(
-                "Install the verified official Clover tree into absent EFI/CLOVER on secondary ESP {mount}. Requires Secure Boot off, a whole-ESP backup and verified independent SteamOS boot. No fallback or firmware changes."
+                "Install candidate {clover} into absent EFI/CLOVER on secondary ESP {mount}, using whole-ESP backup {baseline}. Requires Secure Boot off and independent SteamOS boot. No fallback or firmware changes."
             ),
             (
                 Self::RestoreMissing {
                     mount,
+                    clover,
+                    baseline,
                     vendor: true,
-                    ..
                 },
                 false,
             ) => format!(
-                "将已核验的 Clover 官方整套文件新装到次要 EFI 分区 {mount}。要求 EFI/CLOVER 不存在、全分区备份、安全启动关闭且从另一分区启动 SteamOS。不改固件或备用启动入口。"
+                "将官方候选 {clover} 新装到次要 EFI 分区 {mount}，核对分区备份 {baseline}。要求 EFI/CLOVER 不存在、安全启动关闭且从另一分区启动 SteamOS。不改固件或备用启动入口。"
             ),
             (
                 Self::ParkRestored {
                     mount,
+                    receipt,
                     vendor: true,
-                    ..
                 },
                 true,
             ) => format!(
-                "Park only the unchanged official installation on secondary ESP {mount} using the original mount and receipt. Other files and firmware settings stay untouched."
+                "Use {receipt} to park only the unchanged official installation on secondary ESP {mount} on the original mount. Other files and firmware settings stay untouched."
             ),
             (
                 Self::ParkRestored {
                     mount,
+                    receipt,
                     vendor: true,
-                    ..
                 },
                 false,
             ) => format!(
-                "只在原挂载上移出由该凭据标记且未修改的官方 Clover 安装（次要 EFI：{mount}），保留文件，不改其他路径或固件。"
+                "凭 {receipt} 只移出原挂载上未改动的官方 Clover 安装（次要 EFI：{mount}）；保留文件，不改其他路径或固件。"
             ),
             (Self::RestoreMissing { mount, .. }, true) => format!(
                 "Restore the full directory from your own trusted Clover backup into missing EFI/CLOVER at {mount}. Requires a current whole-ESP backup and Secure Boot off. No overwrite, raw disk write, or firmware changes."
@@ -342,6 +344,25 @@ impl Operation {
             Self::Rollback { receipt, .. } => undo(&efi, &root.join(receipt), uid, identity),
         }
     }
+}
+
+/// Advisory desktop target detection; apply repeats all authoritative checks.
+pub(super) fn vendor_target_available(mount: &Path) -> io::Result<bool> {
+    if unsafe { libc::geteuid() } == 0 {
+        return Ok(false);
+    }
+    let esp = snapshot::esp_root(mount)?;
+    require_writable(&esp)?;
+    let efi = snapshot::named_dir(&esp, "EFI")?;
+    replace::secondary_only(&esp)?;
+    Ok(unsafe {
+        libc::faccessat(
+            efi.as_raw_fd(),
+            c".".as_ptr(),
+            libc::W_OK | libc::X_OK,
+            libc::AT_EACCESS,
+        )
+    } == 0)
 }
 
 fn invalid() -> io::Error {

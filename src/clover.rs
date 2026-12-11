@@ -95,6 +95,14 @@ fn accepted_mount(text: &str, mount: &'static str) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+/// List exact, plausibly writable secondary EFI mounts without touching files.
+pub fn vendor_install_mounts() -> Vec<&'static str> {
+    STANDARD
+        .into_iter()
+        .filter(|mount| install::vendor_target_available(Path::new(mount)).unwrap_or(false))
+        .collect()
+}
+
 pub fn inspect() -> io::Result<Vec<Status>> {
     let text = fs::read_to_string(MOUNTINFO)?;
     let mut result = Vec::new();
