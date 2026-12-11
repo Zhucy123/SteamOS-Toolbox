@@ -10,6 +10,8 @@ fixture=$(mktemp -d "$RUNNER_TEMP/toolbox-btrfs.XXXXXXXX")
 trap 'rm -rf -- "$fixture"' EXIT
 truncate -s 4G "$fixture/blank.btrfs"
 mkfs.btrfs -q -f "$fixture/blank.btrfs"
+truncate -s 4G "$fixture/shared.btrfs"
+mkfs.btrfs -q -f "$fixture/shared.btrfs"
 sudo unshare --mount --propagation private bash -s -- "$fixture" "$tool" <<'FIXTURE'
 set -euo pipefail
 fixture=$1
@@ -20,6 +22,7 @@ cleanup() {
   umount /etc/fstab 2>/dev/null || true
   umount /etc/systemd/system 2>/dev/null || true
   umount "$target" 2>/dev/null || true
+  umount "$fixture/shared-top" 2>/dev/null || true
   umount /var/lib 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -56,4 +59,44 @@ grep -Fx "ConditionPathIsMountPoint=$target" "/etc/systemd/system/$unit"
 "$tool" swap rollback --apply
 swap_state | cmp "$fixture/live-swaps-before" -
 printf 'dedicated Btrfs: real NOCOW swap file, mapping verification, arm, rollback and rearm passed; live swap unchanged.\n'
+umount "$target"
+mkdir -m 700 "$fixture/shared-top"
+mount -t btrfs -o loop,subvolid=5 "$fixture/shared.btrfs" "$fixture/shared-top"
+device=$(findmnt -nr -o SOURCE --mountpoint "$fixture/shared-top")
+[[ "$device" =~ ^/dev/loop[0-9]+$ ]]
+uuid=$(blkid -p -s UUID -o value "$device")
+[[ "$uuid" =~ ^[0-9a-f-]{36}$ ]]
+btrfs subvolume create "$fixture/shared-top/@home"
+btrfs subvolume create "$fixture/shared-top/@steamos-toolbox-swap"
+printf 'preserve other subvolume\n' > "$fixture/shared-top/@home/foreign"
+other_hash=$(sha256sum -- "$fixture/shared-top/@home/foreign")
+mount -t btrfs -o subvol=/@steamos-toolbox-swap,nodev,nosuid,noexec "$device" "$target"
+chmod 700 "$target"
+config() { printf 'UUID=%s %s btrfs defaults,subvol=%s 0 0\n' "$1" "$target" "$2"; }
+fail_subvol() { if "$tool" swap prepare-btrfs-subvolume 1g --apply; then exit 1; fi; [[ ! -e "$swap" ]]; }
+fail_subvol
+config 00000000-0000-0000-0000-000000000000 /@steamos-toolbox-swap > /etc/fstab
+fail_subvol
+config "$uuid" /@home > /etc/fstab
+fail_subvol
+config "$uuid" /@steamos-toolbox-swap > /etc/fstab
+config "$uuid" /@steamos-toolbox-swap >> /etc/fstab
+fail_subvol
+config "$uuid" /@steamos-toolbox-swap > /etc/fstab
+if "$tool" swap prepare-btrfs 1g --apply; then exit 1; fi
+"$tool" swap prepare-btrfs-subvolume 1g --apply
+[[ $(stat -c '%a:%s' "$swap") == '600:1073741824' ]]
+[[ $(btrfs inspect-internal map-swapfile -r "$swap") =~ ^[0-9]+$ ]]
+config "$uuid" /@home > /etc/fstab
+if "$tool" swap arm --apply; then exit 1; fi
+[[ ! -e "$wants" ]]
+config "$uuid" /@steamos-toolbox-swap > /etc/fstab
+"$tool" swap arm --apply
+[[ $(readlink "$wants") == "../$unit" ]]
+"$tool" swap rollback --apply
+[[ ! -L "$wants" && -f "$swap" ]]
+[[ $(sha256sum -- "$fixture/shared-top/@home/foreign") == "$other_hash" ]]
+swap_state | cmp "$fixture/live-swaps-before" -
+printf 'shared Btrfs: isolated subvolume preparation, exact boot mount check, arm and rollback passed; unrelated data and live swap unchanged.\n'
+
 FIXTURE

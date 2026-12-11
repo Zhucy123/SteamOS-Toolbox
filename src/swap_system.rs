@@ -1,5 +1,5 @@
 //! Prepare and register one managed ext4 or dedicated Btrfs swap file. Never starts or stops swap.
-use crate::safe_fs;
+use crate::{safe_fs, swap_btrfs_subvolume};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -43,6 +43,7 @@ impl Layout {
 pub enum Operation {
     Prepare(u64),
     PrepareBtrfs(u64),
+    PrepareBtrfsSubvolume(u64),
     Arm,
     Rollback,
 }
@@ -53,13 +54,23 @@ impl Operation {
             [op, n] if op == "prepare" && n == "1g" => Ok(Self::Prepare(GIB)),
             [op, n] if op == "prepare" && n == "2g" => Ok(Self::Prepare(2 * GIB)),
             [op, n] if op == "prepare" && n == "16g" => Ok(Self::Prepare(16 * GIB)),
-            [op, n] if op == "prepare-btrfs" && n == "1g" => Ok(Self::PrepareBtrfs(GIB)),
-            [op, n] if op == "prepare-btrfs" && n == "2g" => Ok(Self::PrepareBtrfs(2 * GIB)),
-            [op, n] if op == "prepare-btrfs" && n == "16g" => Ok(Self::PrepareBtrfs(16 * GIB)),
+            [op, n] if matches!(op.as_str(), "prepare-btrfs" | "prepare-btrfs-subvolume") => {
+                let size = match n.as_str() {
+                    "1g" => GIB,
+                    "2g" => 2 * GIB,
+                    "16g" => 16 * GIB,
+                    _ => return Err("Use exactly 1g, 2g or 16g."),
+                };
+                Ok(if op == "prepare-btrfs" {
+                    Self::PrepareBtrfs(size)
+                } else {
+                    Self::PrepareBtrfsSubvolume(size)
+                })
+            }
             [op] if op == "arm" => Ok(Self::Arm),
             [op] if op == "rollback" => Ok(Self::Rollback),
             _ => Err(
-                "Use prepare or prepare-btrfs with 1g|2g|16g, arm, or rollback. No custom paths are accepted.",
+                "Use prepare, prepare-btrfs or prepare-btrfs-subvolume with 1g|2g|16g, arm, or rollback. No custom paths are accepted.",
             ),
         }
     }
@@ -67,6 +78,7 @@ impl Operation {
         match self {
             Self::Prepare(n) => format!("Prepare a private, fully allocated {} GiB swap file in /{DATA}/ready, only on writable ext4 with sufficient reserved free space. No swap is activated and no system unit is registered.", n / GIB),
             Self::PrepareBtrfs(n) => format!("Prepare a {} GiB swap file only on an empty, dedicated, single-device Btrfs volume mounted at /{DATA}. Requires btrfs-progs 6.1 or later and leaves existing mounts, profiles, and active swap unchanged.", n / GIB),
+            Self::PrepareBtrfsSubvolume(n) => format!("Prepare {} GiB in the pre-mounted empty /@steamos-toolbox-swap subvolume at /{DATA}. Requires a matching persistent fstab entry. No mounts, swap activation, or fstab changes.", n / GIB),
             Self::Arm => format!("Register the prepared and verified swap file as {UNIT} for a future boot. No daemon reload, swapon, fstab edit, or reboot."),
             Self::Rollback => "Remove only the exact Toolbox boot registration. Keep the swap file and existing services; running swap is not stopped and no reboot is requested.".into(),
         }
@@ -100,14 +112,20 @@ impl Operation {
                 require_ext4(&locked, Some(size))?;
                 prepare(&directory, uid, size, &find_mkswap()?, None)
             }
-            Self::PrepareBtrfs(size) => {
+            Self::PrepareBtrfs(size) | Self::PrepareBtrfsSubvolume(size) => {
                 if !SIZES.contains(&size) {
                     return Err(invalid());
                 }
                 let directory = data(root, uid, false)?;
                 let locked = lock(&directory)?;
                 let btrfs = find_btrfs()?;
-                require_btrfs(&locked, &directory, Some(size), &btrfs)?;
+                require_btrfs(
+                    &locked,
+                    &directory,
+                    Some(size),
+                    &btrfs,
+                    Some(matches!(self, Self::PrepareBtrfsSubvolume(_))),
+                )?;
                 prepare(&directory, uid, size, &find_mkswap()?, Some(&btrfs))
             }
             Self::Arm => {
@@ -122,7 +140,7 @@ impl Operation {
                     }
                     Some("btrfs") => {
                         let btrfs = find_btrfs()?;
-                        require_btrfs(&locked, &directory, None, &btrfs)?;
+                        require_btrfs(&locked, &directory, None, &btrfs, None)?;
                         validate_ready(&directory, uid, true)?;
                         ready_on_same_mount(&directory, id, uid)?;
                         verify_btrfs_file(&btrfs, &directory.join("ready/swapfile"))?;
@@ -239,16 +257,20 @@ fn require_writable(dir: &File, bytes: Option<u64>) -> io::Result<()> {
     Ok(())
 }
 
-fn dedicated_line(mounts: &str, id: u64, directory: &Path) -> bool {
-    mounts.lines().any(|line| {
-        let Some((left, right)) = line.split_once(" - ") else {
-            return false;
-        };
+fn btrfs_mount_root<'a>(mounts: &'a str, id: u64, directory: &Path) -> Option<&'a str> {
+    mounts.lines().find_map(|line| {
+        let (left, right) = line.split_once(" - ")?;
         let mut fields = left.split_ascii_whitespace();
-        fields.next().and_then(|s| s.parse::<u64>().ok()) == Some(id)
-            && fields.nth(2) == Some("/")
-            && fields.next().is_some_and(|s| Path::new(s) == directory)
-            && right.split_ascii_whitespace().next() == Some("btrfs")
+        if fields.next()?.parse::<u64>().ok()? != id {
+            return None;
+        }
+        let root = fields.nth(2)?;
+        if Path::new(fields.next()?) != directory
+            || right.split_ascii_whitespace().next() != Some("btrfs")
+        {
+            return None;
+        }
+        Some(root)
     })
 }
 
@@ -301,19 +323,33 @@ fn single_device(text: &str) -> bool {
         && counts.next().is_none()
 }
 
-fn require_btrfs(dir: &File, directory: &Path, bytes: Option<u64>, tool: &Path) -> io::Result<()> {
+fn require_btrfs(
+    dir: &File,
+    directory: &Path,
+    bytes: Option<u64>,
+    tool: &Path,
+    expected_subvolume: Option<bool>,
+) -> io::Result<()> {
     let (id, mounts) = mount_scope(dir)?;
-    if !dedicated_line(&mounts, id, directory)
-        || btrfs_output(tool, &["inspect-internal", "rootid"], directory)?.trim() != "5"
-        || !single_device(&btrfs_output(
-            tool,
-            &["filesystem", "show", "--raw"],
-            directory,
-        )?)
-    {
+    let mounted = btrfs_mount_root(&mounts, id, directory).ok_or_else(invalid)?;
+    let subvolume = mounted == swap_btrfs_subvolume::SUBVOL;
+    if (!subvolume && mounted != "/") || expected_subvolume.is_some_and(|b| b != subvolume) {
         return Err(io::Error::other(
-            "Use a separately mounted, single-device Btrfs top-level volume, not a shared system subvolume.",
+            "Expected the selected dedicated Btrfs mount or exact swap subvolume.",
         ));
+    }
+    let rootid = btrfs_output(tool, &["inspect-internal", "rootid"], directory)?;
+    let filesystem = btrfs_output(tool, &["filesystem", "show", "--raw"], directory)?;
+    if !single_device(&filesystem) {
+        return Err(io::Error::other(
+            "Swap requires a single-device Btrfs filesystem.",
+        ));
+    }
+    if subvolume {
+        let show = btrfs_output(tool, &["subvolume", "show"], directory)?;
+        swap_btrfs_subvolume::verify(dir, &rootid, &show, &filesystem)?;
+    } else if rootid.trim() != "5" {
+        return Err(invalid());
     }
     let mut entries = fs::read_dir(directory)?;
     let fits = if bytes.is_some() {
@@ -657,14 +693,16 @@ mod tests {
     fn btrfs_scope_requires_an_exact_top_level_mount_and_one_device() {
         let path = Path::new("/var/lib/steamos_toolbox");
         let line = "7 1 7:0 / /var/lib/steamos_toolbox rw - btrfs /dev/loop0 rw";
-        assert!(dedicated_line(line, 7, path));
-        assert!(!dedicated_line(line, 8, path));
-        assert!(!dedicated_line(
-            &line.replace(" / /var", " /@home /var"),
-            7,
-            path
-        ));
-        assert!(!dedicated_line(&line.replace("btrfs", "ext4"), 7, path));
+        assert_eq!(btrfs_mount_root(line, 7, path), Some("/"));
+        assert_eq!(btrfs_mount_root(line, 8, path), None);
+        assert_eq!(
+            btrfs_mount_root(&line.replace(" / /var", " /@home /var"), 7, path),
+            Some("/@home")
+        );
+        assert_eq!(
+            btrfs_mount_root(&line.replace("btrfs", "ext4"), 7, path),
+            None
+        );
         assert!(single_device(
             "Label: none  uuid: example\n	Total devices 1 FS bytes used 32\n"
         ));
