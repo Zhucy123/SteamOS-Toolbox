@@ -147,8 +147,4 @@ timeout 150 qemu-system-x86_64 -machine q35,smm=on -accel tcg,thread=single -m 7
   }
 tail -80 "$vm_log"
 grep -q 'TOOLBOX_UEFI_TEST_PASSED' "$vm_log"
-! grep -q 'TOOLBOX_UEFI_TEST_FAILED' "$vm_log"
-
-# Reuse the CI runner's VM prerequisites for a second guest with no disks,
-# no network and a separate systemd. No host paths enter either guest.
-bash "$workspace/ci/decky-retirement-vm.sh" "$admin"
+if grep -q 'TOOLBOX_UEFI_TEST_FAILED' "$vm_log"; then exit 1; fi

@@ -41,7 +41,13 @@ fixture:x:1000:
 GROUP
 printf 'NAME="Toolbox Decky guest"\nID=toolbox-decky-guest\n' > "$root/etc/os-release"
 printf '72c5080d559b4008a15e2642f633534a\n' > "$root/etc/machine-id"
-printf '[Unit]\nDescription=Fixture multi-user target\n' > "$root/etc/systemd/system/multi-user.target"
+# The exact installed service intentionally keeps systemd's implicit
+# dependencies. In a diskless initramfs, provide only empty target
+# units instead of changing that fixture or copying host boot services.
+for target in sysinit basic shutdown network multi-user; do
+  printf '[Unit]\nDescription=Isolated fixture target %s\nDefaultDependencies=no\n' "$target" \
+    > "$root/etc/systemd/system/$target.target"
+done
 cat > "$root/etc/systemd/system/toolbox-decky-fixture.target" <<'TARGET'
 [Unit]
 Description=Toolbox Decky retirement fixture target
@@ -182,11 +188,11 @@ log="$RUNNER_TEMP/decky-retirement-vm.log"
 timeout 120 qemu-system-x86_64 -machine q35 -accel tcg,thread=single -m 768 -smp 1 \
   -nodefaults -no-reboot -display none -serial stdio -nic none \
   -kernel "$work/kernel" -initrd "$work/guest.cpio.gz" \
-  -append 'console=ttyS0 rdinit=/init panic=1 apparmor=0 systemd.log_target=console systemd.show_status=1' >"$log" 2>&1 || {
+  -append 'console=ttyS0 rdinit=/init panic=1 apparmor=0 systemd.log_target=console systemd.show_status=1 systemd.unified_cgroup_hierarchy=1' >"$log" 2>&1 || {
     tail -120 "$log" >&2
     exit 1
   }
 tail -100 "$log"
 grep -Fxq 'TOOLBOX_DECKY_SYSTEMD_TEST_PASSED' <(tr -d '\r' <"$log")
 grep -Fxq 'TOOLBOX_DECKY_QUIESCE_TEST_PASSED' <(tr -d '\r' <"$log")
-! grep -q 'TOOLBOX_DECKY_SYSTEMD_TEST_FAILED' "$log"
+if grep -q 'TOOLBOX_DECKY_SYSTEMD_TEST_FAILED' "$log"; then exit 1; fi
