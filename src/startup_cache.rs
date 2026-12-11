@@ -1,4 +1,4 @@
-//! Explicit, user-owned opt-in. No network, persistent writes, or execution.
+//! Explicit, private startup update settings. Offline and HTTPS opt-ins are separate.
 use crate::release_verify::{self, SignedRelease};
 use serde::Deserialize;
 use std::{
@@ -13,6 +13,7 @@ use std::{
 };
 
 const FILE: &str = "offline-startup-update.json";
+const ONLINE_FILE: &str = "https-startup-update.json";
 const LIMIT: u64 = 8192;
 
 #[derive(Deserialize)]
@@ -90,7 +91,7 @@ fn config_directory() -> Option<PathBuf> {
         .map(|config| config.join("steamos-toolbox"))
 }
 
-fn open(dir: &Path, uid: u32) -> io::Result<Option<Config>> {
+fn read_config(dir: &Path, uid: u32, name: &str) -> io::Result<Option<Vec<u8>>> {
     if uid == 0 {
         return Ok(None);
     }
@@ -110,7 +111,7 @@ fn open(dir: &Path, uid: u32) -> io::Result<Option<Config>> {
         .open(original)?;
     let resolved = Path::new("/proc/self/fd")
         .join(pinned.as_raw_fd().to_string())
-        .join(FILE);
+        .join(name);
     let source = match OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
@@ -151,7 +152,70 @@ fn open(dir: &Path, uid: u32) -> io::Result<Option<Config>> {
             "Startup update config changed while it was reading.",
         ));
     }
-    parse(&data).map(Some)
+    Ok(Some(data))
+}
+
+fn open(dir: &Path, uid: u32) -> io::Result<Option<Config>> {
+    read_config(dir, uid, FILE)?
+        .as_deref()
+        .map(parse)
+        .transpose()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OnlineConfig {
+    https_directory: String,
+    managed_store: PathBuf,
+    public_key: String,
+}
+
+fn parse_online(data: &[u8]) -> io::Result<OnlineConfig> {
+    let value: OnlineConfig = serde_json::from_slice(data)
+        .map_err(|_| io::Error::other("Malformed HTTPS startup update configuration."))?;
+    if !value.managed_store.is_absolute()
+        || value.managed_store.file_name().is_none()
+        || value.public_key.len() != 64
+        || !value
+            .public_key
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(io::Error::other(
+            "Use an absolute managed store and a separately trusted Ed25519 key.",
+        ));
+    }
+    release_verify::network::base_url(&value.https_directory)?;
+    Ok(value)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum OnlineResult {
+    Disabled,
+    Current,
+    Available(String),
+}
+
+/// Opt-in metadata check only. The HTTPS client cannot follow redirects and
+/// this entry point has no apply argument or archive download.
+pub fn check_online() -> io::Result<OnlineResult> {
+    let Some(dir) = config_directory() else {
+        return Ok(OnlineResult::Disabled);
+    };
+    let Some(data) = read_config(&dir, unsafe { libc::geteuid() }, ONLINE_FILE)? else {
+        return Ok(OnlineResult::Disabled);
+    };
+    let c = parse_online(&data)?;
+    Ok(
+        match release_verify::network::check_metadata(
+            &c.https_directory,
+            &c.public_key,
+            &c.managed_store,
+        )? {
+            Some(version) => OnlineResult::Available(version),
+            None => OnlineResult::Current,
+        },
+    )
 }
 
 pub fn check() -> io::Result<ResultState> {
@@ -186,6 +250,23 @@ pub fn check() -> io::Result<ResultState> {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn startup_https_opt_in_has_no_archive_apply_or_offline_fallback_fields() {
+        let cfg = format!(
+            r#"{{"https_directory":"https://update.example/channel/","managed_store":"/test/store","public_key":"{}"}}"#,
+            "a".repeat(64)
+        );
+        assert!(parse_online(cfg.as_bytes()).is_ok());
+        for bad in [
+            cfg.replace("https://", "http://"),
+            cfg.replace("/test/store", "./store"),
+            cfg.replace(r#""public_key":"#, r#""apply":true,"public_key":"#),
+            cfg.replace(r#""public_key":"#, r#""cache":"/cache","public_key":"#),
+        ] {
+            assert!(parse_online(bad.as_bytes()).is_err());
+        }
+    }
 
     #[test]
     fn startup_cache_managed_config_cannot_mix_baselines() {

@@ -22,7 +22,7 @@ pub enum Update {
     Activated(String),
 }
 
-fn base_url(url: &str) -> io::Result<&str> {
+pub(crate) fn base_url(url: &str) -> io::Result<&str> {
     const BAD: &str =
         "Use an explicit HTTPS directory URL ending in /, without credentials, query, or fragment.";
     let uri: Uri = url.parse().map_err(|_| invalid(BAD))?;
@@ -44,14 +44,14 @@ fn base_url(url: &str) -> io::Result<&str> {
     Ok(url)
 }
 
-fn agent() -> Agent {
+fn agent(seconds: u64) -> Agent {
     Agent::config_builder()
         .https_only(true)
         .proxy(None)
         .max_redirects(0)
         .max_response_header_size(16 * 1024)
         .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_global(Some(Duration::from_secs(90)))
+        .timeout_global(Some(Duration::from_secs(seconds)))
         .user_agent("SteamOS-Toolbox")
         .tls_config(
             ureq::tls::TlsConfig::builder()
@@ -93,16 +93,20 @@ fn receive(
     Ok(total)
 }
 
-pub fn fetch(url: &str, key: &str, directory: &Path, apply: bool) -> io::Result<Update> {
+// Shared verification for the explicit installer and the startup metadata-only
+// operation. Only callers of fetch with apply can ever reach archive download.
+fn verified_metadata(
+    url: &str,
+    key: &str,
+    directory: &Path,
+    agent: &Agent,
+) -> io::Result<Option<(Vec<u8>, Vec<u8>)>> {
     let base = base_url(url)?;
-    // Authenticate current state and the independently provided publisher key
-    // before contacting the explicitly named HTTPS origin.
     let baseline = managed::status(directory, key)?.active;
-    let agent = agent();
     let mut bytes = Vec::new();
     let mut signature = Vec::new();
-    receive(&agent, base, MANIFEST, MANIFEST_LIMIT, &mut bytes)?;
-    receive(&agent, base, SIGNATURE, 64, &mut signature)?;
+    receive(agent, base, MANIFEST, MANIFEST_LIMIT, &mut bytes)?;
+    receive(agent, base, SIGNATURE, 64, &mut signature)?;
     verify_manifest_signature(&bytes, &signature, key)?;
     let advertised = parse(&bytes)?;
     if baseline.version == advertised.version {
@@ -111,9 +115,25 @@ pub fn fetch(url: &str, key: &str, directory: &Path, apply: bool) -> io::Result<
                 "Update feed returned different signed contents for the active version.",
             ));
         }
-        return Ok(Update::Current);
+        return Ok(None);
     }
     require_upgrade(&baseline.version, advertised.version)?;
+    Ok(Some((bytes, signature)))
+}
+
+pub(crate) fn check_metadata(url: &str, key: &str, directory: &Path) -> io::Result<Option<String>> {
+    verified_metadata(url, key, directory, &agent(12))?
+        .map(|(bytes, _)| parse(&bytes).map(|manifest| manifest.version.to_string()))
+        .transpose()
+}
+
+pub fn fetch(url: &str, key: &str, directory: &Path, apply: bool) -> io::Result<Update> {
+    let base = base_url(url)?;
+    let agent = agent(90);
+    let Some((bytes, signature)) = verified_metadata(base, key, directory, &agent)? else {
+        return Ok(Update::Current);
+    };
+    let advertised = parse(&bytes)?;
     if !apply {
         return Ok(Update::Preview(advertised.version.into()));
     }

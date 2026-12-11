@@ -133,6 +133,31 @@ if grep -F ".tar.gz" "$work/requests"; then
   echo 'Preview unexpectedly downloaded the archive' >&2; exit 1
 fi
 unchanged
+# Startup opt-in has its own 0600 config; default is offline without requests.
+export XDG_CONFIG_HOME="$work/xdg"
+export SSL_CERT_DIR= SSL_CERT_FILE="$work/ca.pem"
+before=$(wc -l < "$work/requests")
+"$binary" --check-startup-https | grep -F 'is disabled'
+[[ $(wc -l < "$work/requests") == "$before" ]]
+config="$XDG_CONFIG_HOME/steamos-toolbox/https-startup-update.json"
+mkdir -p "$(dirname "$config")"
+startup_config() {
+  printf '{"https_directory":"%s/%s/","managed_store":"%s","public_key":"%s"}\n' "$base" "$1" "$work/store" "$key" > "$config"
+}
+startup_config ok
+chmod 644 "$config"
+if "$binary" --check-startup-https; then exit 1; fi
+[[ $(wc -l < "$work/requests") == "$before" ]]
+chmod 600 "$config"
+"$binary" --check-startup-https | grep -F 'Verified HTTPS update metadata 99.0.0. No archive downloaded or installed.'
+[[ $(tail -n "+$((before + 1))" "$work/requests") == $'/ok/release.manifest\n/ok/release.sig' ]]
+startup_config badsig
+if "$binary" --check-startup-https; then exit 1; fi
+if grep -F ".tar.gz" "$work/requests"; then exit 1; fi
+unchanged
+rm "$config"
+echo 'Startup HTTPS opt-in verified signature metadata only; no request by default or with weak permissions, and no archive or state change.'
+
 for route in redirect oversize badsig corrupt partial; do
   if run "$route" --apply >"$work/rejected-$route" 2>&1; then
     echo "Accepted invalid $route update" >&2; exit 1

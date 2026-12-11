@@ -320,6 +320,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 
 如果维护者已提供独立核验的公钥和 HTTPS 地址，可运行 `--managed-release fetch HTTPS_DIRECTORY --public-key HEX --to PRIVATE_DIR`。此命令只下载并核验版本清单与签名，不下载程序，也不改当前版本。加 `--apply` 才从同一目录下载并核验压缩包，然后切换桌面版本、保留上版以便撤回。地址须以 / 结尾，不使用登录、查询参数、代理或重定向；目录应提供 release.manifest、release.sig 和清单所列的同名压缩包。会检查系统 TLS 信任及独立发布签名；不会自动联网、启动程序或升级管理员助手。项目尚未提供正式渠道和公钥，该命令只供已有受信任分发渠道者使用。
 
+如要在启动时检查该 HTTPS 渠道，单独创建 `steamos-toolbox/https-startup-update.json`（XDG 配置目录下，权限 0600），仅填 `https_directory`、`managed_store` 和 `public_key` 三个字段。启用后优先于桌面离线提示，但 `--check-startup-cache` 仍只读离线缓存。可用 `--check-startup-https` 单独诊断；只请求原点的清单与签名，拒绝相同版本的不同签名内容或降级，不下载程序、不安装或写配置。删掉此文件即停用。没有预设渠道或项目公钥。
+
 已有通过签名选中的桌面版时，可用 `--upgrade-release NEW_ARCHIVE NEW_MANIFEST NEW_SIGNATURE --public-key HEX --to PRIVATE_DIR --replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE` 离线预检。它用同一个可信公钥验证两套文件，比对私有目录中的桌面程序及当前包的程序字节，拒绝相同版本、降级和稳定版切换到 Beta。加 `--apply` 才重新验证并原子替换私有桌面程序；不会下载、启动或修改管理员程序。这里比较的是你提供的已签名当前包，不是联网更新渠道或全局防回退记录；有意回退仍使用独立的 `--select-release` 流程。
 
 `./steamos-toolbox --verify-release ARCHIVE MANIFEST SIGNATURE --public-key HEX` 使用你从独立可信渠道取得的原始 Ed25519 公钥（32 字节，64 个小写十六进制字符）验证签名，并核对压缩包的文件名、大小和 SHA-256。不要信任与待验包同时下载、但未经独立验证的公钥。成功只说明文件与所提供公钥签名的清单一致；不会解压、运行、安装或自动更新。项目目前尚未设置正式发布签名公钥，CI 的临时密钥不作为项目发布信任来源。
