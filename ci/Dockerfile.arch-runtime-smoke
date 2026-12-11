@@ -1,0 +1,11 @@
+# Official Arch Linux base-20261206.0.635019, Linux/amd64 manifest.
+FROM docker.io/library/archlinux:base-20261206.0.635019@sha256:0324bd70c1c4b19f8fbaf4e3e288445ca85fda2b511567e8696e6c395e6c6917
+RUN pacman -Syu --noconfirm --needed \
+    ca-certificates openssl fontconfig noto-fonts \
+    wayland libxkbcommon-x11 libxcb libx11 libxcursor libxi libxrandr libxinerama \
+    mesa xorg-server-xvfb xorg-xauth xdotool xorg-xwd \
+ && pacman -Scc --noconfirm \
+ && install -dm1777 /tmp/.X11-unix
+COPY ci/arch-runtime-smoke.sh /opt/arch-runtime-smoke.sh
+USER 10001:10001
+ENTRYPOINT ["/bin/bash", "/opt/arch-runtime-smoke.sh"]
