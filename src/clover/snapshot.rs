@@ -759,12 +759,14 @@ pub(super) fn stage_pinned_clover(
     let backup = open_dir(folder)?;
     let manifest = expected(&backup, Scope::Clover)?;
     let digest = clover_manifest_digest(&manifest)?;
-    if pinned.is_some_and(|p| p != digest) {
+    let source = named_dir(&backup, PAYLOAD)?;
+    if let Some(pinned) = pinned
+        && (pinned != super::vendor_tree::CANDIDATE_DIGEST || vendor_digest(&source)? != pinned)
+    {
         return Err(io::Error::other(
             "The official Clover candidate tree was changed.",
         ));
     }
-    let source = named_dir(&backup, PAYLOAD)?;
     // Never copy from a manifest whose payload disagrees with it.
     if walk(&source, None, Scope::Clover)? != manifest {
         return Err(invalid());
@@ -780,6 +782,34 @@ pub(super) fn stage_pinned_clover(
     }
     target.sync_all()?;
     Ok(digest)
+}
+
+// Reconstruct the original official digest by substituting only the known
+// menu template after independently checking every byte of the derived config.
+pub(super) fn vendor_digest(dir: &File) -> io::Result<String> {
+    let mut entries = walk(dir, None, Scope::Clover)?;
+    let xml = bounded(dir, OsStr::new("config.plist"), 8192)?;
+    if xml != super::release::VM_CONFIG {
+        super::vendor_preferences::verify(&xml, |path| {
+            entries
+                .iter()
+                .any(|entry| entry.path == path && entry.file.is_some())
+        })?;
+    }
+    let config = entries
+        .iter_mut()
+        .find(|e| e.path == "config.plist")
+        .and_then(|e| e.file.as_mut())
+        .ok_or_else(invalid)?;
+    if config.size != xml.len() as u64 || config.sha512 != format!("{:x}", Sha512::digest(&xml)) {
+        return Err(invalid());
+    }
+    let original = super::release::VM_CONFIG;
+    *config = FileInfo {
+        size: original.len() as u64,
+        sha512: format!("{:x}", Sha512::digest(original)),
+    };
+    clover_manifest_digest(&entries)
 }
 
 pub(super) fn clover_digest(dir: &File) -> io::Result<String> {

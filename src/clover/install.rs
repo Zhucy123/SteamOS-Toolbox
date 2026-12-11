@@ -865,7 +865,7 @@ mod tests {
             let vendor_zip =
                 PathBuf::from(std::env::var_os("TOOLBOX_TEST_CLOVER_FULL_ZIP").unwrap());
             let candidate =
-                super::super::vendor_tree::stage(&vendor_zip, &home, uid, true).unwrap();
+                super::super::vendor_tree::stage(&vendor_zip, &home, uid, true, None).unwrap();
             let candidate_id = candidate.file_name().unwrap().to_str().unwrap();
             let baseline = snapshot::esp_backup(mount, &home, uid).unwrap();
             let baseline_id = baseline.file_name().unwrap().to_str().unwrap();
@@ -1128,7 +1128,8 @@ mod tests {
         );
 
         let vendor_zip = PathBuf::from(std::env::var_os("TOOLBOX_TEST_CLOVER_FULL_ZIP").unwrap());
-        let candidate = super::super::vendor_tree::stage(&vendor_zip, &home, uid, true).unwrap();
+        let candidate =
+            super::super::vendor_tree::stage(&vendor_zip, &home, uid, true, None).unwrap();
         let candidate_id = candidate.file_name().unwrap().to_str().unwrap();
         let apply_vendor = || {
             replace::replace(
@@ -1166,6 +1167,39 @@ mod tests {
             .is_err()
         );
         snapshot::esp_verify(mount, &old_backup, uid).unwrap();
+        let prefs = super::super::vendor_preferences::Preferences::read(
+            br#"<plist version="1.0"><dict><key>Boot</key><dict><key>DefaultVolume</key><string>SteamOS</string><key>Timeout</key><integer>7</integer></dict></dict></plist>"#,
+        ).unwrap();
+        let menu =
+            super::super::vendor_tree::stage(&vendor_zip, &home, uid, true, Some(&prefs)).unwrap();
+        let menu_id = menu.file_name().unwrap().to_str().unwrap();
+        let apply_menu =
+            |id| replace::replace(&esp, &efi, &data, uid, id, old_id, current(), || Ok(()));
+        let menu_config = menu.join("CLOVER/config.plist");
+        let valid = fs::read_to_string(&menu_config).unwrap();
+        assert!(valid.contains("<integer>-1</integer>"));
+        fs::write(
+            &menu_config,
+            valid.replace("<integer>-1</integer>", "<integer>0</integer>"),
+        )
+        .unwrap();
+        let tampered = snapshot::save_vendor_candidate(
+            &snapshot::open_dir(&menu.join("CLOVER")).unwrap(),
+            &data,
+        )
+        .unwrap();
+        assert!(apply_menu(tampered.file_name().unwrap().to_str().unwrap()).is_err());
+        snapshot::esp_verify(mount, &old_backup, uid).unwrap();
+        fs::write(&menu_config, &valid).unwrap();
+        let menu_note = apply_menu(menu_id).unwrap();
+        assert_eq!(fs::read_to_string(installed.join(CONFIG)).unwrap(), valid);
+        replace::rollback(&efi, &menu_note, uid, current()).unwrap();
+        let id = menu_note.file_name().unwrap().to_str().unwrap();
+        fs::remove_dir_all(mount.join("EFI").join(format!(".{id}-replacement"))).unwrap(); // disposable only
+        snapshot::esp_verify(mount, &old_backup, uid).unwrap();
+        eprintln!(
+            "Pinned Clover menu migration applied and rolled back on disposable VFAT; an auto-boot edit with a regenerated receipt was rejected."
+        );
         fs::write(&driver, driver_bytes).unwrap();
         let note = apply_vendor().unwrap();
         assert_eq!(

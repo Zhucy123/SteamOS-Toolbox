@@ -146,6 +146,10 @@ ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不
 | 奇游联机宝 | [主机支持说明](https://www.qiyou.cn/main/ljb-overview)列出 Steam Deck 插件及外部路由器、加速盒方案，未验证本地安装。 |
 | ToMoon | [上游项目](https://github.com/YukiCoco/ToMoon)；未验证运行权限、网络改动和回退，不由工具箱安装或更新。 |
 
+### 保留旧版 Clover 菜单偏好
+
+如果已有工具箱校验过的 `clover-BACKUP`，可预览 `--action clover-upstream-migrate '/绝对路径/CloverV2-5176.zip|clover-BACKUP'`。确认后加 `--apply` 只在私有目录生成候选：迁移官方归档里确实存在的主题，以及可识别的静态默认卷高亮。自动启动持续关闭；不复制旧倒计时、引导文件路径、驱动、自定义启动项或来路不明的主题。不认得的配置会拒绝。候选仍须走既有次要 EFI 替换和校验、回退流程；此命令本身不写 EFI 或 NVRAM。
+
 ### NTFS 镜像引导扇区演练
 
 如果有已知非休眠、可丢弃的 NTFS 分区镜像，可以预览 `./steamos-toolbox --action ntfs-image-boot-rehearse 'NTFS-UUID|/绝对路径/image.img'`。必须提供该分区的真实十六进制 UUID。确认后加 `--apply`，仅当 512 字节主扇区的结尾恰好清零、其他字节与完整备份扇区一致且两份卷标志均为零时，才在私有目录生成只修改这两个字节的新镜像和 SHA-512 记录。仅支持不超过 2 GiB 的分区普通文件，不接受整盘或块设备，不会改源文件或挂载。工具不会确认 Windows 是否休眠、不能修复文件或替代 chkdsk，也不能用来判断是否能安全写入磁盘。镜像含有分区内的数据，不要分享。

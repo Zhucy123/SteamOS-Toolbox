@@ -6,6 +6,7 @@ mod install;
 mod live;
 mod release;
 mod snapshot;
+mod vendor_preferences;
 mod vendor_tree;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
@@ -281,6 +282,22 @@ fn backup_id(target: &str) -> Result<String, &'static str> {
     Ok(target.to_owned())
 }
 
+fn verified_backup_config(id: &str, home: &Path, uid: u32) -> io::Result<Vec<u8>> {
+    let folder = drafts(home, uid)?.join(id);
+    private(&folder, uid, 0o077)?;
+    if is_full_snapshot(&folder)? {
+        return snapshot::config(&folder);
+    }
+    let expected = serde_json::from_slice::<Digests>(&plain(&folder.join("checks.json"), 4096)?)
+        .map_err(io::Error::other)?;
+    let data = content(&folder)?;
+    if digests(&data) != expected {
+        return Err(io::Error::other("Clover backup hash mismatch."));
+    }
+    let [_, config] = data;
+    Ok(config)
+}
+
 impl Settings {
     fn parse(target: &str) -> Result<Self, &'static str> {
         let fields = target.split('|').map(str::trim).collect::<Vec<_>>();
@@ -337,22 +354,7 @@ impl Settings {
                 let dir = tree(&path)?;
                 plain(&child(&dir, KEY_FILES[1].0)?, KEY_FILES[1].1)?
             }
-            Source::Backup(id) => {
-                let folder = drafts(home, uid)?.join(id);
-                private(&folder, uid, 0o077)?;
-                if is_full_snapshot(&folder)? {
-                    return self.export_from(&snapshot::config(&folder)?, home, uid);
-                }
-                let expected =
-                    serde_json::from_slice::<Digests>(&plain(&folder.join("checks.json"), 4096)?)
-                        .map_err(io::Error::other)?;
-                let data = content(&folder)?;
-                if digests(&data) != expected {
-                    return Err(io::Error::other("Clover backup hash mismatch."));
-                }
-                let [_, config] = data;
-                config
-            }
+            Source::Backup(id) => verified_backup_config(id, home, uid)?,
         };
         self.export_from(&bytes, home, uid)
     }
@@ -433,6 +435,7 @@ pub enum Request {
     Live(live::Change),
     Release(release::Release),
     VendorTree(PathBuf, bool),
+    VendorMigration(PathBuf, String),
     Install(install::Operation),
     Image(image::Image),
 }
@@ -467,6 +470,15 @@ impl Request {
             | "esp-image-rehearse" => image::Image::parse(op, target).map(Self::Image),
             "clover-upstream-stage" | "clover-upstream-candidate" => vendor_tree::parse(target)
                 .map(|path| Self::VendorTree(path, op.ends_with("-candidate"))),
+            "clover-upstream-migrate" => {
+                let (archive, id) = target
+                    .split_once('|')
+                    .ok_or("Use absolute CloverV2-5176.zip|clover-BACKUP.")?;
+                Ok(Self::VendorMigration(
+                    vendor_tree::parse(archive)?,
+                    backup_id(id)?,
+                ))
+            }
             "clover-backup" => Self::standard(target).map(Self::Backup),
             "clover-release-stage" | "clover-release-verify" | "clover-release-rehearse" => {
                 release::Release::parse(op, target).map(Self::Release)
@@ -514,6 +526,8 @@ impl Request {
             (Self::VendorTree(_, false), false) => "校验 Clover 5176 官方 ZIP，并在私有目录准备 x86-64 UEFI 文件。不安装 Clover，不写入 EFI。".into(),
             (Self::VendorTree(_, true), true) => "Prepare an exact official Clover 5176 UEFI replacement candidate with a new menu-only configuration. Does not copy old settings or write an EFI partition.".into(),
             (Self::VendorTree(_, true), false) => "准备官方 Clover 5176 UEFI 替换候选，使用全新的手动启动菜单配置。不复制旧设置，不写入 EFI 分区。".into(),
+            (Self::VendorMigration(_, id), true) => format!("Build a private official 5176 candidate with only the shipped theme and safe default volume from {id}; automatic boot remains off. No existing files, EFI partition or firmware are modified."),
+            (Self::VendorMigration(_, id), false) => format!("从 {id} 只迁移官方包内主题和可识别的默认卷，生成私有 Clover 5176 替换候选；自动启动保持关闭。不写 EFI、固件或既有文件。"),
             (Self::Release(release), en) => release.describe(en),
             (Self::Live(change), en) => change.describe(en),
             (Self::Settings(config), true) => format!(
@@ -559,7 +573,14 @@ impl Request {
             }
             Self::Settings(settings) => settings.export(&home, uid),
             Self::Live(change) => change.run(&home, uid),
-            Self::VendorTree(path, candidate) => vendor_tree::stage(path, &home, uid, *candidate),
+            Self::VendorTree(path, candidate) => {
+                vendor_tree::stage(path, &home, uid, *candidate, None)
+            }
+            Self::VendorMigration(path, id) => {
+                let old = verified_backup_config(id, &home, uid)?;
+                let prefs = vendor_preferences::Preferences::read(&old)?;
+                vendor_tree::stage(path, &home, uid, true, Some(&prefs))
+            }
             Self::Release(release) => release.run(&home, uid),
             Self::Image(operation) => operation.run(&home, uid),
             Self::Install(operation) => operation.run(&home, uid),

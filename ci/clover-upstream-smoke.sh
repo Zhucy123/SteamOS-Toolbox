@@ -72,3 +72,43 @@ if "$tool" --action clover-restore-missing "/esp|$id|esp-files-TEST00"; then
   exit 1
 fi
 echo 'Official Clover 5176 UEFI payload staged byte-for-byte without any EFI writes.'
+
+# Create a disposable, checksum-verified two-file legacy backup. The old
+# binary and automatic boot settings are only fixture bytes, never installed.
+legacy="$root/clover-OLDMENU"
+mkdir -m 700 "$legacy"
+python3 - "$legacy" <<'PY_LEGACY'
+import hashlib, json, pathlib, plistlib, sys
+path = pathlib.Path(sys.argv[1])
+loader = b"legacy fixture, never executed"
+config = plistlib.dumps({"Boot": {"Timeout": 3, "DefaultVolume": "SteamOS & Windows", "DefaultLoader": "untrusted.efi"},
+                         "GUI": {"Theme": "embedded", "TextOnly": True},
+                         "Drivers": ["untrusted.efi"]})
+(path / "CLOVERX64.efi").write_bytes(loader)
+(path / "config.plist").write_bytes(config)
+(path / "checks.json").write_text(json.dumps({"files": [hashlib.sha512(data).hexdigest() for data in (loader, config)]}))
+PY_LEGACY
+before=$(sha512sum -- "$legacy"/*)
+count=$(find "$root" -mindepth 1 -maxdepth 1 | wc -l)
+"$tool" --action clover-upstream-migrate "$zip|clover-OLDMENU"
+[[ $(find "$root" -mindepth 1 -maxdepth 1 | wc -l) == "$count" ]]
+migrated=$("$tool" --action clover-upstream-migrate "$zip|clover-OLDMENU" --apply)
+[[ "$migrated" == "Done. $root/clover-vendor-"* ]]
+migrated=${migrated#Done. }
+python3 - "$candidate/CLOVER" "$migrated/CLOVER" <<'PY_MENU'
+import pathlib, plistlib, sys
+base, migrated = map(pathlib.Path, sys.argv[1:])
+paths = lambda d: {p.relative_to(d) for p in d.rglob("*") if p.is_file()}
+assert paths(base) == paths(migrated)
+for path in paths(base) - {pathlib.Path("config.plist")}:
+    assert (base / path).read_bytes() == (migrated / path).read_bytes()
+assert plistlib.loads((migrated / "config.plist").read_bytes()) == {
+    "Boot": {"Timeout": -1, "DefaultVolume": "SteamOS & Windows"},
+    "GUI": {"TextOnly": False, "Theme": "embedded"},
+}
+PY_MENU
+[[ $(sha512sum -- "$legacy"/*) == "$before" ]]
+printf 'edited source' >> "$legacy/config.plist"
+if "$tool" --action clover-upstream-migrate "$zip|clover-OLDMENU" --apply; then exit 1; fi
+[[ $(find "$root" -mindepth 1 -maxdepth 1 | wc -l) == $((count + 1)) ]]
+echo 'Legacy Clover preferences migrated to the pinned official tree; only shipped theme and safe volume, no auto boot or EFI write.'

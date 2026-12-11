@@ -118,7 +118,13 @@ fn payload(bytes: &[u8]) -> io::Result<BTreeMap<String, Vec<u8>>> {
     Ok(selected)
 }
 
-pub(super) fn stage(path: &Path, home: &Path, uid: u32, candidate: bool) -> io::Result<PathBuf> {
+pub(super) fn stage(
+    path: &Path,
+    home: &Path,
+    uid: u32,
+    candidate: bool,
+    prefs: Option<&super::vendor_preferences::Preferences>,
+) -> io::Result<PathBuf> {
     let input = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
@@ -130,6 +136,9 @@ pub(super) fn stage(path: &Path, home: &Path, uid: u32, candidate: bool) -> io::
     let mut archive = Vec::with_capacity(LEN as usize);
     input.take(LEN + 1).read_to_end(&mut archive)?;
     let tree = payload(&archive)?;
+    let menu = prefs
+        .map(|p| p.render(|name| tree.contains_key(name)))
+        .transpose()?;
     let root = drafts(home, uid)?;
     let work = tempfile::Builder::new()
         .prefix(".clover-upstream-")
@@ -167,12 +176,15 @@ pub(super) fn stage(path: &Path, home: &Path, uid: u32, candidate: bool) -> io::
         snapshot::open_dir(dir)?.sync_all()?;
     }
     if candidate {
-        // Deliberately do not activate the upstream sample or import any old settings.
-        // Keep the old system tree for exact rollback through the independent transaction.
-        file(&base, "config.plist", super::release::VM_CONFIG)?;
+        // Never use the upstream sample, custom loaders or the old whole plist.
+        file(
+            &base,
+            "config.plist",
+            menu.as_deref().unwrap_or(super::release::VM_CONFIG),
+        )?;
         let candidate = snapshot::open_dir(&base)?;
         candidate.sync_all()?;
-        if snapshot::clover_digest(&candidate)? != CANDIDATE_DIGEST {
+        if snapshot::vendor_digest(&candidate)? != CANDIDATE_DIGEST {
             return Err(invalid());
         }
         return snapshot::save_vendor_candidate(&candidate, &root);
