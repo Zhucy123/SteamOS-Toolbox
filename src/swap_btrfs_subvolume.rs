@@ -18,7 +18,7 @@ fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     matches.next().is_none().then_some(value)
 }
 
-fn valid_uuid(s: &str) -> bool {
+pub(crate) fn valid_uuid(s: &str) -> bool {
     s.len() == 36
         && s.bytes().enumerate().all(|(i, b)| {
             if matches!(i, 8 | 13 | 18 | 23) {
@@ -27,6 +27,34 @@ fn valid_uuid(s: &str) -> bool {
                 b.is_ascii_hexdigit()
             }
         })
+}
+
+pub(crate) const TOP: &str = "/var/lib/steamos_toolbox_btrfs_top";
+
+pub(crate) fn mount_line(uuid: &str) -> String {
+    format!("UUID={uuid} {TARGET} btrfs subvol={SUBVOL},nodev,nosuid,noexec,nofail 0 0")
+}
+
+pub(crate) fn filesystem_uuid(text: &str) -> Option<&str> {
+    let (_, uuid) = text.lines().next()?.rsplit_once(" uuid: ")?;
+    let uuid = uuid.trim();
+    valid_uuid(uuid).then_some(uuid)
+}
+
+pub(crate) fn verify_shape(fd: &fs::File, rootid: &str, show: &str) -> io::Result<()> {
+    let bad =
+        || io::Error::other("Expected a writable, non-snapshot top-level Btrfs swap subvolume.");
+    let id = rootid.trim().parse::<u64>().map_err(|_| bad())?;
+    if id < 256
+        || fd.metadata()?.ino() != 256
+        || field(show, "Subvolume ID:").and_then(|s| s.parse().ok()) != Some(id)
+        || field(show, "Parent ID:") != Some("5")
+        || field(show, "Parent UUID:") != Some("-")
+        || field(show, "Received UUID:") != Some("-")
+    {
+        return Err(bad());
+    }
+    Ok(())
 }
 
 fn exact_fstab(text: &str, uuid: &str) -> bool {
@@ -70,25 +98,8 @@ pub(crate) fn verify(
             "Expected a non-snapshot, top-level Btrfs swap subvolume and a unique matching persistent fstab mount.",
         )
     };
-    let id = rootid.trim().parse::<u64>().map_err(|_| bad())?;
-    if id < 256
-        || fd.metadata()?.ino() != 256
-        || field(show, "Subvolume ID:").and_then(|s| s.parse().ok()) != Some(id)
-        || field(show, "Parent ID:") != Some("5")
-        || field(show, "Parent UUID:") != Some("-")
-        || field(show, "Received UUID:") != Some("-")
-    {
-        return Err(bad());
-    }
-    let (_, uuid) = filesystem_show
-        .lines()
-        .next()
-        .and_then(|l| l.rsplit_once(" uuid: "))
-        .ok_or_else(bad)?;
-    let uuid = uuid.trim();
-    if !valid_uuid(uuid) {
-        return Err(bad());
-    }
+    verify_shape(fd, rootid, show)?;
+    let uuid = filesystem_uuid(filesystem_show).ok_or_else(bad)?;
     let dir = fs::symlink_metadata("/etc")?;
     if !dir.is_dir()
         || dir.uid() != 0
@@ -122,6 +133,7 @@ mod tests {
         let uuid = "12b7ebc5-c708-4bad-9135-d7f7f157d688";
         let line = format!("UUID={uuid} {TARGET} btrfs defaults,subvol={SUBVOL} 0 0");
         assert!(exact_fstab(&line, uuid));
+        assert!(exact_fstab(&mount_line(uuid), uuid));
         for wrong in [
             line.replace("defaults", "noauto"),
             line.replace("defaults", "bind"),

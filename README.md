@@ -117,7 +117,9 @@ ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不
 
 专用 Btrfs：`steamos-toolbox-admin swap prepare-btrfs 1g`（或 `2g`）需要预先把单设备、空的 Btrfs 顶层卷单独挂载到 `/var/lib/steamos_toolbox`（挂载根目录需由 root 拥有且权限为 0700）。需要系统自带 btrfs-progs 6.1 或更新版本。工具不分区、不格式化、不挂载；使用官方换页文件创建和映射检查，保留空间，之后仍要单独使用 `swap arm`，启动机器前应确保该卷能持久挂载。不要把交换文件直接写入共享系统子卷或有其他数据的子卷；活跃交换文件会影响 Btrfs 的 scrub、balance 和快照。工具不启用休眠，也不会在当前会话启用交换。
 
-共享 Btrfs 卷可单独使用已存在的顶层 `/@steamos-toolbox-swap` 子卷。管理员需预先通过唯一的 UUID 与 `subvol=/@steamos-toolbox-swap` 记录持久挂载到 `/var/lib/steamos_toolbox`，设为 root 所有且权限 0700，再显式使用 `swap prepare-btrfs-subvolume 1g`。程序拒绝快照、接收子卷、挂错路径、多设备和重叠配置；不创建或删除子卷，不修改 fstab，不启动当前 Swap。之后单独核验并登记下次启动，也可撤销登记。不要把独立 Swap 子卷纳入快照。
+已由管理员明确挂载单设备 Btrfs 顶层（ID 5）到固定路径 `/var/lib/steamos_toolbox_btrfs_top` 时，可用 `steamos-toolbox-admin swap init-btrfs-subvolume BTRFS_UUID` 预览。加 `--apply` 后仅建立私有空子卷并输出供复核的挂载条目，不修改 fstab、挂载或激活 Swap。没有覆盖同名目录或子卷的模式。
+
+共享 Btrfs 卷可单独使用已存在的顶层 `/@steamos-toolbox-swap` 子卷。管理员需预先通过唯一的 UUID 与 `subvol=/@steamos-toolbox-swap` 记录持久挂载到 `/var/lib/steamos_toolbox`，设为 root 所有且权限 0700，再显式使用 `swap prepare-btrfs-subvolume 1g`。程序拒绝快照、接收子卷、挂错路径、多设备和重叠配置；准备阶段不创建或删除子卷，不修改 fstab，不启动当前 Swap。之后单独核验并登记下次启动，也可撤销登记。不要把独立 Swap 子卷纳入快照。
 
 
 ### 桌面入口与旧版迁移

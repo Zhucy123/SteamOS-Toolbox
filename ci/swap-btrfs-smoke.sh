@@ -17,12 +17,13 @@ set -euo pipefail
 fixture=$1
 tool=$2
 target=/var/lib/steamos_toolbox
+top=/var/lib/steamos_toolbox_btrfs_top
 [[ -f "$fixture/blank.btrfs" && ! -L "$fixture/blank.btrfs" && -d /run/systemd/system ]]
 cleanup() {
   umount /etc/fstab 2>/dev/null || true
   umount /etc/systemd/system 2>/dev/null || true
   umount "$target" 2>/dev/null || true
-  umount "$fixture/shared-top" 2>/dev/null || true
+  umount "$top" 2>/dev/null || true
   umount /var/lib 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -60,16 +61,37 @@ grep -Fx "ConditionPathIsMountPoint=$target" "/etc/systemd/system/$unit"
 swap_state | cmp "$fixture/live-swaps-before" -
 printf 'dedicated Btrfs: real NOCOW swap file, mapping verification, arm, rollback and rearm passed; live swap unchanged.\n'
 umount "$target"
-mkdir -m 700 "$fixture/shared-top"
-mount -t btrfs -o loop,subvolid=5 "$fixture/shared.btrfs" "$fixture/shared-top"
-device=$(findmnt -nr -o SOURCE --mountpoint "$fixture/shared-top")
+mkdir -m 700 "$top"
+mount -t btrfs -o loop,subvolid=5 "$fixture/shared.btrfs" "$top"
+device=$(findmnt -nr -o SOURCE --mountpoint "$top")
 [[ "$device" =~ ^/dev/loop[0-9]+$ ]]
 uuid=$(blkid -p -s UUID -o value "$device")
 [[ "$uuid" =~ ^[0-9a-f-]{36}$ ]]
-btrfs subvolume create "$fixture/shared-top/@home"
-btrfs subvolume create "$fixture/shared-top/@steamos-toolbox-swap"
-printf 'preserve other subvolume\n' > "$fixture/shared-top/@home/foreign"
-other_hash=$(sha256sum -- "$fixture/shared-top/@home/foreign")
+btrfs subvolume create "$top/@home"
+printf 'preserve other subvolume\n' > "$top/@home/foreign"
+other_hash=$(sha256sum -- "$top/@home/foreign")
+"$tool" swap init-btrfs-subvolume "$uuid" | grep -F 'No changes made'
+[[ ! -e "$top/@steamos-toolbox-swap" ]]
+if "$tool" swap init-btrfs-subvolume 00000000-0000-0000-0000-000000000000 --apply; then exit 1; fi
+[[ ! -e "$top/@steamos-toolbox-swap" ]]
+mkdir "$top/@steamos-toolbox-swap"
+printf 'foreign path\n' > "$top/@steamos-toolbox-swap/unrelated"
+if "$tool" swap init-btrfs-subvolume "$uuid" --apply; then exit 1; fi
+[[ $(cat "$top/@steamos-toolbox-swap/unrelated") == 'foreign path' ]]
+rm "$top/@steamos-toolbox-swap/unrelated"
+rmdir "$top/@steamos-toolbox-swap"
+# Simulate a private staging directory left behind by an interrupted command.
+mkdir -m 700 "$top/.steamos-toolbox-subvolume-oldstage"
+btrfs subvolume create "$top/.steamos-toolbox-subvolume-oldstage/staged"
+before_fstab=$(sha256sum /etc/fstab)
+init=$("$tool" swap init-btrfs-subvolume "$uuid" --apply)
+entry="UUID=$uuid $target btrfs subvol=/@steamos-toolbox-swap,nodev,nosuid,noexec,nofail 0 0"
+grep -Fx "$entry" <<< "$init"
+[[ $(stat -c '%a:%u:%i' "$top/@steamos-toolbox-swap") == 700:0:256 ]]
+[[ $(sha256sum /etc/fstab) == "$before_fstab" ]]
+[[ -d "$top/.steamos-toolbox-subvolume-oldstage/staged" ]]
+if "$tool" swap init-btrfs-subvolume "$uuid" --apply; then exit 1; fi
+echo 'Shared Btrfs first-use provisioning passed: correct filesystem, private new subvolume, no adoption or automatic mount registration.'
 mount -t btrfs -o subvol=/@steamos-toolbox-swap,nodev,nosuid,noexec "$device" "$target"
 chmod 700 "$target"
 config() { printf 'UUID=%s %s btrfs defaults,subvol=%s 0 0\n' "$1" "$target" "$2"; }
@@ -95,7 +117,7 @@ config "$uuid" /@steamos-toolbox-swap > /etc/fstab
 [[ $(readlink "$wants") == "../$unit" ]]
 "$tool" swap rollback --apply
 [[ ! -L "$wants" && -f "$swap" ]]
-[[ $(sha256sum -- "$fixture/shared-top/@home/foreign") == "$other_hash" ]]
+[[ $(sha256sum -- "$top/@home/foreign") == "$other_hash" ]]
 swap_state | cmp "$fixture/live-swaps-before" -
 printf 'shared Btrfs: isolated subvolume preparation, exact boot mount check, arm and rollback passed; unrelated data and live swap unchanged.\n'
 

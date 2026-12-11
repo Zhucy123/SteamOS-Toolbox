@@ -44,6 +44,7 @@ pub enum Operation {
     Prepare(u64),
     PrepareBtrfs(u64),
     PrepareBtrfsSubvolume(u64),
+    InitBtrfsSubvolume([u8; 36]),
     Arm,
     Rollback,
 }
@@ -67,10 +68,21 @@ impl Operation {
                     Self::PrepareBtrfsSubvolume(size)
                 })
             }
+            [op, uuid] if op == "init-btrfs-subvolume" => {
+                if !swap_btrfs_subvolume::valid_uuid(uuid) {
+                    return Err("Use the exact UUID of the deliberately mounted Btrfs filesystem.");
+                }
+                let uuid = uuid.to_ascii_lowercase();
+                let bytes = uuid
+                    .as_bytes()
+                    .try_into()
+                    .map_err(|_| "Invalid filesystem UUID.")?;
+                Ok(Self::InitBtrfsSubvolume(bytes))
+            }
             [op] if op == "arm" => Ok(Self::Arm),
             [op] if op == "rollback" => Ok(Self::Rollback),
             _ => Err(
-                "Use prepare, prepare-btrfs or prepare-btrfs-subvolume with 1g|2g|16g, arm, or rollback. No custom paths are accepted.",
+                "Use prepare, prepare-btrfs or prepare-btrfs-subvolume with 1g|2g|16g, init-btrfs-subvolume UUID, arm, or rollback. No custom paths are accepted.",
             ),
         }
     }
@@ -79,6 +91,7 @@ impl Operation {
             Self::Prepare(n) => format!("Prepare a private, fully allocated {} GiB swap file in /{DATA}/ready, only on writable ext4 with sufficient reserved free space. No swap is activated and no system unit is registered.", n / GIB),
             Self::PrepareBtrfs(n) => format!("Prepare a {} GiB swap file only on an empty, dedicated, single-device Btrfs volume mounted at /{DATA}. Requires btrfs-progs 6.1 or later and leaves existing mounts, profiles, and active swap unchanged.", n / GIB),
             Self::PrepareBtrfsSubvolume(n) => format!("Prepare {} GiB in the pre-mounted empty /@steamos-toolbox-swap subvolume at /{DATA}. Requires a matching persistent fstab entry. No mounts, swap activation, or fstab changes.", n / GIB),
+            Self::InitBtrfsSubvolume(uuid) => format!("Create an isolated empty swap subvolume on UUID {} only at the fixed top-level mount {}; output a mount entry for administrator review. Does not mount, edit fstab, create a swap file or enable swap.", String::from_utf8_lossy(&uuid), swap_btrfs_subvolume::TOP),
             Self::Arm => format!("Register the prepared and verified swap file as {UNIT} for a future boot. No daemon reload, swapon, fstab edit, or reboot."),
             Self::Rollback => "Remove only the exact Toolbox boot registration. Keep the swap file and existing services; running swap is not stopped and no reboot is requested.".into(),
         }
@@ -128,6 +141,7 @@ impl Operation {
                 )?;
                 prepare(&directory, uid, size, &find_mkswap()?, Some(&btrfs))
             }
+            Self::InitBtrfsSubvolume(uuid) => init_btrfs_subvolume(&uuid),
             Self::Arm => {
                 let directory = data(root, uid, false)?;
                 let locked = lock(&directory)?;
@@ -321,6 +335,85 @@ fn single_device(text: &str) -> bool {
         .and_then(|s| s.split_ascii_whitespace().next())
         == Some("1")
         && counts.next().is_none()
+}
+
+fn init_btrfs_subvolume(uuid: &[u8; 36]) -> io::Result<()> {
+    use swap_btrfs_subvolume::{
+        SUBVOL, TOP, filesystem_uuid, mount_line, valid_uuid, verify_shape,
+    };
+    let uuid = std::str::from_utf8(uuid).map_err(io::Error::other)?;
+    if !valid_uuid(uuid) {
+        return Err(invalid());
+    }
+    let top = Path::new(TOP);
+    protected_dir(Path::new("/var/lib"), 0, 0o022)?;
+    protected_dir(top, 0, 0o022)?;
+    let locked = lock(top)?;
+    let tool = find_btrfs()?;
+    let (id, mounts) = mount_scope(&locked)?;
+    let verify_top = || -> io::Result<()> {
+        let pinned = locked.metadata()?;
+        let now = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(top)?;
+        let m = now.metadata()?;
+        let (current_id, current_mounts) = mount_scope(&now)?;
+        if m.uid() != 0
+            || m.mode() & 0o022 != 0
+            || m.dev() != pinned.dev()
+            || m.ino() != pinned.ino()
+            || current_id != id
+            || btrfs_mount_root(&current_mounts, current_id, top) != Some("/")
+            || btrfs_output(&tool, &["inspect-internal", "rootid"], top)?.trim() != "5"
+        {
+            return Err(io::Error::other(
+                "Expected the original fixed, writable Btrfs top-level mount (ID 5).",
+            ));
+        }
+        let output = btrfs_output(&tool, &["filesystem", "show", "--raw"], top)?;
+        if !single_device(&output)
+            || !filesystem_uuid(&output).is_some_and(|actual| actual.eq_ignore_ascii_case(uuid))
+        {
+            return Err(io::Error::other(
+                "The selected single-device Btrfs filesystem UUID does not match.",
+            ));
+        }
+        require_writable(&now, None)
+    };
+    if btrfs_mount_root(&mounts, id, top) != Some("/") {
+        return Err(invalid());
+    }
+    verify_top()?;
+    let destination = top.join(SUBVOL.trim_start_matches('/'));
+    // Never adopt or overwrite a foreign subvolume, directory, or link.
+    absent(&destination)?;
+    let stage = tempfile::Builder::new()
+        .prefix(".steamos-toolbox-subvolume-")
+        .tempdir_in(top)?
+        .keep();
+    // Keep interrupted staging private and separate. Retrying never reuses it.
+    let staged = stage.join("staged");
+    btrfs_output(&tool, &["subvolume", "create"], &staged)?;
+    fs::set_permissions(&staged, fs::Permissions::from_mode(0o700))?;
+    protected_dir(&staged, 0, 0o077)?;
+    if fs::read_dir(&staged)?.next().is_some() {
+        return Err(invalid());
+    }
+    let directory = lock(&staged)?;
+    let rootid = btrfs_output(&tool, &["inspect-internal", "rootid"], &staged)?;
+    let show = btrfs_output(&tool, &["subvolume", "show"], &staged)?;
+    verify_shape(&directory, &rootid, &show)?;
+    directory.sync_all()?;
+    verify_top()?;
+    safe_fs::rename_new(&staged, &destination)?;
+    locked.sync_all()?;
+    fs::remove_dir(stage)?;
+    println!(
+        "Created only the private empty subvolume. Review this mount entry separately:\n{}",
+        mount_line(uuid)
+    );
+    Ok(())
 }
 
 fn require_btrfs(
