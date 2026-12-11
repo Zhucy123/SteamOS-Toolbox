@@ -300,7 +300,8 @@ export component Toolbox inherits Window {
                 proton-tag := LineEdit {
                     horizontal-stretch: 1;
                     enabled: !root.busy && !root.confirming;
-                    placeholder-text: proton-family.current-index == 0 ? "GE-Proton11-17 / latest"
+                    placeholder-text: operation.current-index == 5 ? (root.english ? "Exact directory name" : "完整版本目录名")
+                        : proton-family.current-index == 0 ? "GE-Proton11-17 / latest"
                         : proton-family.current-index == 1 ? "cachyos-11.0-20261015-slr / latest" : "dwproton-11.0-18 / latest";
                 }
                 Button {
@@ -311,6 +312,16 @@ export component Toolbox inherits Window {
                                      : proton-family.current-index == 0 ? 4 : 55 + 2 * proton-family.current-index)
                                      + (operation.current-index == 5 ? 1 : 0), false, proton-tag.text);
                     }
+                }
+                if operation.current-index == 5 : Button {
+                    text: root.english ? "Park external" : "移出外部版本";
+                    enabled: !root.busy && !root.confirming && proton-tag.text != "";
+                    clicked => { root.preview(proton-target.current-index == 1 ? 102 : 100, false, proton-tag.text); }
+                }
+                if operation.current-index == 5 : Button {
+                    text: root.english ? "Restore external" : "恢复外部版本";
+                    enabled: !root.busy && !root.confirming && proton-tag.text != "";
+                    clicked => { root.preview(proton-target.current-index == 1 ? 103 : 101, false, proton-tag.text); }
                 }
             }
             if operation.current-index == 1 || operation.current-index == 2 : VerticalLayout {

@@ -22,6 +22,7 @@ pub enum Action {
     ProtonOffline(proton::SteamTarget, proton::OfflineRequest),
     ProtonXzInstall(proton::SteamTarget, proton::XzFamily, String),
     ProtonRemove(proton::SteamTarget, String),
+    ProtonExternal(proton::SteamTarget, proton::ExternalRequest),
     SteamCache(maintenance::Request),
     Gaming(gaming::Request),
     VendorGuide(vendor_guides::Guide),
@@ -53,6 +54,16 @@ impl Action {
         } else {
             (op, proton::SteamTarget::Native)
         };
+        if matches!(
+            proton_op,
+            "proton-external-park" | "proton-external-restore"
+        ) {
+            if !matches!(scope, Scope::User) {
+                return Err("Proton compatibility tools are per-user, not system-wide.");
+            }
+            return proton::ExternalRequest::parse(target, proton_op.ends_with("-restore"))
+                .map(|request| Self::ProtonExternal(steam_target, request));
+        }
         if proton_op == "proton-offline" {
             if !matches!(scope, Scope::User) {
                 return Err("Proton compatibility tools are per-user, not system-wide.");
@@ -509,6 +520,7 @@ impl Action {
                 "Update all Flatpak apps and runtimes in this scope.".to_owned()
             }
             (Self::Update(_), false) => "更新此范围内所有 Flatpak 应用及运行库。".to_owned(),
+            (Self::ProtonExternal(target, request), _) => request.describe(*target, en),
             (Self::ProtonOffline(target, request), true) => format!(
                 "Install {} into {} from a local archive matching the pinned publisher SHA-256. No network access and no overwrite.",
                 request.tag(),
@@ -576,6 +588,12 @@ impl Action {
             }
             Self::Uninstall(scope, id) => flatpak::uninstall(*scope, id),
             Self::Update(scope) => flatpak::update(*scope),
+            Self::ProtonExternal(target, request) => {
+                return request
+                    .run(*target)
+                    .map(|p| Some(p.display().to_string()))
+                    .map_err(|e| e.to_string());
+            }
             Self::ProtonOffline(target, request) => {
                 return request
                     .install(*target, cancel)

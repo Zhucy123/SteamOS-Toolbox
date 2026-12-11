@@ -2,6 +2,7 @@
 use flate2::read::GzDecoder;
 use serde::Deserialize;
 use sha2::{Digest, Sha256, Sha512};
+use std::os::fd::AsRawFd;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     env, fs,
@@ -306,6 +307,200 @@ fn external_xz_name(name: &str) -> bool {
     })
 }
 
+fn known_directory_name(name: &str) -> bool {
+    valid_ge_tag(name) || XzFamily::ALL.iter().any(|f| f.valid_tag(name)) || external_xz_name(name)
+}
+
+#[derive(Clone, Debug)]
+pub struct ExternalRequest {
+    name: String,
+    restore: bool,
+}
+
+const EXTERNAL_HOLD: &str = ".steamos-toolbox-parked-proton";
+
+impl ExternalRequest {
+    pub fn parse(name: &str, restore: bool) -> std::result::Result<Self, &'static str> {
+        if !known_directory_name(name) {
+            return Err(
+                "Use an exact installed GE-Proton, CachyOS SLR, or DW Proton directory name.",
+            );
+        }
+        Ok(Self {
+            name: name.to_owned(),
+            restore,
+        })
+    }
+
+    pub fn describe(&self, target: SteamTarget, en: bool) -> String {
+        let name = &self.name;
+        let client = target.label(en);
+        match (self.restore, en) {
+            (false, true) => format!(
+                "Park external {name} outside {client}'s scan directory without deleting it. Quit Steam and running games. Other installs, game data and launch options stay unchanged."
+            ),
+            (false, false) => format!(
+                "将外部安装的 {name} 移出 {client} 的扫描目录，保留原文件。请退出 Steam 和游戏。不改其他安装、游戏数据或启动参数。"
+            ),
+            (true, true) => format!(
+                "Return parked external {name} to {client} without overwriting anything. Quit Steam and running games. This neither verifies nor runs the external tool."
+            ),
+            (true, false) => format!(
+                "将已移出的 {name} 恢复到 {client}，不覆盖文件。请退出 Steam 和游戏；不会验证其发布方或运行兼容层。"
+            ),
+        }
+    }
+
+    pub fn run(&self, target: SteamTarget) -> Result<PathBuf> {
+        if unsafe { libc::geteuid() } == 0 {
+            return Err("Run as the regular Steam user.".into());
+        }
+        let root = target.root()?;
+        crate::safe_fs::require_steam_closed()?;
+        self.run_at(&root, crate::safe_fs::require_steam_closed)
+    }
+
+    fn run_at(&self, root: &Path, check_idle: impl Fn() -> io::Result<()>) -> Result<PathBuf> {
+        let active = directory(root, false)?;
+        let held = root.join(EXTERNAL_HOLD);
+        let (from, to) = if self.restore {
+            (&held, &active)
+        } else {
+            (&active, &held)
+        };
+        let source = from.join(&self.name);
+        let dest = to.join(&self.name);
+        let before = external_tree(&source)?;
+        check_idle()?;
+        let hold_file = hold_dir(root, !self.restore)?;
+        if unsafe { libc::flock(hold_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err("Another external Proton operation is in progress.".into());
+        }
+        let parents = [active.as_path(), held.as_path()];
+        let held_identity = hold_file.metadata()?;
+        if held_identity.dev() != before.dev() {
+            return Err(
+                "The tool and its parking directory must be on the same filesystem.".into(),
+            );
+        }
+        let active_identity = fs::symlink_metadata(&active)?;
+        if active_identity.dev() != before.dev() {
+            return Err(
+                "The parking directory and Steam tool directory must be on the same filesystem."
+                    .into(),
+            );
+        }
+        crate::maintenance::reject_mounts(&source, &parents)?;
+        crate::maintenance::reject_mounts(&dest, &parents)?;
+        let verify_same = |left: &fs::Metadata, right: &fs::Metadata| {
+            left.is_dir()
+                && right.is_dir()
+                && left.dev() == right.dev()
+                && left.ino() == right.ino()
+        };
+        if !verify_same(&before, &external_tree(&source)?)
+            || !verify_same(&held_identity, &hold_dir(root, false)?.metadata()?)
+            || !verify_same(
+                &active_identity,
+                &fs::symlink_metadata(directory(root, false)?)?,
+            )
+        {
+            return Err("The verified directories changed before the move.".into());
+        }
+        check_idle()?;
+        crate::safe_fs::rename_new(&source, &dest)?;
+        match external_tree(&dest) {
+            Ok(meta) if verify_same(&before, &meta) => (),
+            _ => {
+                // The result is not what was approved. Return the moved object
+                // without overwriting a concurrently created name.
+                crate::safe_fs::rename_new(&dest, &source).map_err(|e| {
+                    io::Error::other(format!(
+                        "Tool directory changed; could not return it from {}: {e}",
+                        dest.display()
+                    ))
+                })?;
+                return Err("The external tool changed while being moved; it was returned.".into());
+            }
+        }
+        hold_file.sync_all()?;
+        fs::File::open(&active)?.sync_all()?;
+        Ok(dest)
+    }
+}
+
+fn hold_dir(root: &Path, create: bool) -> io::Result<fs::File> {
+    use std::os::unix::fs::DirBuilderExt;
+    let held = root.join(EXTERNAL_HOLD);
+    if create {
+        match fs::DirBuilder::new().mode(0o700).create(&held) {
+            Ok(()) => (),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+            Err(e) => return Err(e),
+        }
+    }
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(held)?;
+    let m = f.metadata()?;
+    if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0 {
+        return Err(io::Error::other(
+            "Expected a private parked-tools directory owned by this user.",
+        ));
+    }
+    Ok(f)
+}
+
+fn external_tree(path: &Path) -> io::Result<fs::Metadata> {
+    let uid = unsafe { libc::geteuid() };
+    let m = fs::symlink_metadata(path)?;
+    if !m.is_dir() || m.uid() != uid || m.mode() & 0o022 != 0 {
+        return Err(io::Error::other(
+            "Expected a protected user-owned external Proton directory, not a link.",
+        ));
+    }
+    match fs::symlink_metadata(path.join(MARKER)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e),
+        Ok(_) => {
+            return Err(io::Error::other(
+                "Toolbox-managed or ambiguous versions are not external.",
+            ));
+        }
+    };
+    for name in ["proton", "compatibilitytool.vdf"] {
+        let f = fs::symlink_metadata(path.join(name))?;
+        if !f.is_file() || f.uid() != uid || f.mode() & 0o022 != 0 || f.len() == 0 {
+            return Err(io::Error::other(
+                "The external directory lacks a regular tool launcher and manifest.",
+            ));
+        }
+    }
+    Ok(m)
+}
+
+pub fn parked_external(target: SteamTarget) -> Result<Vec<String>> {
+    let root = target.root()?;
+    match hold_dir(&root, false) {
+        Ok(_) => (),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut names = Vec::new();
+    for entry in fs::read_dir(root.join(EXTERNAL_HOLD))? {
+        let entry = entry?;
+        if let Ok(name) = entry.file_name().into_string()
+            && known_directory_name(&name)
+            && external_tree(&entry.path()).is_ok()
+        {
+            names.push(name);
+        }
+    }
+    names.sort_unstable();
+    Ok(names)
+}
+
 pub fn installed(target: SteamTarget) -> Result<Vec<(String, bool)>> {
     let root = target.root()?;
     let dir = match directory(&root, false) {
@@ -322,11 +517,7 @@ pub fn installed(target: SteamTarget) -> Result<Vec<(String, bool)>> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if (valid_ge_tag(&name)
-            || XzFamily::ALL.iter().any(|f| f.valid_tag(&name))
-            || external_xz_name(&name))
-            && entry.file_type()?.is_dir()
-        {
+        if known_directory_name(&name) && entry.file_type()?.is_dir() {
             let owned = managed(&entry.path(), &name);
             versions.push((name, owned));
         }
@@ -972,6 +1163,48 @@ pub fn remove(target: SteamTarget, tag: &str) -> Result<()> {
 mod tests {
     use super::*;
     use flate2::{Compression, write::GzEncoder};
+
+    #[test]
+    fn external_proton_move_preserves_tree_and_refuses_conflicts_and_steam() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let dir = directory(&root, true).unwrap();
+        let name = "dwproton-11.0-18-x86_64";
+        let active = dir.join(name);
+        fs::create_dir(&active).unwrap();
+        for file in ["proton", "compatibilitytool.vdf"] {
+            fs::write(active.join(file), file).unwrap();
+        }
+        symlink("proton", active.join("symlink-in-payload")).unwrap();
+        fs::write(active.join(MARKER), "unexpected managed marker").unwrap();
+        let park = ExternalRequest::parse(name, false).unwrap();
+        let show = ExternalRequest::parse(name, true).unwrap();
+        assert!(ExternalRequest::parse("../dwproton-11.0-18", false).is_err());
+        assert!(park.run_at(&root, || Ok(())).is_err());
+        fs::remove_file(active.join(MARKER)).unwrap();
+        assert!(
+            park.run_at(&root, || Err(io::Error::other("Steam active")))
+                .is_err()
+        );
+        assert!(active.exists() && !root.join(EXTERNAL_HOLD).exists());
+        let held = park.run_at(&root, || Ok(())).unwrap();
+        assert!(!active.exists());
+        assert_eq!(fs::read(held.join("proton")).unwrap(), b"proton");
+        assert_eq!(
+            fs::read_link(held.join("symlink-in-payload")).unwrap(),
+            Path::new("proton")
+        );
+        symlink(&held, &active).unwrap();
+        assert!(show.run_at(&root, || Ok(())).is_err());
+        assert!(held.is_dir());
+        fs::remove_file(&active).unwrap();
+        assert_eq!(show.run_at(&root, || Ok(())).unwrap(), active);
+        assert_eq!(
+            fs::read(active.join("compatibilitytool.vdf")).unwrap(),
+            b"compatibilitytool.vdf"
+        );
+        assert!(!held.exists());
+    }
 
     #[test]
     fn steam_scope_roots_never_follow_aliases_into_the_other_installation() {

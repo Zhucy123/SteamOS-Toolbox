@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.99`，用于集中验证，不是正式发布。只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.100`，用于集中验证，不是正式发布。只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -215,6 +215,8 @@ Clover 备份从已挂载的标准 VFAT 路径只读复制整个 Clover 目录�
 
 发布包内置经授权的 Noto Sans SC 界面字形子集，不依赖系统字体来显示内置中文按钮和说明；路径中的额外字形仍取决于系统字体。许可证见 `licenses/OFL-Toolbox-UI-SC.txt`。
 
+在 Proton 卸载页可用完整目录名移出或恢复外部安装的 GE-Proton、CachyOS SLR 和 DW Proton。先退出 Steam 和游戏；操作只把兼容层目录移到同一 Steam 根目录下的私有停放区，不删除、不覆盖、不改游戏前缀或启动参数。已移出版本可在管理报告中查到。CLI 对应 `--action proton-external-park 名称` 或 `--action proton-external-restore 名称`，Flatpak Steam 用相应的 `-flatpak` 后缀。默认预览，不验证外部文件来自何处，也不运行它们。
+
 ## 开发与验证
 
 Ubuntu 22.04 CI 构建 Linux x86_64 包，执行 Rust 测试，并在核验 SHA-256 后解包启动主界面和独立 Clover 界面。另设干净 Ubuntu 运行容器以普通用户、断网验证 X11 与原生 Wayland，保存中英文 X11 截图及协议日志；只有对应 CI 成功才算通过，截图仍需目视核验。它不能代表所有 SteamOS 设备均已实测。新增模块按[兼容性规则](COMPATIBILITY.md)和[跨设备验收清单](TEST-PLAN.md)验证。
@@ -340,8 +342,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.99
-archive=steamos-toolbox-0.2.0-beta.99-linux-x86_64.tar.gz
+version=0.2.0-beta.100
+archive=steamos-toolbox-0.2.0-beta.100-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```
