@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the packaged privileged helper only INSIDE a diskless, networkless VM.
-# The VM contains test unit metadata, never any Decky executable.
+# The VM contains test unit metadata and a sleeping stand-in, never Decky.
 set -euo pipefail
 [[ $# == 1 && $(id -u) != 0 && ${GITHUB_ACTIONS:-} == true && -n ${RUNNER_TEMP:-} ]]
 admin=$(realpath "$1")
@@ -41,6 +41,7 @@ fixture:x:1000:
 GROUP
 printf 'NAME="Toolbox Decky guest"\nID=toolbox-decky-guest\n' > "$root/etc/os-release"
 printf '72c5080d559b4008a15e2642f633534a\n' > "$root/etc/machine-id"
+printf '[Unit]\nDescription=Fixture multi-user target\n' > "$root/etc/systemd/system/multi-user.target"
 cat > "$root/etc/systemd/system/toolbox-decky-fixture.target" <<'TARGET'
 [Unit]
 Description=Toolbox Decky retirement fixture target
@@ -112,6 +113,46 @@ cmp "$path" /original.service.fixture
 test ! -e "$parked"
 rm -r "$path.d"
 systemctl daemon-reload
+# Test the stop against a single harmless real process in its actual systemd cgroup.
+loader=/home/fixture/homebrew/services/PluginLoader
+before=/etc/systemd/system/.steamos-toolbox-decky-quiesced
+printf '#!/bin/sh\nexec /usr/bin/sleep 300\n' > "$loader"
+chmod 755 "$loader"
+systemctl enable "$unit"
+systemctl start "$unit"
+systemctl is-active --quiet "$unit"
+test "$(systemctl is-enabled "$unit")" = enabled
+steamos-toolbox-admin decky-legacy quiesce fixture
+systemctl is-active --quiet "$unit"
+test ! -e "$before"
+# An overridden unit must refuse to stop; its live process stays running.
+mkdir -m755 "$path.d"
+printf '[Service]\nRestartSec=1\n' > "$path.d/fixture.conf"
+systemctl daemon-reload
+if steamos-toolbox-admin decky-legacy quiesce fixture --apply; then exit 1; fi
+systemctl is-active --quiet "$unit"
+test ! -e "$before"
+rm -r "$path.d"
+systemctl daemon-reload
+if ! steamos-toolbox-admin decky-legacy quiesce fixture --apply; then
+  systemctl show --all "$unit" -p Names -p ControlGroup -p Job -p KillMode -p RequiredBy \
+    -p RequisiteOf -p BoundBy -p ConsistsOf -p PropagatesStopTo -p TriggeredBy -p OnFailure -p OnSuccess || :
+  cat /sys/fs/cgroup/system.slice/plugin_loader.service/cgroup.procs || :
+  exit 1
+fi
+test "$(systemctl show "$unit" -p ActiveState --value)" = inactive
+test "$(systemctl is-enabled "$unit")" = enabled
+test -L "/etc/systemd/system/multi-user.target.wants/$unit"
+cmp "$path" /original.service.fixture
+cmp "$before/$unit" /original.service.fixture
+grep -Fx 'ActiveState=active' "$before/before.state"
+grep -Fx 'UnitFileState=enabled' "$before/before.state"
+test "$(stat -c '%u:%g:%a' "$before")" = 0:0:700
+echo TOOLBOX_DECKY_QUIESCE_TEST_PASSED
+# The fixture alone then manually disables the unit, as the application does not.
+systemctl disable "$unit"
+cat /original.loader.fixture > "$loader"
+chmod 644 "$loader"
 steamos-toolbox-admin decky-legacy park fixture
 cmp "$path" /original.service.fixture
 if ! steamos-toolbox-admin decky-legacy park fixture --apply; then
@@ -147,4 +188,5 @@ timeout 120 qemu-system-x86_64 -machine q35 -accel tcg,thread=single -m 768 -smp
   }
 tail -100 "$log"
 grep -Fxq 'TOOLBOX_DECKY_SYSTEMD_TEST_PASSED' <(tr -d '\r' <"$log")
+grep -Fxq 'TOOLBOX_DECKY_QUIESCE_TEST_PASSED' <(tr -d '\r' <"$log")
 ! grep -q 'TOOLBOX_DECKY_SYSTEMD_TEST_FAILED' "$log"

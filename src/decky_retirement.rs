@@ -1,4 +1,6 @@
 //! Read-only assessment of the official CLI-installed Decky system service.
+pub mod quiesce;
+
 use crate::decky_service::{systemctl_at, systemctl_clean_system};
 use std::{
     collections::BTreeMap,
