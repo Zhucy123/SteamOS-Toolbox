@@ -329,6 +329,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 
 要使用固定桌面入口，将一份独立核验过的工具箱程序保存在托管目录之外的固定路径，并用该程序运行 `--managed-release shortcut --public-key HEX --to PRIVATE_DIR --apply`；不带 `--apply` 仅预检。生成的「SteamOS 工具箱（托管版）」不会替换原图标，也不会更新这份独立程序。打开时会按当前收据验签并核对即将运行的桌面文件；也可直接运行 `--managed-release launch --public-key HEX --to PRIVATE_DIR`，加 `--version` 只显示已激活程序的版本。此入口不安装或调用管理员助手，并禁止通过执行文件获得新权限；系统级配置仍走独立的授权步骤。移动独立程序或更换公钥后，需重新创建入口。
 
+已有独立签名的 Linux x86_64 包时，维护者可用 `--stage-release-feed ARCHIVE MANIFEST SIGNATURE --public-key HEX --to /私有父目录/新版本目录` 预检发布目录。父目录归本人所有、权限 0700。加 `--apply` 后才原子创建新版本目录，内含清单、原始签名、同名归档三份逐字节相同的文件；不会覆盖已有目录，也不会上传、部署或启动任何程序。命令检查签名、内容和归档布局，不读取私钥。独立核验公钥指纹后，维护者可另行决定是否部署到自己的 HTTPS 服务。此步骤不建立项目正式渠道或启用自动更新。
+
 如果维护者已提供独立核验的公钥和 HTTPS 地址，可运行 `--managed-release fetch HTTPS_DIRECTORY --public-key HEX --to PRIVATE_DIR`。此命令只下载并核验版本清单与签名，不下载程序，也不改当前版本。加 `--apply` 才从同一目录下载并核验压缩包，然后切换桌面版本、保留上版以便撤回。地址须以 / 结尾，不使用登录、查询参数、代理或重定向；目录应提供 release.manifest、release.sig 和清单所列的同名压缩包。会检查系统 TLS 信任及独立发布签名；不会自动联网、启动程序或升级管理员助手。项目尚未提供正式渠道和公钥，该命令只供已有受信任分发渠道者使用。
 
 如要在启动时检查该 HTTPS 渠道，单独创建 `steamos-toolbox/https-startup-update.json`（XDG 配置目录下，权限 0600），仅填 `https_directory`、`managed_store` 和 `public_key` 三个字段。启用后优先于桌面离线提示，但 `--check-startup-cache` 仍只读离线缓存。可用 `--check-startup-https` 单独诊断；只请求原点的清单与签名，拒绝相同版本的不同签名内容或降级，不下载程序、不安装或写配置。删掉此文件即停用。没有预设渠道或项目公钥。

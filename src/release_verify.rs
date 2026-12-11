@@ -9,6 +9,7 @@ use std::{
     path::Path,
 };
 
+pub mod feed;
 pub mod managed;
 pub mod network;
 

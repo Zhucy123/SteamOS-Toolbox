@@ -24,6 +24,19 @@ printf 'SteamOS Toolbox release manifest v1\ntarget=linux-x86_64\nversion=%s\nar
 cmp "$work/manifest" "$work/independent-manifest"
 openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$work/manifest" -out "$work/signature"
 "$binary" --verify-release "$archive" "$work/manifest" "$work/signature" --public-key "$key" | grep -F "Verified SteamOS Toolbox $version"
+feed="$work/feed"
+"$binary" --stage-release-feed "$archive" "$work/manifest" "$work/signature" --public-key "$key" --to "$feed"
+test ! -e "$feed"
+"$binary" --stage-release-feed "$archive" "$work/manifest" "$work/signature" --public-key "$key" --to "$feed" --apply
+cmp "$work/manifest" "$feed/release.manifest"
+cmp "$work/signature" "$feed/release.sig"
+cmp "$archive" "$feed/$name"
+if "$binary" --stage-release-feed "$archive" "$work/manifest" "$work/signature" --public-key "$key" --to "$feed" --apply; then
+  echo 'Existing private release feed was overwritten' >&2
+  exit 1
+fi
+[[ $(find "$feed" -mindepth 1 -maxdepth 1 | wc -l) == 3 ]]
+echo 'Verified offline update directory matches the actual signed release archive and refuses overwrite.'
 staged="$work/staged"
 "$binary" --stage-release "$archive" "$work/manifest" "$work/signature" --public-key "$key" --to "$staged"
 [[ $(stat -c '%a' "$staged") == 700 ]]

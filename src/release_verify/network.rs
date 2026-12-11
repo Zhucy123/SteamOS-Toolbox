@@ -13,8 +13,8 @@ use std::{
 };
 use ureq::{Agent, http::Uri};
 
-const MANIFEST: &str = "release.manifest";
-const SIGNATURE: &str = "release.sig";
+pub(super) const MANIFEST: &str = "release.manifest";
+pub(super) const SIGNATURE: &str = "release.sig";
 
 pub enum Update {
     Current,
