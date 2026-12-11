@@ -1,5 +1,5 @@
 use crate::{
-    clover, decky, decky_service, decky_store, device_tools,
+    asklink, clover, decky, decky_service, decky_store, device_tools,
     flatpak::{self, Scope},
     gaming, hosts, launchers, legacy_anydesk, lsfg, lsfg_native, maintenance, ntfs, ntfs_image,
     ntfs_persistent, ntfs_session, proton, remote_desktop, shortcuts, vendor_guides, watt, zram,
@@ -35,6 +35,7 @@ pub enum Action {
     NativeLsfg(lsfg_native::Request),
     RemoteDesktop(remote_desktop::Request),
     LegacyAnyDesk(legacy_anydesk::Request),
+    AskLinkStage(Option<std::path::PathBuf>),
     Watt(watt::Request, Option<std::path::PathBuf>),
     NtfsDraft(ntfs::Selection),
     NtfsImage(ntfs_image::Request),
@@ -151,6 +152,17 @@ impl Action {
             {
                 device_tools::Calibration::parse(op).map(Self::Calibration)
             }
+            "asklink-stage" if matches!(scope, Scope::User) => {
+                let path = std::path::Path::new(target);
+                if target.is_empty() {
+                    Ok(Self::AskLinkStage(None))
+                } else if path.is_absolute() {
+                    Ok(Self::AskLinkStage(Some(path.into())))
+                } else {
+                    Err("Use an absolute path to the pinned AskLink package.")
+                }
+            }
+            "asklink-stage" => Err("AskLink staging only supports the current user."),
             "anydesk-legacy-park" | "anydesk-legacy-restore" => {
                 if !matches!(scope, Scope::User) || !target.is_empty() {
                     return Err(
@@ -487,6 +499,9 @@ impl Action {
             }
             (Self::RemoteDesktop(op), _) => op.describe(en).into(),
             (Self::LegacyAnyDesk(op), _) => op.describe(en).into(),
+            (Self::AskLinkStage(None), _) => asklink::plan(en).into(),
+            (Self::AskLinkStage(Some(path)), _) if en => format!("Verify the pinned local AskLink package {} and stage to a new private user directory, without downloading or running it.", path.display()),
+            (Self::AskLinkStage(Some(path)), _) => format!("核对固定版本的本地 AskLink 包 {}，只暂存到当前用户新的私有目录，不下载或启动。", path.display()),
             (Self::Watt(op, None), _) => op.describe(en).into(),
             (Self::NativeLsfg(op), _) => op.describe(en),
             (Self::Lsfg(op), _) => op.describe(en),
@@ -710,6 +725,11 @@ impl Action {
             }
             Self::Calibration(op) => return op.launch().map(Some).map_err(|e| e.to_string()),
             Self::RemoteDesktop(op) => return op.execute().map(Some),
+            Self::AskLinkStage(path) => {
+                return asklink::stage(path.as_deref())
+                    .map(Some)
+                    .map_err(|e| e.to_string());
+            }
             Self::LegacyAnyDesk(op) => return op.execute().map(Some).map_err(|e| e.to_string()),
             Self::Watt(op, local) => {
                 return op
