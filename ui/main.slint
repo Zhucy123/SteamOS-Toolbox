@@ -54,6 +54,8 @@ export component Toolbox inherits Window {
     in-out property <bool> operation-running: false;
     in-out property <string> notice-en;
     in-out property <string> notice-zh;
+    in property <string> startup-update-en;
+    in property <string> startup-update-zh;
     in property <[CatalogRow]> catalog-user-rows;
     in property <[CatalogRow]> catalog-system-rows;
     in property <[CatalogRow]> installed-user-rows;
@@ -698,6 +700,12 @@ export component Toolbox inherits Window {
             border-radius: 8px;
             vertical-stretch: 1;
             AboutSlint {}
+        }
+        if !root.about && !root.clover-only && root.page == 0 && root.startup-update-en != "" : Text {
+            text: root.english ? root.startup-update-en : root.startup-update-zh;
+            color: root.theme-colors.title;
+            font-size: root.theme-colors.large-type ? 16px : 13px;
+            wrap: word-wrap;
         }
         Text {
             text: root.english ? "The Toolbox runs without sudo. Review the target before applying changes." : "工具箱不以管理员身份运行。确认前请核对目标。";

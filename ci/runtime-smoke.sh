@@ -50,6 +50,8 @@ mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR"
 export SLINT_BACKEND=winit-software
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET LD_PRELOAD LD_LIBRARY_PATH
 
+./steamos-toolbox --check-startup-cache | grep -Fx 'Startup cache check is disabled.'
+[[ ! -e "$XDG_CONFIG_HOME/steamos-toolbox" ]]
 ./steamos-toolbox --version | tee "$output/version.txt"
 ./clover-settings --inspect clover --en > "$output/clover-cli.txt"
 grep -q 'Clover boot settings' "$output/clover-cli.txt"

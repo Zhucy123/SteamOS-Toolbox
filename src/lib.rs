@@ -32,6 +32,7 @@ pub mod release_verify;
 mod remote_desktop;
 mod safe_fs;
 pub mod shortcuts;
+pub mod startup_cache;
 pub mod swap_system;
 pub mod system;
 pub mod watt;

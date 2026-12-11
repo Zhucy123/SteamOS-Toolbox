@@ -135,6 +135,40 @@ copy_into_cache "$wrong" "$work/manifest-wrong" "$work/signature-wrong"
 copy_into_cache "${newer[@]}"
 copy_into_cache "${beta_release[@]}"
 cached "${current[@]}" | grep -F 'Verified cached update 99.1.0-beta.1.'
+startup_config="$work/startup-config"
+startup_check() {
+  XDG_CONFIG_HOME="$startup_config" "$binary" --check-startup-cache
+}
+startup_check | grep -F 'Startup cache check is disabled.'
+[[ ! -e "$startup_config" ]]
+mkdir -m 700 -p "$startup_config/steamos-toolbox"
+startup_file="$startup_config/steamos-toolbox/offline-startup-update.json"
+python3 - "$cache" "$work/selection" "$key" "${current[@]}" > "$startup_file" <<'PY_STARTUP'
+import json
+import sys
+fields = ("cache", "selection", "public_key", "current_archive", "current_manifest", "current_signature")
+print(json.dumps(dict(zip(fields, sys.argv[1:]))))
+PY_STARTUP
+[[ $(stat -c %a "$startup_file") == 600 ]]
+startup_before=$(sha256sum "$startup_file" "$selection" "$cache"/*)
+startup_check | grep -F 'Verified startup cache update 99.1.0-beta.1. Nothing was installed.'
+[[ $(sha256sum "$startup_file" "$selection" "$cache"/*) == "$startup_before" ]]
+chmod 644 "$startup_file"
+if startup_check; then
+  echo 'Startup check accepted config readable by other users' >&2
+  exit 1
+fi
+chmod 600 "$startup_file"
+mv "$startup_file" "$work/actual-startup-config"
+ln -s "$work/actual-startup-config" "$startup_file"
+if startup_check; then
+  echo 'Startup check followed a config symlink' >&2
+  exit 1
+fi
+rm -- "$startup_file"
+startup_check | grep -F 'Startup cache check is disabled.'
+echo 'Explicit private startup config located a real signed update; disabled by default, unsafe config refused and all inputs unchanged.'
+
 if cached "${newer[@]}"; then
   echo 'Cache accepted a mismatching baseline' >&2
   exit 1
