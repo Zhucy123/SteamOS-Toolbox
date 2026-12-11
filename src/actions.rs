@@ -15,6 +15,7 @@ pub enum Action {
     OnlineInstall(Scope, String),
     Shortcut(Scope, String),
     CloverSettingsShortcut,
+    ToolboxShortcut,
     Uninstall(Scope, Vec<String>),
     Update(Scope),
     ProtonInstall(proton::SteamTarget, String),
@@ -108,6 +109,12 @@ impl Action {
             }
             "clover-settings-shortcut" => {
                 Err("The Clover settings shortcut only supports user scope and takes no target.")
+            }
+            "toolbox-desktop-shortcut" if target.is_empty() && matches!(scope, Scope::User) => {
+                Ok(Self::ToolboxShortcut)
+            }
+            "toolbox-desktop-shortcut" => {
+                Err("The Toolbox shortcut only supports user scope and takes no target.")
             }
             "catalog-install" => {
                 flatpak::app_ids(target).map(|ids| Self::CatalogInstall(scope, ids))
@@ -447,6 +454,8 @@ impl Action {
             }
             (Self::CloverSettingsShortcut, true) => "Create a Desktop shortcut to this Toolbox executable's standalone Clover settings. Keep the Toolbox binary at its current path. No EFI or existing files will be modified.".into(),
             (Self::CloverSettingsShortcut, false) => "在桌面添加此工具箱的独立 Clover 设置快捷方式。请保留工具箱程序的当前位置。不会改动 EFI 或现有文件。".into(),
+            (Self::ToolboxShortcut, true) => "Add the running SteamOS Toolbox to your XDG Desktop. Keep the executable at its current path; existing entries are not overwritten.".into(),
+            (Self::ToolboxShortcut, false) => "添加运行中的 SteamOS 工具箱到你的 XDG 桌面。请保留当前程序路径，不会覆盖现有入口。".into(),
             (Self::Shortcut(_, id), true) => format!(
                 "Create a shortcut for {id} on the current user's Desktop. The app must already be installed in the selected scope. Existing files are not overwritten."
             ),
@@ -533,10 +542,13 @@ impl Action {
                     .map(|p| Some(p.display().to_string()))
                     .map_err(|e| e.to_string());
             }
-            Self::CloverSettingsShortcut => {
-                return shortcuts::create_clover_settings()
-                    .map(|p| Some(p.display().to_string()))
-                    .map_err(|e| e.to_string());
+            Self::CloverSettingsShortcut | Self::ToolboxShortcut => {
+                return shortcuts::create_toolbox_shortcut(matches!(
+                    self,
+                    Self::CloverSettingsShortcut
+                ))
+                .map(|p| Some(p.display().to_string()))
+                .map_err(|e| e.to_string());
             }
             Self::CatalogInstall(scope, ids) => {
                 return flatpak::catalog_install(*scope, ids).map(Some);

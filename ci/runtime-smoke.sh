@@ -122,13 +122,63 @@ if "$shortcut_binary" --action clover-settings-shortcut --apply; then
   echo "Existing shortcut was accepted as a new file" >&2; exit 1
 fi
 [[ $(sha256sum "$shortcut") == "$before" ]]
+app_shortcut="$HOME/我的 桌面/org.steamos_toolbox.Toolbox.desktop"
+"$shortcut_binary" --action toolbox-desktop-shortcut
+[[ ! -e "$app_shortcut" ]]
+"$shortcut_binary" --action toolbox-desktop-shortcut --apply
+[[ -f "$app_shortcut" && ! -L "$app_shortcut" && $(stat -c %a "$app_shortcut") == 700 ]]
+grep -Fx 'Exec="'"$shortcut_binary"'"' "$app_shortcut"
+
+app_before=$(sha256sum "$app_shortcut")
+
+# Legacy install_gui.sh used ~/Desktop independently of the XDG Desktop.
+mkdir "$HOME/Desktop"
+old="$HOME/Desktop/Deck工具箱.desktop"
+saved="$HOME/Desktop/.steamos-toolbox-legacy-Deck工具箱.desktop.bak"
+cat > "$old" <<LEGACY
+[Desktop Entry]
+Type=Application
+Name=Deck工具箱
+Exec=/usr/bin/python3 "$HOME/steamdeck_gui.py"
+Icon=input-gamepad-symbolic
+Terminal=false
+StartupNotify=true
+Categories=Utility;
+LEGACY
+printf 'legacy target sentinel; not executable\n' > "$HOME/steamdeck_gui.py"
+chmod 700 "$old"
+cp "$old" "$work/old-reference"
+"$shortcut_binary" --legacy-desktop park | grep -F 'No changes made.'
+cmp "$work/old-reference" "$old"
+[[ ! -e "$saved" ]]
+"$shortcut_binary" --legacy-desktop park --apply
+[[ ! -e "$old" && $(stat -c %a "$saved") == 700 ]]
+cmp "$work/old-reference" "$saved"
+printf 'an unrelated shortcut\n' > "$old"
+if "$shortcut_binary" --legacy-desktop restore --apply; then
+  echo 'Legacy restore overwrote a conflicting shortcut' >&2; exit 1
+fi
+grep -Fx 'an unrelated shortcut' "$old"
+rm -- "$old"
+"$shortcut_binary" --legacy-desktop restore --apply
+[[ ! -e "$saved" && $(stat -c %a "$old") == 700 ]]
+cmp "$work/old-reference" "$old"
+grep -Fx 'legacy target sentinel; not executable' "$HOME/steamdeck_gui.py"
+[[ $(sha256sum "$app_shortcut") == "$app_before" ]]
+echo 'Legacy Desktop entry archived and restored byte-for-byte; its Python target and the new shortcut were not changed.'
+
 xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" bash -ceu '
     gio launch "$1"
     id=$(timeout 15s xdotool search --sync --onlyvisible --name "^SteamOS Toolbox - Clover Settings$")
     xwd -silent -id "$(sed -n "1p" <<< "$id")" -out "$2/clover-shortcut-x11.xwd"
     test -s "$2/clover-shortcut-x11.xwd"
-' bash "$shortcut" "$output"
+    gio launch "$3"
+    id=$(timeout 15s xdotool search --sync --onlyvisible --name "^SteamOS Toolbox$")
+    xwd -silent -id "$(sed -n "1p" <<< "$id")" -out "$2/toolbox-shortcut-x11.xwd"
+    test -s "$2/toolbox-shortcut-x11.xwd"
+' bash "$shortcut" "$output" "$app_shortcut"
 echo 'An actual desktop entry launched Clover Settings from a path with spaces and Chinese; existing shortcut bytes were preserved.'
+echo 'The new Toolbox desktop entry launched the main application directly from a Unicode path.'
 
 # Before font bundling this crop contained only the separator dot (about 32 lit pixels).
 # Check the subtitle, not the English title or any chrome, to catch missing CJK glyphs.

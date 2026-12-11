@@ -168,17 +168,21 @@ fn write_shortcut(
     )
 }
 
-fn user_desktop() -> io::Result<(PathBuf, PathBuf)> {
+fn user_home() -> io::Result<PathBuf> {
     if unsafe { libc::geteuid() } == 0 {
         return Err(io::Error::other(
             "Run this action as the desktop user, not root.",
         ));
     }
-    let home = env::var_os("HOME")
+    env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .ok_or_else(|| io::Error::other("Absolute HOME is required."))?
-        .canonicalize()?;
+        .canonicalize()
+}
+
+fn user_desktop() -> io::Result<(PathBuf, PathBuf)> {
+    let home = user_home()?;
     let config = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -187,33 +191,54 @@ fn user_desktop() -> io::Result<(PathBuf, PathBuf)> {
     Ok((home, desktop))
 }
 
+fn safe_exec_path(program: &Path) -> io::Result<&str> {
+    program
+        .to_str()
+        .filter(|p| {
+            program.is_absolute()
+                && p.len() <= 4096
+                && p.chars()
+                    .all(|c| c.is_alphanumeric() || "/._-+ ".contains(c))
+        })
+        .ok_or_else(|| {
+            io::Error::other("Use a fixed path without shell or desktop field-code characters.")
+        })
+}
+
 fn clover_entry(program: &Path) -> io::Result<String> {
-    let text = program.to_str().filter(|p| {
-        program.is_absolute() && p.len() <= 4096
-            && p.chars().all(|c| c.is_alphanumeric() || "/._-+ ".contains(c))
-    }).ok_or_else(|| io::Error::other(
-        "Move the Toolbox program to a permanent folder without shell or desktop field-code characters.",
-    ))?;
+    let text = safe_exec_path(program)?;
     Ok(format!(
         "[Desktop Entry]\nType=Application\nName=Clover Settings\nName[zh_CN]=Clover 引导设置\nExec=\"{text}\" --clover-settings\nIcon=preferences-system\nTerminal=false\n"
     ))
 }
 
-pub fn create_clover_settings() -> io::Result<PathBuf> {
+fn toolbox_entry(program: &Path) -> io::Result<String> {
+    let text = safe_exec_path(program)?;
+    Ok(format!(
+        "[Desktop Entry]\nType=Application\nName=SteamOS Toolbox\nName[zh_CN]=SteamOS 工具箱\nExec=\"{text}\"\nIcon=input-gamepad-symbolic\nTerminal=false\n"
+    ))
+}
+
+pub fn create_toolbox_shortcut(clover: bool) -> io::Result<PathBuf> {
     let (home, desktop) = user_desktop()?;
     let program = env::current_exe()?;
-    let entry = clover_entry(&program)?;
+    let (name, entry) = if clover {
+        (
+            "org.steamos_toolbox.CloverSettings.desktop",
+            clover_entry(&program)?,
+        )
+    } else {
+        (
+            "org.steamos_toolbox.Toolbox.desktop",
+            toolbox_entry(&program)?,
+        )
+    };
     if canonical_program(&program).is_err() {
         return Err(io::Error::other(
             "The running Toolbox executable could not be verified at a stable path.",
         ));
     }
-    write_entry(
-        &home,
-        &desktop,
-        "org.steamos_toolbox.CloverSettings.desktop",
-        &entry,
-    )
+    write_entry(&home, &desktop, name, &entry)
 }
 
 fn canonical_program(program: &Path) -> io::Result<()> {
@@ -234,6 +259,110 @@ fn canonical_program(program: &Path) -> io::Result<()> {
     Ok(())
 }
 
+const LEGACY_NAME: &str = "Deck工具箱.desktop";
+const SAVED_NAME: &str = ".steamos-toolbox-legacy-Deck工具箱.desktop.bak";
+
+fn legacy_snapshot(path: &Path, home: &Path) -> io::Result<(u64, u64, String)> {
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)?;
+    let m = f.metadata()?;
+    if !m.is_file()
+        || m.uid() != unsafe { libc::geteuid() }
+        || m.nlink() != 1
+        || m.mode() & 0o7022 != 0
+        || !(1..=4096).contains(&m.len())
+    {
+        return Err(io::Error::other(
+            "Expected a safe single-link legacy shortcut.",
+        ));
+    }
+    let mut text = String::new();
+    (&f).take(4097).read_to_string(&mut text)?;
+    let after = f.metadata()?;
+    if text.len() as u64 != m.len()
+        || after.len() != m.len()
+        || (m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec())
+            != (
+                after.mtime(),
+                after.mtime_nsec(),
+                after.ctime(),
+                after.ctime_nsec(),
+            )
+    {
+        return Err(io::Error::other("Legacy shortcut changed during read."));
+    }
+    let script = home.join("steamdeck_gui.py");
+    let path = safe_exec_path(&script)?;
+    // Exact fixed template emitted by install_gui.sh in legacy v2.2.3.
+    // Never read, interpret, move, or execute its Python target.
+    if !["/usr/bin/python3", "/bin/python3"].iter().any(|python| text == format!(
+        "[Desktop Entry]\nType=Application\nName=Deck工具箱\nExec={python} \"{path}\"\nIcon=input-gamepad-symbolic\nTerminal=false\nStartupNotify=true\nCategories=Utility;\n"
+    )) {
+        return Err(io::Error::other("This shortcut is not the exact supported legacy template."));
+    }
+    Ok((m.dev(), m.ino(), text))
+}
+
+pub fn legacy_desktop(restore: bool, apply: bool) -> io::Result<String> {
+    legacy_in(&user_home()?, restore, apply)
+}
+
+fn legacy_in(home: &Path, restore: bool, apply: bool) -> io::Result<String> {
+    use std::os::fd::AsRawFd;
+    let desktop = home.join("Desktop");
+    let dir = pin_desktop(home, &desktop)?;
+    let pinned = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+    if apply && unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(io::Error::other(
+            "A Toolbox Desktop transaction is already running.",
+        ));
+    }
+    let (name, target) = if restore {
+        (SAVED_NAME, LEGACY_NAME)
+    } else {
+        (LEGACY_NAME, SAVED_NAME)
+    };
+    let original = pinned.join(name);
+    let destination = pinned.join(target);
+    let checked = legacy_snapshot(&original, home)?;
+    match fs::symlink_metadata(&destination) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+        Ok(_) => {
+            return Err(io::Error::other(
+                "The destination already exists and was not replaced.",
+            ));
+        }
+    }
+    if apply {
+        if legacy_snapshot(&original, home)? != checked {
+            return Err(io::Error::other(
+                "Legacy shortcut changed; nothing was moved.",
+            ));
+        }
+        crate::safe_fs::rename_new(&original, &destination)?;
+        if !legacy_snapshot(&destination, home).is_ok_and(|r| r == checked)
+            || dir.sync_all().is_err()
+        {
+            return Err(io::Error::other(
+                "File moved but verification did not finish. Check your Desktop and the hidden backup.",
+            ));
+        }
+        Ok(format!(
+            "Moved to {}. No Python or system files were changed or started.",
+            desktop.join(target).display()
+        ))
+    } else {
+        Ok(format!(
+            "Verified legacy shortcut: {}. Destination: {}. No changes made. Add --apply to confirm.",
+            desktop.join(name).display(),
+            desktop.join(target).display()
+        ))
+    }
+}
+
 pub fn create(scope: Scope, id: &str) -> io::Result<PathBuf> {
     let (home, desktop) = user_desktop()?;
     let flatpak::Status::Available(apps) = flatpak::installed_for(Some(scope)) else {
@@ -250,6 +379,42 @@ pub fn create(scope: Scope, id: &str) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_desktop_parks_restores_and_never_takes_over_another_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let desktop = home.join("Desktop");
+        fs::create_dir(&desktop).unwrap();
+        let active = desktop.join(LEGACY_NAME);
+        let hidden = desktop.join(SAVED_NAME);
+        let damaged = "[Desktop Entry]\nType=Application\nExec=/bin/true\n";
+        fs::write(&active, damaged).unwrap();
+        assert!(legacy_in(&home, false, true).is_err());
+        assert!(!hidden.exists());
+        let data = format!(
+            "[Desktop Entry]\nType=Application\nName=Deck工具箱\nExec=/usr/bin/python3 \"{}/steamdeck_gui.py\"\nIcon=input-gamepad-symbolic\nTerminal=false\nStartupNotify=true\nCategories=Utility;\n",
+            home.display()
+        );
+        fs::write(&active, &data).unwrap();
+        let hardlink = desktop.join("hardlink");
+        fs::hard_link(&active, &hardlink).unwrap();
+        assert!(legacy_in(&home, false, true).is_err());
+        fs::remove_file(hardlink).unwrap();
+        legacy_in(&home, false, false).unwrap();
+        assert!(!hidden.exists());
+        legacy_in(&home, false, true).unwrap();
+        assert!(!active.exists());
+        assert_eq!(fs::read_to_string(&hidden).unwrap(), data);
+        std::os::unix::fs::symlink("not-present", &active).unwrap();
+        assert!(legacy_in(&home, true, true).is_err());
+        assert!(active.is_symlink());
+        fs::remove_file(&active).unwrap();
+        legacy_in(&home, true, true).unwrap();
+        assert_eq!(fs::read_to_string(active).unwrap(), data);
+        assert!(!hidden.exists());
+        assert!(!home.join("steamdeck_gui.py").exists());
+    }
+
     #[test]
     fn clover_shortcut_quotes_exactly_one_argument_and_refuses_field_codes() {
         let valid = clover_entry(Path::new("/home/user/工具箱 Files/steamos-toolbox")).unwrap();

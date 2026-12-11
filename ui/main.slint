@@ -670,6 +670,14 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(73, false, efi-mount.current-value + "|" + live-draft.text); }
             }
         }
+        if !root.about && !root.clover-only && root.page == 3 : HorizontalLayout {
+            Button {
+                text: root.english ? "Add Toolbox Desktop shortcut" : "添加工具箱桌面快捷方式";
+                enabled: !root.busy && !root.confirming;
+                clicked => { root.preview(92, false, ""); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
         if !root.about && (root.page == 3 || root.page == 4 || root.page == 5 || root.page == 6 || root.page == 7 || root.page == 8) : VerticalLayout {
             spacing: 7px;
             if root.notice-en != "" : TextEdit {
