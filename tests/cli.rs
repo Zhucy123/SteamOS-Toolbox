@@ -2008,3 +2008,29 @@ fn publisher_page_handoff_is_inert_until_confirmed_and_has_no_user_supplied_url(
         );
     }
 }
+
+#[test]
+fn anydesk_legacy_preview_is_user_only_and_does_not_create_files() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .output()
+            .unwrap()
+    };
+    for action in ["anydesk-legacy-park", "anydesk-legacy-restore"] {
+        let preview = run(&["--action", action]);
+        assert!(preview.status.success());
+        assert!(String::from_utf8_lossy(&preview.stdout).contains("AnyDesk"));
+        assert!(
+            !run(&["--action", action, "--system", "--apply"])
+                .status
+                .success()
+        );
+        assert!(!run(&["--action", action, "/tmp/anydesk"]).status.success());
+        assert!(!run(&["--action", action, "--apply"]).status.success());
+    }
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+}

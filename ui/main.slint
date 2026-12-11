@@ -268,8 +268,8 @@ export component Toolbox inherits Window {
                     horizontal-stretch: 1;
                     enabled: !root.busy && !root.confirming;
                     model: root.english
-                        ? ["Install KRDC client", "Open KRDC client", "Remove KRDC client", "AnyDesk official support", "ToDesk official Linux guide", "AskLink official download page", "NetEase UU official overview", "Xunyou official download page", "Qiyou official console guide", "ToMoon upstream project"]
-                        : ["安装 KRDC 客户端", "打开 KRDC 客户端", "卸载 KRDC 客户端", "AnyDesk 官方支持", "ToDesk 官方 Linux 指南", "AskLink 官方下载页", "网易 UU 主机加速官网", "迅游官方下载页", "奇游联机宝官方说明", "ToMoon 上游项目"];
+                        ? ["Install KRDC client", "Open KRDC client", "Remove KRDC client", "AnyDesk official support", "ToDesk official Linux guide", "AskLink official download page", "NetEase UU official overview", "Xunyou official download page", "Qiyou official console guide", "ToMoon upstream project", "Park old AnyDesk portable", "Restore old AnyDesk portable"]
+                        : ["安装 KRDC 客户端", "打开 KRDC 客户端", "卸载 KRDC 客户端", "AnyDesk 官方支持", "ToDesk 官方 Linux 指南", "AskLink 官方下载页", "网易 UU 主机加速官网", "迅游官方下载页", "奇游联机宝官方说明", "ToMoon 上游项目", "移出旧版 AnyDesk 便携版", "恢复旧版 AnyDesk 便携版"];
                 }
                 Button {
                     text: root.english ? "Preview" : "预览";
@@ -277,6 +277,8 @@ export component Toolbox inherits Window {
                     clicked => {
                         if remote-vendor-action.current-index < 3 {
                             root.preview(88 + remote-vendor-action.current-index, false, "");
+                        } else if remote-vendor-action.current-index >= 10 {
+                            root.preview(98 + remote-vendor-action.current-index, false, "");
                         } else {
                             root.preview(93, false,
                                 remote-vendor-action.current-index == 3 ? "anydesk" :

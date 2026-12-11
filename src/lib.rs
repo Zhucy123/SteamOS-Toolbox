@@ -16,6 +16,7 @@ pub mod gaming;
 pub mod hosts;
 pub mod hosts_system;
 pub mod launchers;
+mod legacy_anydesk;
 pub mod lsfg;
 pub mod lsfg_native;
 pub mod maintenance;

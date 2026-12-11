@@ -1,8 +1,9 @@
 use crate::{
     clover, decky, decky_service, decky_store, device_tools,
     flatpak::{self, Scope},
-    gaming, hosts, launchers, lsfg, lsfg_native, maintenance, ntfs, ntfs_image, ntfs_persistent,
-    ntfs_session, proton, remote_desktop, shortcuts, vendor_guides, watt, zram, zram_runtime,
+    gaming, hosts, launchers, legacy_anydesk, lsfg, lsfg_native, maintenance, ntfs, ntfs_image,
+    ntfs_persistent, ntfs_session, proton, remote_desktop, shortcuts, vendor_guides, watt, zram,
+    zram_runtime,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -33,6 +34,7 @@ pub enum Action {
     Lsfg(lsfg::Request),
     NativeLsfg(lsfg_native::Request),
     RemoteDesktop(remote_desktop::Request),
+    LegacyAnyDesk(legacy_anydesk::Request),
     Watt(watt::Request, Option<std::path::PathBuf>),
     NtfsDraft(ntfs::Selection),
     NtfsImage(ntfs_image::Request),
@@ -148,6 +150,18 @@ impl Action {
                 if matches!(scope, Scope::User) && target.is_empty() =>
             {
                 device_tools::Calibration::parse(op).map(Self::Calibration)
+            }
+            "anydesk-legacy-park" | "anydesk-legacy-restore" => {
+                if !matches!(scope, Scope::User) || !target.is_empty() {
+                    return Err(
+                        "Legacy AnyDesk only supports the current user; no target is accepted.",
+                    );
+                }
+                Ok(Self::LegacyAnyDesk(if op == "anydesk-legacy-park" {
+                    legacy_anydesk::Request::Park
+                } else {
+                    legacy_anydesk::Request::Restore
+                }))
             }
             "krdc-install" | "krdc-launch" | "krdc-remove"
                 if matches!(scope, Scope::User) && target.is_empty() =>
@@ -472,6 +486,7 @@ impl Action {
                 format!("{} {label} {}", op.describe(en), path.display())
             }
             (Self::RemoteDesktop(op), _) => op.describe(en).into(),
+            (Self::LegacyAnyDesk(op), _) => op.describe(en).into(),
             (Self::Watt(op, None), _) => op.describe(en).into(),
             (Self::NativeLsfg(op), _) => op.describe(en),
             (Self::Lsfg(op), _) => op.describe(en),
@@ -695,6 +710,7 @@ impl Action {
             }
             Self::Calibration(op) => return op.launch().map(Some).map_err(|e| e.to_string()),
             Self::RemoteDesktop(op) => return op.execute().map(Some),
+            Self::LegacyAnyDesk(op) => return op.execute().map(Some).map_err(|e| e.to_string()),
             Self::Watt(op, local) => {
                 return op
                     .execute(local.as_deref(), cancel)
