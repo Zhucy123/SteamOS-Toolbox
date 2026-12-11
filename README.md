@@ -238,7 +238,7 @@ cargo build --locked --release
 
 ### 初次配置 ZRAM
 
-系统已有发行版提供的 zram-generator、但没有任何 ZRAM 配置或设备时，可用 `steamos-toolbox-admin zram bootstrap conservative|balanced` 查看计划。只在手动以管理员身份传入 `--apply` 时写入用于未来启动的配置：分别以 2 GiB 或 4 GiB 为上限，且不超过总内存的一半。不安装系统包、不加载模块、不改变当前交换空间。已有 ZRAM 的系统仍用 `zram set`；如遇其他生成器配置、服务、掩码或内核参数则拒绝。
+系统已有发行版提供的 zram-generator、且没有其他 ZRAM 配置或已初始化设备时（内核预建但初始化状态和容量均为零的单个 zram0 不算已使用），可用 `steamos-toolbox-admin zram bootstrap conservative|balanced` 查看计划。只在手动以管理员身份传入 `--apply` 时写入用于未来启动的配置：分别以 2 GiB 或 4 GiB 为上限，且不超过总内存的一半。不安装系统包、不加载模块、不改变当前交换空间。已有 ZRAM 的系统仍用 `zram set`；如遇其他生成器配置、服务、掩码或内核参数则拒绝。
 
 ### 检查 NTFS 卷状态
 

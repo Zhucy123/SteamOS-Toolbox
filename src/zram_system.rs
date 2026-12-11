@@ -43,7 +43,7 @@ impl Operation {
                 p.cap_mib()
             ),
             Self::Bootstrap(p) => format!(
-                "Prepare an initial zram0 for a future boot only where zram-generator is already installed and no competing ZRAM policy or device exists. Cap at {} MiB or half of RAM. Never loads a module or activates swap now.",
+                "Prepare an initial zram0 for a future boot only where zram-generator is already installed and no competing ZRAM policy or initialized device exists. A single kernel-exposed, unused zram0 is allowed. Cap at {} MiB or half of RAM. Never loads a module or activates swap now.",
                 p.cap_mib()
             ),
             Self::Rollback => format!(
@@ -246,14 +246,7 @@ fn pristine_runtime(root: &Path, uid: u32) -> io::Result<()> {
             "ZRAM is controlled by the current kernel command line.",
         ));
     }
-    for dev in fs::read_dir(root.join("sys/block"))? {
-        let name = dev?.file_name();
-        if name.as_encoded_bytes().starts_with(b"zram") {
-            return Err(io::Error::other(
-                "An existing ZRAM device prevents initial setup.",
-            ));
-        }
-    }
+    check_kernel_devices(root, uid)?;
     let fstab = root.join("etc/fstab");
     if let Some(bytes) = optional_bytes(&fstab, uid)? {
         if String::from_utf8_lossy(&bytes).lines().any(|line| {
@@ -295,6 +288,47 @@ fn pristine_runtime(root: &Path, uid: u32) -> io::Result<()> {
         if base.starts_with("etc/") || base.starts_with("run/") {
             absent(&dir.join("systemd-zram-setup@.service"))?;
             absent(&dir.join("systemd-zram-setup@.service.d"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Some kernels expose a zero-sized virtual zram0 as soon as the module is
+/// loaded. It is not a formatted or active block device. Guard the genuine
+/// sysfs location and check it read-only; all other devices remain conflicts.
+fn check_kernel_devices(root: &Path, uid: u32) -> io::Result<()> {
+    let zero = |path: &Path| -> io::Result<bool> {
+        // sysfs reports a nominal file length, not the bytes returned by read.
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        let m = file.metadata()?;
+        if !m.is_file() || m.uid() != uid || m.mode() & 0o022 != 0 {
+            return Err(io::Error::other("Unrecognized zram sysfs attribute."));
+        }
+        let mut bytes = Vec::new();
+        file.take(17).read_to_end(&mut bytes)?;
+        Ok(bytes == b"0\n" || bytes == b"0")
+    };
+
+    for dev in fs::read_dir(root.join("sys/block"))? {
+        let entry = dev?;
+        let name = entry.file_name();
+        if !name.as_encoded_bytes().starts_with(b"zram") {
+            continue;
+        }
+        let sysfs = root.join("sys/devices/virtual/block/zram0");
+        if name != "zram0"
+            || !entry.file_type()?.is_symlink()
+            || entry.path().canonicalize()? != sysfs
+            || !zero(&sysfs.join("initstate"))?
+            || !zero(&sysfs.join("disksize"))?
+            || !zero(&sysfs.join("initstate"))?
+        {
+            return Err(io::Error::other(
+                "An existing initialized or unrecognized ZRAM device prevents initial setup.",
+            ));
         }
     }
     Ok(())
@@ -528,6 +562,34 @@ mod tests {
         fs::remove_file(sys.join("zram-generator.conf")).unwrap();
         apply_at(root.path(), uid, Operation::Restore).unwrap();
         assert!(profile_kind(&active, uid).unwrap());
+    }
+
+    #[test]
+    fn permits_one_genuine_idle_kernel_device_but_never_adopts_an_initialized_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let uid = unsafe { libc::geteuid() };
+        let dev = root.join("sys/devices/virtual/block/zram0");
+        let items = root.join("sys/block");
+        fs::create_dir_all(&dev).unwrap();
+        fs::create_dir_all(&items).unwrap();
+        symlink("../devices/virtual/block/zram0", items.join("zram0")).unwrap();
+        fs::write(dev.join("initstate"), "0\n").unwrap();
+        fs::write(dev.join("disksize"), "0\n").unwrap();
+        check_kernel_devices(&root, uid).unwrap();
+        fs::write(dev.join("disksize"), "4096\n").unwrap();
+        assert!(check_kernel_devices(&root, uid).is_err());
+        fs::write(dev.join("disksize"), "0\n").unwrap();
+        fs::write(dev.join("initstate"), "1\n").unwrap();
+        assert!(check_kernel_devices(&root, uid).is_err());
+        fs::write(dev.join("initstate"), "0\n").unwrap();
+        symlink("../devices/virtual/block/zram0", items.join("zram1")).unwrap();
+        assert!(check_kernel_devices(&root, uid).is_err());
+        fs::remove_file(items.join("zram1")).unwrap();
+        fs::remove_file(dev.join("initstate")).unwrap();
+        symlink("disksize", dev.join("initstate")).unwrap();
+        assert!(check_kernel_devices(&root, uid).is_err());
+        assert_eq!(fs::read(dev.join("disksize")).unwrap(), b"0\n");
     }
 
     #[test]
