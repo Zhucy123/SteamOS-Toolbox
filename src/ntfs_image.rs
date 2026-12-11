@@ -1,4 +1,4 @@
-//! Repair rehearsal for exactly two bytes in a new, private regular-file copy.
+//! Boot redundancy repair rehearsal in a new private regular-file copy.
 use crate::{ntfs, ntfs_flags};
 use serde::Serialize;
 use sha2::{Digest, Sha512};
@@ -16,10 +16,19 @@ pub struct Request {
     volume: ntfs::Selection,
     input: PathBuf,
     selected: ntfs_flags::BootTrailer,
+    damage: ntfs_flags::BootDamage,
 }
 
 impl Request {
-    pub fn parse(target: &str, backup: bool) -> Result<Self, &'static str> {
+    pub fn parse(op: &str, target: &str) -> Result<Self, &'static str> {
+        use ntfs_flags::{BootDamage::*, BootTrailer::*};
+        let (selected, damage) = match op {
+            "ntfs-image-boot-rehearse" => (Primary, Trailer),
+            "ntfs-image-backup-boot-rehearse" => (Backup, Trailer),
+            "ntfs-image-zeroed-primary-rehearse" => (Primary, Sector),
+            "ntfs-image-zeroed-backup-rehearse" => (Backup, Sector),
+            _ => return Err("Unknown NTFS image action."),
+        };
         let (uuid, p) = target
             .split_once('|')
             .ok_or("Use NTFS-UUID|/absolute/image.img.")?;
@@ -40,26 +49,36 @@ impl Request {
         Ok(Self {
             volume: ntfs::Selection::parse(uuid)?,
             input: p,
-            selected: if backup {
-                ntfs_flags::BootTrailer::Backup
-            } else {
-                ntfs_flags::BootTrailer::Primary
-            },
+            selected,
+            damage,
         })
     }
 
     pub fn describe(&self, en: bool) -> &'static str {
-        match (self.selected, en) {
-            (ntfs_flags::BootTrailer::Primary, true) => {
+        use ntfs_flags::{BootDamage::*, BootTrailer::*};
+        match (self.damage, self.selected, en) {
+            (Sector, Primary, true) => {
+                "Rehearse rebuilding an all-zero primary NTFS boot sector from the intact backup, in a new private file. Does not verify hibernation, mount, or write the source or any device."
+            }
+            (Sector, Backup, true) => {
+                "Rehearse rebuilding an all-zero backup NTFS boot sector from the intact primary, in a new private file. Does not verify hibernation, mount, or write the source or any device."
+            }
+            (Sector, Primary, false) => {
+                "从完整备份扇区重建全零的 NTFS 主引导扇区，仅生成私有副本。不判断休眠、不挂载，不改源文件或设备。"
+            }
+            (Sector, Backup, false) => {
+                "从完整主引导扇区重建全零的 NTFS 备份引导扇区，仅生成私有副本。不判断休眠、不挂载，不改源文件或设备。"
+            }
+            (Trailer, Primary, true) => {
                 "Rehearse restoring only the missing primary NTFS boot-sector trailer on a new private regular-file copy. Does not verify hibernation, repair Windows files, mount, or write the source or any device."
             }
-            (ntfs_flags::BootTrailer::Backup, true) => {
+            (Trailer, Backup, true) => {
                 "Rehearse restoring only the missing backup NTFS boot-sector trailer on a new private regular-file copy. Does not verify hibernation, repair Windows files, mount, or write the source or any device."
             }
-            (ntfs_flags::BootTrailer::Primary, false) => {
+            (Trailer, Primary, false) => {
                 "仅在新的私有普通文件副本中演练恢复 NTFS 主引导扇区末尾两字节。不判断 Windows 休眠、不修复文件、不挂载、不写源文件或设备。"
             }
-            (ntfs_flags::BootTrailer::Backup, false) => {
+            (Trailer, Backup, false) => {
                 "仅在新的私有普通文件副本中演练恢复 NTFS 备份引导扇区末尾两字节。不判断 Windows 休眠、不修复文件、不挂载、不写源文件或设备。"
             }
         }
@@ -92,8 +111,9 @@ impl Request {
             ));
         }
         let uuid = self.volume.uuid();
-        let at = ntfs_flags::missing_boot_trailer(&source, size, uuid, self.selected)?;
-        let trailer = [0x55, 0xaa];
+        let patch = ntfs_flags::zeroed_boot_patch(&source, size, uuid, self.selected, self.damage)?;
+        let at = patch.offset;
+        let end = at + patch.bytes.len() as u64;
         let root = ntfs::draft_root(home, uid)?;
         let stage = tempfile::Builder::new()
             .prefix(".ntfs-boot-rehearsal-")
@@ -107,12 +127,12 @@ impl Request {
             .mode(0o600)
             .open(&path)?;
         let before = copy_and_hash(&mut source, Some(&mut copy), size)?;
-        if ntfs_flags::missing_boot_trailer(&copy, size, uuid, self.selected)? != at {
+        if ntfs_flags::zeroed_boot_patch(&copy, size, uuid, self.selected, self.damage)? != patch {
             return Err(io::Error::other(
                 "The copied image no longer matches the recognized input.",
             ));
         }
-        copy.write_all_at(&trailer, at)?;
+        copy.write_all_at(&patch.bytes, at)?;
         copy.sync_all()?;
         ntfs_flags::inspect(&copy, size, uuid)?;
         copy.rewind()?;
@@ -121,17 +141,14 @@ impl Request {
         let mut prospective = source.try_clone()?;
         prospective.rewind()?;
         let prefix = io::copy(&mut (&mut prospective).take(at), &mut expected)?;
-        let mut original_trailer = [0; 2];
-        prospective.read_exact(&mut original_trailer)?;
-        expected.update(trailer);
-        let remaining = io::copy(
-            &mut (&mut prospective).take(size - at - 2 + 1),
-            &mut expected,
-        )?;
+        let mut original = vec![0; patch.bytes.len()];
+        prospective.read_exact(&mut original)?;
+        expected.update(&patch.bytes);
+        let remaining = io::copy(&mut (&mut prospective).take(size - end + 1), &mut expected)?;
         prospective.rewind()?;
         if prefix != at
-            || original_trailer != [0, 0]
-            || remaining != size - at - 2
+            || original.iter().any(|&b| b != 0)
+            || remaining != size - end
             || format!("{:x}", expected.finalize()) != after
             || copy_and_hash(&mut prospective, None, size)? != before
         {
@@ -145,7 +162,10 @@ impl Request {
             bytes: u64,
             source_sha512: &'a str,
             output_sha512: &'a str,
-            changed_offsets: [u64; 2],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            changed_offsets: Option<[u64; 2]>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            rebuilt_range: Option<[u64; 2]>,
             boot_sector: &'static str,
             hibernation_checked: bool,
         }
@@ -154,7 +174,10 @@ impl Request {
             bytes: size,
             source_sha512: &before,
             output_sha512: &after,
-            changed_offsets: [at, at + 1],
+            changed_offsets: matches!(self.damage, ntfs_flags::BootDamage::Trailer)
+                .then_some([at, at + 1]),
+            rebuilt_range: matches!(self.damage, ntfs_flags::BootDamage::Sector)
+                .then_some([at, end]),
             boot_sector: match self.selected {
                 ntfs_flags::BootTrailer::Primary => "primary",
                 ntfs_flags::BootTrailer::Backup => "backup",
@@ -163,7 +186,10 @@ impl Request {
         };
         ntfs::new_file(
             stage.path(),
-            "rehearsal-v1.json",
+            match self.damage {
+                ntfs_flags::BootDamage::Trailer => "rehearsal-v1.json",
+                ntfs_flags::BootDamage::Sector => "rehearsal-v2.json",
+            },
             &serde_json::to_vec(&receipt).map_err(io::Error::other)?,
         )?;
         File::open(stage.path())?.sync_all()?;

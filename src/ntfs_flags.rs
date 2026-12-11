@@ -201,16 +201,32 @@ pub(crate) enum BootTrailer {
     Backup,
 }
 
-/// Recognize precisely a zeroed boot trailer. The intact counterpart must
-/// match the other 510 bytes, and the alternate must be at the actual end
-/// of the regular partition image (not a position guessed from bad bytes).
-pub(crate) fn missing_boot_trailer(
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum BootDamage {
+    Trailer,
+    Sector,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct BootPatch {
+    pub offset: u64,
+    pub bytes: Vec<u8>,
+}
+
+/// Never infer geometry from damaged bytes or scan for a candidate backup.
+/// A sector repair requires all 512 selected bytes to have been zeroed; a
+/// trailer repair independently requires an exact match outside the trailer.
+pub(crate) fn zeroed_boot_patch(
     file: &File,
     capacity: u64,
     uuid: &str,
     selected: BootTrailer,
-) -> io::Result<u64> {
-    let backup_at = capacity.checked_sub(512).ok_or_else(unsupported)?;
+    damage: BootDamage,
+) -> io::Result<BootPatch> {
+    let backup_at = capacity
+        .checked_sub(512)
+        .filter(|n| *n >= 512)
+        .ok_or_else(unsupported)?;
     let mut primary = [0; 512];
     file.read_exact_at(&mut primary, 0)?;
     let mut redundant = [0; 512];
@@ -220,18 +236,25 @@ pub(crate) fn missing_boot_trailer(
         BootTrailer::Backup => (&redundant, &primary, backup_at),
     };
     let header = boot(intact, capacity)?;
+    let relative = match damage {
+        BootDamage::Trailer if damaged[..510] == intact[..510] => 510,
+        BootDamage::Sector => 0,
+        _ => return Err(unsupported()),
+    };
     if header.declared_bytes != backup_at
         || header.serial == 0
         || format!("{:016X}", header.serial) != uuid
-        || damaged[..510] != intact[..510]
-        || damaged[510..] != [0, 0]
+        || damaged[relative..].iter().any(|&byte| byte != 0)
         || flags_from_layout(file, &header)? != Flags(0)
     {
         return Err(io::Error::other(
-            "Repair requires a zeroed trailer on the selected sector, an exact intact counterpart, matching NTFS UUID, and unchanged clean volume flags.",
+            "Repair requires exact zero-fill damage, an intact counterpart at the partition boundary, matching NTFS UUID, and two clean matching volume records.",
         ));
     }
-    Ok(start + 510)
+    Ok(BootPatch {
+        offset: start + relative as u64,
+        bytes: intact[relative..].to_vec(),
+    })
 }
 
 fn flags_from_layout(file: &File, header: &Boot) -> io::Result<Flags> {
@@ -348,6 +371,24 @@ mod tests {
         let m = flag_offset(&ro, h.mft, h.record);
         let n = flag_offset(&ro, h.mirror, h.record);
         let changed = (original.0 | 1).to_le_bytes();
+        // The surviving boot copy alone must not authorize reconstruction
+        // when either independently validated volume record is dirty.
+        creator.write_all_at(&[0; 512], 0).unwrap();
+        let plan =
+            || zeroed_boot_patch(&ro, bytes, &uuid, BootTrailer::Primary, BootDamage::Sector);
+        let replacement = plan().unwrap();
+        assert_eq!(replacement.offset, 0);
+        assert_eq!(replacement.bytes, backup);
+        creator.write_all_at(&changed, m).unwrap();
+        assert!(plan().is_err());
+        creator.write_all_at(&changed, n).unwrap();
+        assert!(plan().is_err());
+        creator.write_all_at(&original.0.to_le_bytes(), m).unwrap();
+        creator.write_all_at(&original.0.to_le_bytes(), n).unwrap();
+        creator.write_all_at(&b, 0).unwrap();
+        eprintln!(
+            "Real zeroed NTFS boot sector recovery rejected dirty and asymmetric volume records."
+        );
         creator.write_all_at(&changed, m).unwrap();
         assert!(
             inspect(&ro, bytes, &uuid)

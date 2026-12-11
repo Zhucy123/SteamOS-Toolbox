@@ -204,13 +204,18 @@ impl Action {
             "ntfs-mount-ro" | "ntfs-unmount" | "ntfs-check" | "ntfs-flags" | "ntfs-hibernation" => {
                 Err("NTFS session actions do not support --system.")
             }
-            "ntfs-image-boot-rehearse" | "ntfs-image-backup-boot-rehearse"
+            "ntfs-image-boot-rehearse"
+            | "ntfs-image-backup-boot-rehearse"
+            | "ntfs-image-zeroed-primary-rehearse"
+            | "ntfs-image-zeroed-backup-rehearse"
                 if matches!(scope, Scope::User) =>
             {
-                ntfs_image::Request::parse(target, op == "ntfs-image-backup-boot-rehearse")
-                    .map(Self::NtfsImage)
+                ntfs_image::Request::parse(op, target).map(Self::NtfsImage)
             }
-            "ntfs-image-boot-rehearse" | "ntfs-image-backup-boot-rehearse" => {
+            "ntfs-image-boot-rehearse"
+            | "ntfs-image-backup-boot-rehearse"
+            | "ntfs-image-zeroed-primary-rehearse"
+            | "ntfs-image-zeroed-backup-rehearse" => {
                 Err("NTFS image rehearsal is a regular-user operation.")
             }
             "ntfs-draft" if matches!(scope, Scope::User) => {

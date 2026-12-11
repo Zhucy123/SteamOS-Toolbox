@@ -83,3 +83,57 @@ PY
 done
 [[ $(sha512sum -- "$alt") == "$before_alt" ]]
 echo 'Real NTFS image: recovered exactly the final two bytes of the backup boot sector; original SHA-512 unchanged.'
+
+# Recover either wholly zeroed boot sector from the other only on a private copy.
+for side in primary backup; do
+  clear="$work/zero-$side.img"
+  cp -- "$reference" "$clear"
+  offset=0
+  [[ $side != backup ]] || offset=$((size - 512))
+  dd if=/dev/zero of="$clear" bs=512 seek="$((offset / 512))" count=1 conv=notrunc status=none
+  checksum=$(sha512sum -- "$clear")
+  action="ntfs-image-zeroed-$side-rehearse"
+  "$tool" --action "$action" "$uuid|$clear" | grep -F "all-zero $side"
+  bad="$work/partly-zero-$side.img"
+  cp -- "$clear" "$bad"
+  printf 'Q' | dd of="$bad" bs=1 seek="$((offset + 100))" conv=notrunc status=none
+  twice="$work/zero-both.img"
+  cp -- "$clear" "$twice"
+  other=$((size - 512 - offset))
+  dd if=/dev/zero of="$twice" bs=512 seek="$((other / 512))" count=1 conv=notrunc status=none
+  wrong_size="$work/zero-wrong-boundary-$side.img"
+  cp -- "$clear" "$wrong_size"
+  truncate -s "$((size + 512))" "$wrong_size"
+  for image in "$bad" "$twice" "$wrong_size" "$reference"; do
+    if "$tool" --action "$action" "$uuid|$image" --apply; then exit 1; fi
+  done
+  if "$tool" --action "$action" "0000000000000000|$clear" --apply; then exit 1; fi
+  if "$tool" --action "$action" "$uuid|$clear" --apply --system; then exit 1; fi
+  existing=("$HOME"/.steamos-toolbox-drafts/ntfs-boot-rehearsal-*)
+  "$tool" --action "$action" "$uuid|$clear" --apply
+  actual=("$HOME"/.steamos-toolbox-drafts/ntfs-boot-rehearsal-*)
+  [[ ${#actual[@]} == $(("${#existing[@]}" + 1)) ]]
+  for folder in "${actual[@]}"; do
+    for prior in "${existing[@]}"; do
+      [[ "$folder" != "$prior" ]] || continue 2
+    done
+    cmp -- "$reference" "$folder/image-copy.img"
+    ntfsfix -n "$folder/image-copy.img" >/dev/null
+    [[ $(stat -c %a "$folder/image-copy.img") == 600 && $(stat -c %a "$folder") == 700 ]]
+    python3 - "$folder/rehearsal-v2.json" "$clear" "$folder/image-copy.img" "$side" "$offset" <<'PYTHON'
+import hashlib
+import json
+import pathlib
+import sys
+receipt, original, output = map(pathlib.Path, sys.argv[1:4])
+side, start = sys.argv[4], int(sys.argv[5])
+r = json.loads(receipt.read_text())
+assert r["boot_sector"] == side and r["rebuilt_range"] == [start, start + 512]
+assert "changed_offsets" not in r and r["hibernation_checked"] is False
+assert r["source_sha512"] == hashlib.sha512(original.read_bytes()).hexdigest()
+assert r["output_sha512"] == hashlib.sha512(output.read_bytes()).hexdigest()
+PYTHON
+  done
+  [[ $(sha512sum -- "$clear") == "$checksum" ]]
+  echo "Real NTFS image: rebuilt the wholly zeroed $side boot sector; exact replica plus original SHA-512 unchanged."
+done
