@@ -35,6 +35,7 @@ pub mod shortcuts;
 pub mod swap_system;
 pub mod system;
 pub mod watt;
+pub mod watt_legacy_anchor;
 pub mod zram;
 pub mod zram_runtime;
 pub mod zram_system;

@@ -236,3 +236,42 @@ fn memory_reset_has_no_custom_root_and_requires_admin_for_apply() {
         assert!(String::from_utf8_lossy(&refused.stderr).contains("Only an administrator"));
     }
 }
+
+#[test]
+fn watt_legacy_anchor_requires_a_fixed_location_and_explicit_file_digest() {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox-admin"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let hash = "a".repeat(64);
+    let preview = run(&["watt-legacy-anchor", "park", &hash]);
+    assert!(preview.status.success());
+    let output = String::from_utf8_lossy(&preview.stdout);
+    assert!(
+        output.contains("/etc/ca-certificates/trust-source/anchors/SteamTools.Certificate.crt")
+    );
+    assert!(output.lines().any(|line| line == "No changes made."));
+    for args in [
+        &["watt-legacy-anchor", "park", "/tmp/file", "--apply"][..],
+        &["watt-legacy-anchor", "trust", &hash, "--apply"],
+        &[
+            "watt-legacy-anchor",
+            "park",
+            &hash,
+            "--root",
+            "/tmp/test",
+            "--apply",
+        ],
+    ] {
+        assert!(!run(args).status.success());
+    }
+    if unsafe { libc::geteuid() } != 0 {
+        let out = run(&["watt-legacy-anchor", "park", &hash, "--apply"]);
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("Administrator privileges required.")
+        );
+    }
+}
