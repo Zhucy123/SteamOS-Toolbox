@@ -184,7 +184,7 @@ impl Operation {
                 },
                 true,
             ) => format!(
-                "Use {receipt} to park only the unchanged official installation on secondary ESP {mount} on the original mount. Other files and firmware settings stay untouched."
+                "Use {receipt} to park only the unchanged official installation on secondary ESP {mount}. After a remount or restart this also requires matching GPT and FAT IDs, unchanged other files, and independent SteamOS boot. No firmware settings change."
             ),
             (
                 Self::ParkRestored {
@@ -194,7 +194,7 @@ impl Operation {
                 },
                 false,
             ) => format!(
-                "凭 {receipt} 只移出原挂载上未改动的官方 Clover 安装（次要 EFI：{mount}）；保留文件，不改其他路径或固件。"
+                "凭 {receipt} 只移出次要 EFI（{mount}）上未改动的官方 Clover。重挂载或重启后仍需 GPT 和 FAT 标识、其他文件一致，且从另一分区启动 SteamOS。保留文件，不改固件。"
             ),
             (Self::RestoreMissing { mount, .. }, true) => format!(
                 "Restore the full directory from your own trusted Clover backup into missing EFI/CLOVER at {mount}. Requires a current whole-ESP backup and Secure Boot off. No overwrite, raw disk write, or firmware changes."
@@ -735,7 +735,11 @@ fn park_restored_inner(
     if record.outside_sha512.is_some() != vendor {
         return Err(invalid());
     }
-    if note_path.file_name().and_then(|name| name.to_str()) != Some(&id) || record.identity != now {
+    let same_mount = record.identity == now;
+    // Only the pinned full-vendor transaction records both a stable volume
+    // identity and its full outside-tree digest. A personal backup restore
+    // must continue to use its original mount and boot.
+    if note_path.file_name().and_then(|name| name.to_str()) != Some(&id) || !same_mount && !vendor {
         return Err(invalid());
     }
     let check_mount = || -> io::Result<()> {
@@ -750,8 +754,19 @@ fn park_restored_inner(
     };
     check_mount()?;
     let current = snapshot::named_dir(efi, "CLOVER")?;
+    let current_metadata = current.metadata()?;
+    if same_mount && current_metadata.ino() != record.inode {
+        return Err(invalid());
+    }
+    // A FAT inode from a prior mount/boot is not a durable identity. Verify
+    // the exact installed bytes plus the upstream pin, and pin the inode
+    // observed on this mount for the in-flight readback.
     let same_tree = |dir: &File| -> io::Result<()> {
-        if dir.metadata()?.ino() != record.inode || snapshot::clover_digest(dir)? != record.manifest
+        let metadata = dir.metadata()?;
+        if metadata.ino() != current_metadata.ino()
+            || metadata.dev() != current_metadata.dev()
+            || snapshot::clover_digest(dir)? != record.manifest
+            || !same_mount && snapshot::vendor_digest(dir)? != super::vendor_tree::CANDIDATE_DIGEST
         {
             return Err(invalid());
         }
@@ -1127,6 +1142,75 @@ mod tests {
             snapshot::esp_verify(separate_mount, &baseline, uid).unwrap();
             eprintln!(
                 "Recovered the exact official Clover replacement across two VFAT mounts; changed unrelated files, stale IDs, old receipts and missing evidence were refused."
+            );
+            // Fresh install under /efi, then explicitly park it through the
+            // other mount. No manufacturing of a successful mount identity.
+            let fixture_saved = mount.join("EFI/CLOVER-cross-mount-test");
+            fs::rename(mount.join("EFI/CLOVER"), &fixture_saved).unwrap();
+            let blank = snapshot::esp_backup(mount, &home, uid).unwrap();
+            let fresh = restore_missing_inner(
+                &efi,
+                &root,
+                uid,
+                candidate_id,
+                blank.file_name().unwrap().to_str().unwrap(),
+                current(),
+                true,
+                || Ok(()),
+            )
+            .unwrap();
+            let receipt_path = fresh.join(RESTORE_RECEIPT);
+            let original = fs::read(&receipt_path).unwrap();
+            let mut altered: RestoreReceipt = serde_json::from_slice(&original).unwrap();
+            let park = || park_restored_inner(&other_efi, &fresh, uid, now(), true, || Ok(()));
+            let stable_loader = fs::read(&other_loader).unwrap();
+            altered.stable.partition = "88888888-8888-4888-8888-888888888888".to_owned();
+            fs::write(&receipt_path, serde_json::to_vec(&altered).unwrap()).unwrap();
+            assert!(park().is_err());
+            fs::write(&receipt_path, &original).unwrap();
+            fs::write(&other_loader, b"foreign change after install").unwrap();
+            assert!(park().is_err());
+            fs::write(&other_loader, &stable_loader).unwrap();
+            let driver = active.join("drivers/UEFI/FSInject.efi");
+            let official = fs::read(&driver).unwrap();
+            fs::write(&driver, b"foreign driver plus matching receipt").unwrap();
+            let mut altered: RestoreReceipt = serde_json::from_slice(&original).unwrap();
+            altered.manifest =
+                snapshot::clover_digest(&snapshot::open_dir(&active).unwrap()).unwrap();
+            fs::write(&receipt_path, serde_json::to_vec(&altered).unwrap()).unwrap();
+            assert!(park().is_err());
+            assert_eq!(
+                fs::read(&driver).unwrap(),
+                b"foreign driver plus matching receipt"
+            );
+            fs::write(&receipt_path, original).unwrap();
+            fs::write(&driver, &official).unwrap();
+            let gate = std::cell::Cell::new(0);
+            assert!(
+                park_restored_inner(&other_efi, &fresh, uid, now(), true, || {
+                    gate.set(gate.get() + 1);
+                    if gate.get() == 1 {
+                        Ok(())
+                    } else {
+                        Err(invalid())
+                    }
+                })
+                .is_err()
+            );
+            assert_eq!(gate.get(), 2);
+            let parked = park().unwrap();
+            assert!(!active.exists());
+            assert_eq!(
+                fs::read(parked.join("drivers/UEFI/FSInject.efi")).unwrap(),
+                official
+            );
+            assert_eq!(fs::read(&other_loader).unwrap(), stable_loader);
+            assert!(park().is_err());
+            fs::remove_dir_all(parked).unwrap(); // disposable test only
+            snapshot::esp_verify(separate_mount, &blank, uid).unwrap();
+            fs::rename(fixture_saved, mount.join("EFI/CLOVER")).unwrap();
+            eprintln!(
+                "Parked the pinned fresh Clover install across two VFAT mounts; wrong GPT, foreign files, forged manifest, and a changed boot guard were refused."
             );
             return;
         }

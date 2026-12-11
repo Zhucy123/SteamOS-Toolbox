@@ -366,4 +366,4 @@ CI 额外在[官方 Arch Linux 容器](https://hub.docker.com/_/archlinux)中，
 
 在 Clover 设置页，「准备官方整套文件」「迁移菜单偏好」可以生成候选；页面只在发现可写且具备独立 SteamOS 启动证据的次要 EFI 时显示首次安装和撤回。先查看分区、候选与备份编号，再确认。
 
-已有按官方 ZIP 生成的手动菜单候选和最新的整分区文件备份时，`--action clover-vendor-install-new '/esp|clover-vendor-ID|esp-files-ID'` 可预览次要 EFI 上的整套首次安装。只有当前 SteamOS 从另一 GPT 分区启动、是启动顺序首项、没有 BootNext、且 Secure Boot 可证实已关闭时，才能显式应用。仅新建缺失的 EFI/CLOVER，不改启动顺序、备用引导器或固件变量。以 `--action clover-vendor-install-park '/esp|clover-vinstall-ID'` 预览原挂载上的撤回；目标树或其他文件有变动时拒绝，不删除移出的文件。不是主 EFI 重装或实机引导验证。
+已有按官方 ZIP 生成的手动菜单候选和最新的整分区文件备份时，`--action clover-vendor-install-new '/esp|clover-vendor-ID|esp-files-ID'` 可预览次要 EFI 上的整套首次安装。只有当前 SteamOS 从另一 GPT 分区启动、是启动顺序首项、没有 BootNext、且 Secure Boot 可证实已关闭时，才能显式应用。仅新建缺失的 EFI/CLOVER，不改启动顺序、备用引导器或固件变量。以 `--action clover-vendor-install-park '/esp|clover-vinstall-ID'` 预览撤回；重挂载或重启后也须核对 GPT 与 FAT 标识、原厂候选和其他 EFI 文件，并重新验证独立 SteamOS 启动。拒绝移动改动后的目录，不删除移出的文件。不是主 EFI 重装或实机引导验证。
