@@ -1874,3 +1874,23 @@ fn legacy_preferences_import_is_explicit_and_does_not_replace_new_settings() {
     );
     assert_eq!(fs::read(&old).unwrap(), original);
 }
+
+#[test]
+fn watt_tls_bundle_check_never_accepts_a_path_or_apply() {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for malformed in ["/tmp/test.pem".to_owned(), "A".repeat(64), "a".repeat(63)] {
+        let out = run(&["--check-watt-legacy-trust", &malformed]);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("certificate DER SHA-256"));
+    }
+    assert!(
+        !run(&["--check-watt-legacy-trust", &"a".repeat(64), "--apply"])
+            .status
+            .success()
+    );
+}

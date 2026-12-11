@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.84`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.85`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -107,7 +107,7 @@ Decky 本地管理仅支持已有、当前用户可维护的标准安装。安�
 
 `--inspect watt-legacy-anchor` 只读报告旧版固定的本地 PEM 与 SteamOS 系统锚点文件的**原始字节 SHA-256**。这不是证书 DER 指纹，也不能证明证书来源或当前信任状态。若你已经独立确认要撤下的确切旧文件，可预览 `steamos-toolbox-admin watt-legacy-anchor park FILE_SHA256`，再由管理员加 `--apply`。只会把固定锚点原样移到同一文件系统、信任来源目录以外的私有归档，不覆盖同名文件，不动 hosts 或其他证书，不会增加信任。
 
-归档**不等于立即取消系统信任**：旧安装留下的 p11-kit 副本、已经生成的 CA 包以及浏览器独立证书库可能仍然信任该证书，请用相应系统工具单独核验；[Arch 的信任库文档](https://man.archlinux.org/man/update-ca-trust.8)说明了来源目录和生成包的区别。工具箱不会自动重建信任包或重装该证书。
+归档**不等于立即取消系统信任**：旧安装留下的 p11-kit 副本、已经生成的 CA 包以及浏览器独立证书库可能仍然信任该证书，请用相应系统工具单独核验；[Arch 的信任库文档](https://man.archlinux.org/man/update-ca-trust.8)说明了来源目录和生成包的区别。可记录盘点同时输出的证书 DER SHA-256，用 `--check-watt-legacy-trust DER_SHA256` 只读核对 SteamOS 已生成的 TLS PEM 包。0 条匹配仅代表在该文件中未发现，不代表完全取消信任；文件缺失或格式无效会报告未知。工具箱不会自动重建信任包或重装该证书。
 
 ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不创建交换区、不改启动配置。暂停要求该设备完全未使用，且可用内存不少于 512 MiB 或总内存的 10%（取较高者）。权限不足会直接拒绝，避免在检查后等待授权而使判断过时。恢复仅接受本次会话由工具箱暂停的同一单元。系统或内存状态变化时不会自动重试。
 
@@ -279,8 +279,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.84
-archive=steamos-toolbox-0.2.0-beta.84-linux-x86_64.tar.gz
+version=0.2.0-beta.85
+archive=steamos-toolbox-0.2.0-beta.85-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```
