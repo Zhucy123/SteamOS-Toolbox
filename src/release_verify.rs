@@ -10,6 +10,7 @@ use std::{
 };
 
 pub mod managed;
+pub mod network;
 
 const MANIFEST_LIMIT: u64 = 512;
 const MAX_ARCHIVE: u64 = 128 * 1024 * 1024;
@@ -164,6 +165,28 @@ pub struct Verified {
     manifest_sha256: String,
 }
 
+fn verify_manifest_signature(
+    data: &[u8],
+    signature: &[u8],
+    public_key: &str,
+) -> io::Result<[u8; 32]> {
+    let key = hex::<32>(public_key).ok_or_else(|| {
+        invalid(
+            "Pass the independently trusted 32-byte Ed25519 public key as 64 lowercase hex digits.",
+        )
+    })?;
+    if signature.len() != 64
+        || UnparsedPublicKey::new(&ED25519, key)
+            .verify(data, signature)
+            .is_err()
+    {
+        return Err(invalid(
+            "Release signature does not match the supplied public key.",
+        ));
+    }
+    Ok(key)
+}
+
 fn verify_inner(
     archive: &Path,
     manifest: &Path,
@@ -171,22 +194,9 @@ fn verify_inner(
     public_key: &str,
     mut snapshot: Option<&mut File>,
 ) -> io::Result<Verified> {
-    let key = hex::<32>(public_key).ok_or_else(|| {
-        invalid(
-            "Pass the independently trusted 32-byte Ed25519 public key as 64 lowercase hex digits.",
-        )
-    })?;
     let data = small(manifest, MANIFEST_LIMIT)?;
     let signature = small(sig, 64)?;
-    if signature.len() != 64
-        || UnparsedPublicKey::new(&ED25519, key)
-            .verify(&data, &signature)
-            .is_err()
-    {
-        return Err(invalid(
-            "Release signature does not match the supplied public key.",
-        ));
-    }
+    let key = verify_manifest_signature(&data, &signature, public_key)?;
     let parsed = parse(&data)?;
     if archive.file_name().and_then(|name| name.to_str()) != Some(parsed.name) {
         return Err(invalid("Archive name does not match the signed manifest."));
