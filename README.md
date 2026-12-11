@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.93`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.94`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -236,7 +236,9 @@ cargo build --locked --release
 
 迁移旧版前，可运行 `./steamos-toolbox --inspect decky-retirement`，仅核对 [官方 CLI 安装器](https://github.com/SteamDeckHomebrew/decky-installer/blob/main/cli/install_release.sh) 生成的稳定版或预发行版系统服务。检测已加载单元、无覆盖配置、已生效的内容、启用状态和进程；只能确认已停止且已禁用的标准服务是否适合规划退役。它不停止、不禁用、不卸载，也不运行钩子；不确认加载器二进制是否可信。需要同时用 `--inspect decky-services` 检查用户服务。系统总线不可用、服务已定制或状态不全时，不能把结果当作可迁移。
 
-若识别到旧服务仍在运行，可先预览 `./steamos-toolbox-admin decky-legacy quiesce 账户名`，然后由管理员显式加 `--apply`。只停止匹配官方安装模板、没有覆盖和关联服务、且 cgroup 内只有加载器主进程的实例。遇到正在运行的插件子进程或无法确认状态时拒绝操作。停止前将原服务文件和状态保存在 root 私有目录 `/etc/systemd/system/.steamos-toolbox-decky-quiesced`，不会覆盖旧备份。此操作不禁用开机启动、不重启或重载 systemd、不调用旧加载器；旧服务仍启用时，下一次开机仍可能启动。完成迁移前仍须由管理员另行禁用，再按下文归档。
+若识别到旧服务仍在运行，可先预览 `./steamos-toolbox-admin decky-legacy quiesce 账户名`，然后由管理员显式加 `--apply`。只停止匹配官方安装模板、没有覆盖和关联服务、且 cgroup 内只有加载器主进程的实例。遇到正在运行的插件子进程或无法确认状态时拒绝操作。停止前将原服务文件和状态保存在 root 私有目录 `/etc/systemd/system/.steamos-toolbox-decky-quiesced`，不会覆盖旧备份。此操作不禁用开机启动、不重启或重载 systemd、不调用旧加载器；旧服务仍启用时，下一次开机仍可能启动。完成迁移前仍须禁用开机启动，再按下文归档。
+
+如果该服务已停止且只有标准开机链接，可先预览 `./steamos-toolbox-admin decky-legacy retire-boot-link 账户名`，再由管理员明确加 `--apply`。它只移动 multi-user.target 下的该服务链接，归档到 root 私有的 `/etc/systemd/system/.steamos-toolbox-decky-boot-link`，同时保留原服务配置和启用记录。不接管其它链接、别名或配置；不启动、重载或改动用户服务。检查的是磁盘上的开机状态，运行中的 systemd 可能仍显示旧缓存。合适时重启，再确认禁用并归档旧单元。工具箱不会自动恢复旧 root 服务的开机启用。
 
 如果旧系统单元已由管理员停止并禁用，先预览 `./steamos-toolbox-admin decky-legacy park 账户名`，然后用已核验的管理员程序加 `--apply`。只接受自动核验通过的旧式单元，不接管仍运行、有覆盖配置或改过内容的服务。工具箱把原配置字节移到 `/etc/systemd/system/.steamos-toolbox-decky-retired/plugin_loader.service`，不同版本不覆盖，且不会读入这个配置来运行旧加载器。不会修改启用链接、用户单元、加载器、插件或设置，也不会重载或重启系统。请在合适的时候重启，确认旧系统单元已经消失再继续。归档保留用于人工恢复；工具箱不重新注册旧 root 单元。
 
@@ -308,8 +310,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.93
-archive=steamos-toolbox-0.2.0-beta.93-linux-x86_64.tar.gz
+version=0.2.0-beta.94
+archive=steamos-toolbox-0.2.0-beta.94-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```

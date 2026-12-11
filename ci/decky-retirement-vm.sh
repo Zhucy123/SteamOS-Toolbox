@@ -16,7 +16,7 @@ if ldd "$root/usr/bin/busybox" 2>/dev/null | grep -q '=>'; then
   exit 1
 fi
 ln -s usr/bin "$root/bin"
-for util in sh mount umount mkdir chmod stat awk grep cat cmp rm ln poweroff sleep; do
+for util in sh mount umount mkdir chmod stat awk grep cat cmp rm ln poweroff sleep ls; do
   ln -s busybox "$root/usr/bin/$util"
 done
 copy_binary() {
@@ -155,8 +155,37 @@ grep -Fx 'ActiveState=active' "$before/before.state"
 grep -Fx 'UnitFileState=enabled' "$before/before.state"
 test "$(stat -c '%u:%g:%a' "$before")" = 0:0:700
 echo TOOLBOX_DECKY_QUIESCE_TEST_PASSED
-# The fixture alone then manually disables the unit, as the application does not.
-systemctl disable "$unit"
+# Refuse an unexpected second enablement entry, then archive precisely the supported link.
+wants="/etc/systemd/system/multi-user.target.wants/$unit"
+other=/etc/systemd/system/fixture-extra.target.requires
+boot_backup=/etc/systemd/system/.steamos-toolbox-decky-boot-link
+steamos-toolbox-admin decky-legacy retire-boot-link fixture
+test -L "$wants"
+test ! -e "$boot_backup"
+mkdir -m755 "$other"
+ln -s "$path" "$other/$unit"
+if steamos-toolbox-admin decky-legacy retire-boot-link fixture --apply; then exit 1; fi
+test -L "$wants"
+test -L "$other/$unit"
+test ! -e "$boot_backup"
+rm -r "$other"
+if ! steamos-toolbox-admin decky-legacy retire-boot-link fixture --apply; then
+  systemctl show -p UnitPath --value || :
+  systemctl show "$unit" -p WantedBy -p UnitFileState -p ActiveState || :
+  systemctl --root=/ is-enabled "$unit" || :
+  ls -l "$wants" || :
+  exit 1
+fi
+test ! -L "$wants"
+test -L "$boot_backup/enabled.link"
+cmp "$boot_backup/$unit" /original.service.fixture
+cmp "$path" /original.service.fixture
+test "$(stat -c '%u:%g:%a' "$boot_backup")" = 0:0:700
+test "$(systemctl --root=/ is-enabled "$unit")" = disabled
+test "$(systemctl show "$unit" -p ActiveState --value)" = inactive
+echo TOOLBOX_DECKY_BOOT_LINK_TEST_PASSED
+# Only the guest test asks systemd to refresh, to verify the next step.
+systemctl daemon-reload
 cat /original.loader.fixture > "$loader"
 chmod 644 "$loader"
 steamos-toolbox-admin decky-legacy park fixture
@@ -195,4 +224,5 @@ timeout 120 qemu-system-x86_64 -machine q35 -accel tcg,thread=single -m 768 -smp
 tail -100 "$log"
 grep -Fxq 'TOOLBOX_DECKY_SYSTEMD_TEST_PASSED' <(tr -d '\r' <"$log")
 grep -Fxq 'TOOLBOX_DECKY_QUIESCE_TEST_PASSED' <(tr -d '\r' <"$log")
+grep -Fxq 'TOOLBOX_DECKY_BOOT_LINK_TEST_PASSED' <(tr -d '\r' <"$log")
 if grep -q 'TOOLBOX_DECKY_SYSTEMD_TEST_FAILED' "$log"; then exit 1; fi

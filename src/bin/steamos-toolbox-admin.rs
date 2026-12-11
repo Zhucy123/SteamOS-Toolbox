@@ -7,7 +7,7 @@ use steamdeck_toolbox::{
 
 fn usage() {
     println!(
-        "SteamOS Toolbox administrator helper\n\nsteamos-toolbox-admin zram set|bootstrap conservative|balanced [--apply|--print-config]\nsteamos-toolbox-admin zram rollback|restore [--apply]\nsteamos-toolbox-admin swap prepare|prepare-btrfs 1g|2g|16g [--apply]\nsteamos-toolbox-admin swap arm|rollback [--apply]\nsteamos-toolbox-admin hosts clean|rollback [--apply]\nsteamos-toolbox-admin decky-legacy park|quiesce ACCOUNT [--apply]\nsteamos-toolbox-admin watt-legacy-anchor park FILE_SHA256 [--apply]\nsteamos-toolbox-admin memory reset-next-boot [--apply]\nsteamos-toolbox-admin cryo-memory stage|rollback [--apply|--print-config]\nsteamos-toolbox-admin clover-order first MOUNT [--apply]\nsteamos-toolbox-admin clover-order rollback [--apply]\n\nWithout --apply, no changes are made. Only --apply requires an administrator."
+        "SteamOS Toolbox administrator helper\n\nsteamos-toolbox-admin zram set|bootstrap conservative|balanced [--apply|--print-config]\nsteamos-toolbox-admin zram rollback|restore [--apply]\nsteamos-toolbox-admin swap prepare|prepare-btrfs 1g|2g|16g [--apply]\nsteamos-toolbox-admin swap arm|rollback [--apply]\nsteamos-toolbox-admin hosts clean|rollback [--apply]\nsteamos-toolbox-admin decky-legacy park|quiesce|retire-boot-link ACCOUNT [--apply]\nsteamos-toolbox-admin watt-legacy-anchor park FILE_SHA256 [--apply]\nsteamos-toolbox-admin memory reset-next-boot [--apply]\nsteamos-toolbox-admin cryo-memory stage|rollback [--apply|--print-config]\nsteamos-toolbox-admin clover-order first MOUNT [--apply]\nsteamos-toolbox-admin clover-order rollback [--apply]\n\nWithout --apply, no changes are made. Only --apply requires an administrator."
     );
 }
 
@@ -55,6 +55,32 @@ fn main() -> ExitCode {
         let apply = arguments.last().is_some_and(|s| s == "--apply");
         if apply {
             arguments.pop();
+        }
+        if arguments.get(1).is_some_and(|s| s == "retire-boot-link") {
+            let op = match decky_retirement::boot_link::BootLinkOperation::parse(&arguments[1..]) {
+                Ok(op) => op,
+                Err(error) => {
+                    eprintln!("{error}");
+                    return ExitCode::from(2);
+                }
+            };
+            if !apply {
+                println!("Plan: {}\nNo changes made.", op.describe());
+                return ExitCode::SUCCESS;
+            }
+            return match op.apply() {
+                Ok(path) => {
+                    println!(
+                        "Legacy Decky boot link archived; disabled on disk. Backup: {}. No service reload or restart requested.",
+                        path.display()
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            };
         }
         if arguments.get(1).is_some_and(|s| s == "quiesce") {
             let op = match decky_retirement::quiesce::QuiesceOperation::parse(&arguments[1..]) {

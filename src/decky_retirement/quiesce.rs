@@ -16,8 +16,8 @@ use std::{
 
 const SNAPSHOT: &str = ".steamos-toolbox-decky-quiesced";
 const CGROUP: &str = "/system.slice/plugin_loader.service";
-const CGROUP_ROOT: &str = "/sys/fs/cgroup";
-const EXTRA: &str = "--property=Names,ControlGroup,Job,KillMode,RequiredBy,RequisiteOf,BoundBy,ConsistsOf,PropagatesStopTo,TriggeredBy,OnFailure,OnSuccess,UpheldBy";
+pub(super) const CGROUP_ROOT: &str = "/sys/fs/cgroup";
+pub(super) const EXTRA: &str = "--property=Names,ControlGroup,Job,KillMode,RequiredBy,RequisiteOf,BoundBy,ConsistsOf,PropagatesStopTo,TriggeredBy,OnFailure,OnSuccess,UpheldBy";
 const EMPTY: &[&str] = &[
     "RequiredBy",
     "RequisiteOf",
@@ -102,7 +102,7 @@ impl QuiesceOperation {
     }
 }
 
-fn observed_state(out: &str) -> io::Result<(Option<u32>, &str)> {
+pub(super) fn observed_state(out: &str) -> io::Result<(Option<u32>, &str)> {
     let bad = || {
         io::Error::other(
             "Unsafe systemd state: custom dependencies, queued work, or unexpected processes.",
@@ -147,7 +147,7 @@ fn observed_state(out: &str) -> io::Result<(Option<u32>, &str)> {
 
 /// Scope a stop to the main process. The exact old unit uses KillMode=process;
 /// do not leave running plugins behind or broaden it to kill other processes.
-fn group_matches(root: &Path, pid: Option<u32>) -> io::Result<()> {
+pub(super) fn group_matches(root: &Path, pid: Option<u32>) -> io::Result<()> {
     let bad = || io::Error::other("Legacy service cgroup cannot be verified as isolated.");
     let root = trusted_dir(root, 0, 0o022)?;
     let mut fs = std::mem::MaybeUninit::<libc::statfs>::uninit();
@@ -191,7 +191,7 @@ fn group_matches(root: &Path, pid: Option<u32>) -> io::Result<()> {
     Ok(())
 }
 
-fn backup_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn backup_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
