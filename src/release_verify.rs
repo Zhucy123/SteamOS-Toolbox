@@ -9,6 +9,8 @@ use std::{
     path::Path,
 };
 
+pub mod managed;
+
 const MANIFEST_LIMIT: u64 = 512;
 const MAX_ARCHIVE: u64 = 128 * 1024 * 1024;
 const DOMAIN: &str = "SteamOS Toolbox release manifest v1";
@@ -159,6 +161,7 @@ fn small(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
 pub struct Verified {
     pub version: String,
     pub key_sha256: String,
+    manifest_sha256: String,
 }
 
 fn verify_inner(
@@ -212,6 +215,7 @@ fn verify_inner(
     Ok(Verified {
         version: parsed.version.to_owned(),
         key_sha256: format!("{:x}", Sha256::digest(key)),
+        manifest_sha256: format!("{:x}", Sha256::digest(data)),
     })
 }
 
@@ -523,10 +527,14 @@ fn select_inner(
 }
 
 fn extract_binaries(snapshot: impl Read, version: &str, output: &Path) -> io::Result<()> {
-    inspect_archive(snapshot, version, Some(output))
+    inspect_archive(snapshot, version, Some((output, false)))
 }
 
-fn inspect_archive(snapshot: impl Read, version: &str, output: Option<&Path>) -> io::Result<()> {
+fn inspect_archive(
+    snapshot: impl Read,
+    version: &str,
+    output: Option<(&Path, bool)>,
+) -> io::Result<()> {
     use std::collections::HashSet;
     const BAD: &str = "Signed archive is not in the supported Toolbox release layout.";
     const MAX_PAYLOAD: u64 = 96 * 1024 * 1024;
@@ -571,7 +579,9 @@ fn inspect_archive(snapshot: impl Read, version: &str, output: Option<&Path>) ->
                 if &header[..7] != b"\x7fELF\x02\x01\x01" || header[18..20] != [0x3e, 0] {
                     return Err(invalid(BAD));
                 }
-                let copied = if let Some(output) = output {
+                let copied = if let Some((output, desktop_only)) = output
+                    && (!desktop_only || name == DESKTOP)
+                {
                     let mut file = OpenOptions::new()
                         .write(true)
                         .create_new(true)
@@ -613,7 +623,7 @@ fn inspect_archive(snapshot: impl Read, version: &str, output: Option<&Path>) ->
     {
         return Err(invalid(BAD));
     }
-    if output.is_none() {
+    if output.is_none_or(|(_, desktop_only)| desktop_only) {
         // Sign only a complete single gzip stream and reject bytes hidden
         // past the tar terminator. Tar already consumed the first zero block.
         let mut trailer = archive.into_inner();

@@ -233,3 +233,34 @@ echo 'Offline signed upgrade preview and apply passed; older, equal, stable-to-b
 cmp "$selection" "$staged/steamos-toolbox"
 [[ $(find "$work/selection" -mindepth 1 -maxdepth 1 | wc -l) == 1 && $(stat -c %a "$selection") == 500 ]]
 echo 'Verified desktop selection and exact rollback succeeded; mismatched current release refused; no administrator executable selected.'
+
+managed="$work/managed"
+mkdir -m 700 "$managed"
+manage() {
+  local operation="$1"
+  shift
+  local -a bundle=()
+  if [[ "$operation" == init || "$operation" == upgrade ]]; then
+    bundle=("$1" "$2" "$3")
+    shift 3
+  fi
+  "$binary" --managed-release "$operation" "${bundle[@]}" --public-key "$key" --to "$managed" "$@"
+}
+manage init "${current[@]}" | grep -F 'Verified (not activated)'
+[[ -z $(ls -A "$managed") ]]
+manage init "${current[@]}" --apply
+manage status | grep -F "Active managed release $version. Previous: none."
+manage upgrade "${newer[@]}" --apply
+manage status | grep -F "Active managed release $next_version. Previous: $version."
+if manage upgrade "${beta_release[@]}" --apply; then
+  echo 'Managed release accepted stable to beta' >&2
+  exit 1
+fi
+manage rollback --apply
+manage status | grep -F "Active managed release $version. Previous: none."
+for entry in "$managed"/release-*; do
+  [[ ! -e "$entry/steamos-toolbox-admin" ]]
+done
+hash=$(sha256sum "$work/manifest")
+cmp "$staged/steamos-toolbox" "$managed/release-${hash%% *}/steamos-toolbox"
+echo 'Managed release kept the authenticated baseline with the desktop and atomically restored the prior receipt; no administrator executable was installed.'
