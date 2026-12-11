@@ -121,4 +121,54 @@ config "$uuid" /@steamos-toolbox-swap > /etc/fstab
 swap_state | cmp "$fixture/live-swaps-before" -
 printf 'shared Btrfs: isolated subvolume preparation, exact boot mount check, arm and rollback passed; unrelated data and live swap unchanged.\n'
 
+# Retest the same actual swap file using only the managed boot mount record.
+mountunit="/etc/systemd/system/$(systemd-escape --path --suffix=mount "$target")"
+subvolid=$(btrfs inspect-internal rootid "$target")
+[[ "$subvolid" =~ ^[0-9]+$ ]]
+if "$tool" swap register-btrfs-mount "$uuid" --apply; then exit 1; fi
+printf '# retain unrelated site fstab bytes\n' > /etc/fstab
+fstab_before=$(sha256sum /etc/fstab)
+"$tool" swap register-btrfs-mount "$uuid" | grep -F 'No changes made'
+[[ ! -e "$mountunit" ]]
+if "$tool" swap register-btrfs-mount 00000000-0000-0000-0000-000000000000 --apply; then exit 1; fi
+printf 'foreign unit\n' > "$mountunit"
+if "$tool" swap register-btrfs-mount "$uuid" --apply; then exit 1; fi
+[[ $(cat "$mountunit") == 'foreign unit' ]]
+rm "$mountunit"
+"$tool" swap register-btrfs-mount "$uuid" --apply
+grep -Fx "What=/dev/disk/by-uuid/$uuid" "$mountunit"
+grep -Fx "Where=$target" "$mountunit"
+grep -Fx "Options=subvolid=$subvolid,nodev,nosuid,noexec" "$mountunit"
+managed_hash=$(sha256sum "$mountunit")
+"$tool" swap register-btrfs-mount "$uuid" --apply
+[[ $(sha256sum "$mountunit") == "$managed_hash" ]]
+[[ ! -e "/etc/systemd/system/local-fs.target.wants/${mountunit##*/}" && ! -L "$wants" ]]
+# Demonstrate that the exact numeric selector mounts the same swap file.
+umount "$target"
+mount -t btrfs -o "subvolid=$subvolid,nodev,nosuid,noexec" "$device" "$target"
+[[ $(btrfs inspect-internal rootid "$target") == "$subvolid" && -f "$swap" ]]
+cp "$mountunit" "$fixture/expected-mount"
+mkdir "$mountunit.d"
+if "$tool" swap arm --apply; then exit 1; fi
+rmdir "$mountunit.d"
+sed -i "s/subvolid=$subvolid,/subvolid=$((subvolid + 1)),/" "$mountunit"
+if "$tool" swap arm --apply; then exit 1; fi
+if "$tool" swap rollback-btrfs-mount "$uuid" --apply; then exit 1; fi
+# A rollback must reject arbitrary changes to recognized unit bytes.
+printf '# foreign edit\n' >> "$mountunit"
+if "$tool" swap rollback-btrfs-mount "$uuid" --apply; then exit 1; fi
+cp "$fixture/expected-mount" "$mountunit"
+"$tool" swap arm --apply
+[[ -L "$wants" ]]
+if "$tool" swap rollback-btrfs-mount "$uuid" --apply; then exit 1; fi
+"$tool" swap rollback --apply
+"$tool" swap rollback-btrfs-mount "$uuid" --apply
+[[ ! -e "$mountunit" && ! -L "$wants" && -f "$swap" ]]
+findmnt -nr --mountpoint "$target" > /dev/null
+if "$tool" swap arm --apply; then exit 1; fi
+[[ $(sha256sum /etc/fstab) == "$fstab_before" ]]
+[[ $(sha256sum -- "$top/@home/foreign") == "$other_hash" ]]
+swap_state | cmp "$fixture/live-swaps-before" -
+echo 'Shared Btrfs managed mount: numeric subvolume binding, competing routes rejected, staged boot and rollback verified; fstab, current mount and live swap unchanged.'
+
 FIXTURE

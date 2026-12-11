@@ -8,7 +8,7 @@ use std::{
 };
 
 pub(crate) const SUBVOL: &str = "/@steamos-toolbox-swap";
-const TARGET: &str = "/var/lib/steamos_toolbox";
+pub(crate) const TARGET: &str = "/var/lib/steamos_toolbox";
 
 fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     let mut matches = text
@@ -57,7 +57,7 @@ pub(crate) fn verify_shape(fd: &fs::File, rootid: &str, show: &str) -> io::Resul
     Ok(())
 }
 
-fn exact_fstab(text: &str, uuid: &str) -> bool {
+pub(crate) fn exact_fstab(text: &str, uuid: &str) -> bool {
     let mut target = text.lines().filter_map(|line| {
         let fields: Vec<_> = line.split('#').next()?.split_ascii_whitespace().collect();
         (fields.get(1) == Some(&TARGET)).then_some(fields)
@@ -87,19 +87,8 @@ fn exact_fstab(text: &str, uuid: &str) -> bool {
     selected == 1
 }
 
-pub(crate) fn verify(
-    fd: &fs::File,
-    rootid: &str,
-    show: &str,
-    filesystem_show: &str,
-) -> io::Result<()> {
-    let bad = || {
-        io::Error::other(
-            "Expected a non-snapshot, top-level Btrfs swap subvolume and a unique matching persistent fstab mount.",
-        )
-    };
-    verify_shape(fd, rootid, show)?;
-    let uuid = filesystem_uuid(filesystem_show).ok_or_else(bad)?;
+pub(crate) fn read_fstab() -> io::Result<String> {
+    let bad = || io::Error::other("Could not verify the existing fstab.");
     let dir = fs::symlink_metadata("/etc")?;
     if !dir.is_dir()
         || dir.uid() != 0
@@ -108,20 +97,25 @@ pub(crate) fn verify(
     {
         return Err(bad());
     }
-    let file = fs::OpenOptions::new()
+    let file = match fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open("/etc/fstab")?;
+        .open("/etc/fstab")
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => return Err(e),
+    };
     let m = file.metadata()?;
     if !m.is_file() || m.uid() != 0 || m.mode() & 0o022 != 0 || m.len() > 1_048_576 {
         return Err(bad());
     }
     let mut text = String::new();
     file.take(1_048_577).read_to_string(&mut text)?;
-    if text.len() as u64 != m.len() || !exact_fstab(&text, uuid) {
+    if text.len() as u64 != m.len() {
         return Err(bad());
     }
-    Ok(())
+    Ok(text)
 }
 
 #[cfg(test)]

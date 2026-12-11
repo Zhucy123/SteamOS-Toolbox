@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.97`，用于集中验证，不是正式发布。只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.98`，用于集中验证，不是正式发布。只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -119,7 +119,7 @@ ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不
 
 已由管理员明确挂载单设备 Btrfs 顶层（ID 5）到固定路径 `/var/lib/steamos_toolbox_btrfs_top` 时，可用 `steamos-toolbox-admin swap init-btrfs-subvolume BTRFS_UUID` 预览。加 `--apply` 后仅建立私有空子卷并输出供复核的挂载条目，不修改 fstab、挂载或激活 Swap。没有覆盖同名目录或子卷的模式。
 
-共享 Btrfs 卷可单独使用已存在的顶层 `/@steamos-toolbox-swap` 子卷。管理员需预先通过唯一的 UUID 与 `subvol=/@steamos-toolbox-swap` 记录持久挂载到 `/var/lib/steamos_toolbox`，设为 root 所有且权限 0700，再显式使用 `swap prepare-btrfs-subvolume 1g`。程序拒绝快照、接收子卷、挂错路径、多设备和重叠配置；准备阶段不创建或删除子卷，不修改 fstab，不启动当前 Swap。之后单独核验并登记下次启动，也可撤销登记。不要把独立 Swap 子卷纳入快照。
+共享 Btrfs 卷可单独使用已存在的顶层 `/@steamos-toolbox-swap` 子卷。管理员首次把该子卷挂到 `/var/lib/steamos_toolbox`（root、0700）后，可预览并显式运行 `swap register-btrfs-mount BTRFS_UUID --apply`，写入绑定文件系统 UUID 与子卷数字 ID 的固定 systemd 挂载单元，不独立启用、不修改 fstab；也可以继续使用唯一且匹配的 fstab 条目。然后使用 `swap prepare-btrfs-subvolume 1g` 和单独的开机登记。撤销时先用 `swap rollback --apply` 撤销下次启动 Swap，再用 `swap rollback-btrfs-mount BTRFS_UUID --apply` 在同一子卷仍明确挂载时仅移除未修改的挂载单元，不卸载当前挂载或删除文件。程序拒绝快照、接收子卷、挂错路径、多设备和重叠配置；准备阶段不创建或删除子卷，不修改 fstab，不启动当前 Swap。之后单独核验并登记下次启动，也可撤销登记。不要把独立 Swap 子卷纳入快照。
 
 
 ### 桌面入口与旧版迁移
@@ -340,8 +340,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.97
-archive=steamos-toolbox-0.2.0-beta.97-linux-x86_64.tar.gz
+version=0.2.0-beta.98
+archive=steamos-toolbox-0.2.0-beta.98-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```

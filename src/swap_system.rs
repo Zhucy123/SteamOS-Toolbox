@@ -13,6 +13,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+mod mount_unit;
+
 const DATA: &str = "var/lib/steamos_toolbox";
 const SYS: &str = "etc/systemd/system";
 const UNIT: &str = "var-lib-steamos_toolbox-ready-swapfile.swap";
@@ -45,6 +47,8 @@ pub enum Operation {
     PrepareBtrfs(u64),
     PrepareBtrfsSubvolume(u64),
     InitBtrfsSubvolume([u8; 36]),
+    RegisterBtrfsMount([u8; 36]),
+    RollbackBtrfsMount([u8; 36]),
     Arm,
     Rollback,
 }
@@ -68,7 +72,12 @@ impl Operation {
                     Self::PrepareBtrfsSubvolume(size)
                 })
             }
-            [op, uuid] if op == "init-btrfs-subvolume" => {
+            [op, uuid]
+                if matches!(
+                    op.as_str(),
+                    "init-btrfs-subvolume" | "register-btrfs-mount" | "rollback-btrfs-mount"
+                ) =>
+            {
                 if !swap_btrfs_subvolume::valid_uuid(uuid) {
                     return Err("Use the exact UUID of the deliberately mounted Btrfs filesystem.");
                 }
@@ -77,12 +86,16 @@ impl Operation {
                     .as_bytes()
                     .try_into()
                     .map_err(|_| "Invalid filesystem UUID.")?;
-                Ok(Self::InitBtrfsSubvolume(bytes))
+                Ok(match op.as_str() {
+                    "init-btrfs-subvolume" => Self::InitBtrfsSubvolume(bytes),
+                    "register-btrfs-mount" => Self::RegisterBtrfsMount(bytes),
+                    _ => Self::RollbackBtrfsMount(bytes),
+                })
             }
             [op] if op == "arm" => Ok(Self::Arm),
             [op] if op == "rollback" => Ok(Self::Rollback),
             _ => Err(
-                "Use prepare, prepare-btrfs or prepare-btrfs-subvolume with 1g|2g|16g, init-btrfs-subvolume UUID, arm, or rollback. No custom paths are accepted.",
+                "Use prepare, prepare-btrfs or prepare-btrfs-subvolume with 1g|2g|16g, init-btrfs-subvolume UUID, register-btrfs-mount UUID, rollback-btrfs-mount UUID, arm, or rollback. No custom paths are accepted.",
             ),
         }
     }
@@ -90,8 +103,10 @@ impl Operation {
         match self {
             Self::Prepare(n) => format!("Prepare a private, fully allocated {} GiB swap file in /{DATA}/ready, only on writable ext4 with sufficient reserved free space. No swap is activated and no system unit is registered.", n / GIB),
             Self::PrepareBtrfs(n) => format!("Prepare a {} GiB swap file only on an empty, dedicated, single-device Btrfs volume mounted at /{DATA}. Requires btrfs-progs 6.1 or later and leaves existing mounts, profiles, and active swap unchanged.", n / GIB),
-            Self::PrepareBtrfsSubvolume(n) => format!("Prepare {} GiB in the pre-mounted empty /@steamos-toolbox-swap subvolume at /{DATA}. Requires a matching persistent fstab entry. No mounts, swap activation, or fstab changes.", n / GIB),
+            Self::PrepareBtrfsSubvolume(n) => format!("Prepare {} GiB in the pre-mounted empty /@steamos-toolbox-swap subvolume at /{DATA}. Requires a matching persistent fstab entry or exact Toolbox mount unit. No mounts, swap activation, or fstab changes.", n / GIB),
             Self::InitBtrfsSubvolume(uuid) => format!("Create an isolated empty swap subvolume on UUID {} only at the fixed top-level mount {}; output a mount entry for administrator review. Does not mount, edit fstab, create a swap file or enable swap.", String::from_utf8_lossy(&uuid), swap_btrfs_subvolume::TOP),
+            Self::RegisterBtrfsMount(uuid) => format!("Stage an exact mount unit for the currently mounted, verified private Btrfs swap subvolume on UUID {}. It will be pulled in by the next-boot swap registration only; no fstab edit, mount, daemon reload or swap activation now.", String::from_utf8_lossy(&uuid)),
+            Self::RollbackBtrfsMount(uuid) => format!("Remove only the exact Toolbox mount unit for UUID {} after rolling back the swap registration. No fstab edit, unmount, daemon reload or swap deactivation.", String::from_utf8_lossy(&uuid)),
             Self::Arm => format!("Register the prepared and verified swap file as {UNIT} for a future boot. No daemon reload, swapon, fstab edit, or reboot."),
             Self::Rollback => "Remove only the exact Toolbox boot registration. Keep the swap file and existing services; running swap is not stopped and no reboot is requested.".into(),
         }
@@ -142,6 +157,8 @@ impl Operation {
                 prepare(&directory, uid, size, &find_mkswap()?, Some(&btrfs))
             }
             Self::InitBtrfsSubvolume(uuid) => init_btrfs_subvolume(&uuid),
+            Self::RegisterBtrfsMount(uuid) => mount_unit::register_mounted(&uuid),
+            Self::RollbackBtrfsMount(uuid) => mount_unit::rollback(&uuid),
             Self::Arm => {
                 let directory = data(root, uid, false)?;
                 let locked = lock(&directory)?;
@@ -166,8 +183,13 @@ impl Operation {
                         ));
                     }
                 };
-                guard_others(root, uid)?;
-                register(root, uid, layout)
+                register_with(root, uid, layout, || {
+                    if layout == Layout::Btrfs {
+                        let btrfs = find_btrfs()?;
+                        require_btrfs(&locked, &directory, None, &btrfs, None)?;
+                    }
+                    guard_others(root, uid)
+                })
             }
             Self::Rollback => rollback(root, uid),
         }
@@ -440,7 +462,9 @@ fn require_btrfs(
     }
     if subvolume {
         let show = btrfs_output(tool, &["subvolume", "show"], directory)?;
-        swap_btrfs_subvolume::verify(dir, &rootid, &show, &filesystem)?;
+        swap_btrfs_subvolume::verify_shape(dir, &rootid, &show)?;
+        let uuid = swap_btrfs_subvolume::filesystem_uuid(&filesystem).ok_or_else(invalid)?;
+        mount_unit::verify_persistence(uuid, &rootid)?;
     } else if rootid.trim() != "5" {
         return Err(invalid());
     }
@@ -706,9 +730,20 @@ fn guard_others(root: &Path, uid: u32) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 fn register(root: &Path, uid: u32, layout: Layout) -> io::Result<()> {
+    register_with(root, uid, layout, || Ok(()))
+}
+
+fn register_with(
+    root: &Path,
+    uid: u32,
+    layout: Layout,
+    verify: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let sys = root.join(SYS);
     let _lock = lock_system(&sys, uid)?;
+    verify()?;
     let wants = sys.join("swap.target.wants");
     ensure_dir(&wants, uid, 0o755, 0o022)?;
     let link = wants.join(UNIT);
