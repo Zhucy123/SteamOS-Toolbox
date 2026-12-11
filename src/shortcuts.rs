@@ -241,6 +241,36 @@ pub fn create_toolbox_shortcut(clover: bool) -> io::Result<PathBuf> {
     write_entry(&home, &desktop, name, &entry)
 }
 
+pub fn managed_shortcut(store: &Path, key: &str, apply: bool) -> io::Result<PathBuf> {
+    const NAME: &str = "org.steamos_toolbox.ManagedToolbox.desktop";
+    let (home, desktop) = user_desktop()?;
+    let program = env::current_exe()?;
+    canonical_program(&program)?;
+    if program.starts_with(store) {
+        return Err(io::Error::other(
+            "Create this shortcut from a separate, stable Toolbox bootstrap outside the release store.",
+        ));
+    }
+    let program = safe_exec_path(&program)?;
+    let path = safe_exec_path(store)?;
+    crate::release_verify::managed::status(store, key)?;
+    if !apply {
+        return Ok(desktop.join(NAME));
+    }
+    let entry = format!(
+        concat!(
+            "[Desktop Entry]\nType=Application\n",
+            "Name=SteamOS Toolbox (managed)\nName[zh_CN]=SteamOS 工具箱（托管版）\n",
+            "Exec=\"{program}\" --managed-release launch --public-key {key} --to \"{path}\"\n",
+            "Icon=input-gamepad-symbolic\nTerminal=false\n"
+        ),
+        program = program,
+        key = key,
+        path = path,
+    );
+    write_entry(&home, &desktop, NAME, &entry)
+}
+
 fn canonical_program(program: &Path) -> io::Result<()> {
     let expected = fs::metadata("/proc/self/exe")?;
     let actual = fs::symlink_metadata(program)?;

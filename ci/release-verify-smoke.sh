@@ -273,6 +273,12 @@ done
 hash=$(sha256sum "$work/manifest")
 cmp "$staged/steamos-toolbox" "$managed/release-${hash%% *}/steamos-toolbox"
 echo 'Managed release kept the authenticated baseline with the desktop and atomically restored the prior receipt; no administrator executable was installed.'
+manage launch --version | grep -Fx "SteamOS Toolbox $version"
+if manage launch --apply; then
+  echo 'Managed launch accepted an unsupported flag' >&2
+  exit 1
+fi
+echo 'Managed launcher ran the authenticated packaged ELF through its verified descriptor.'
 
 # Use a single managed startup config across A -> B -> C and rollback.
 cache="$work/managed-cache"

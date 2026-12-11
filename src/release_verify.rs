@@ -395,12 +395,12 @@ fn pin_path(dir: &File) -> std::path::PathBuf {
     format!("/proc/self/fd/{}", dir.as_raw_fd()).into()
 }
 
-fn check_selection(current_binary: &Path, selected: &Path) -> io::Result<()> {
+fn open_selected(current_binary: &Path, selected: &Path) -> io::Result<File> {
     use std::os::unix::fs::MetadataExt;
     let uid = unsafe { libc::geteuid() };
-    let dig = |path: &Path| -> io::Result<[u8; 32]> {
+    let fingerprint = |path: &Path| -> io::Result<(File, [u8; 32])> {
         const LIMIT: u64 = 64 * 1024 * 1024;
-        let file = regular(path, LIMIT)?;
+        let mut file = regular(path, LIMIT)?;
         let meta = file.metadata()?;
         if meta.uid() != uid || meta.mode() & 0o7777 != 0o500 || meta.nlink() != 1 {
             return Err(invalid(
@@ -408,17 +408,38 @@ fn check_selection(current_binary: &Path, selected: &Path) -> io::Result<()> {
             ));
         }
         let mut hash = Sha256::new();
-        if io::copy(&mut file.take(LIMIT + 1), &mut hash)? > LIMIT {
-            return Err(invalid("Selected desktop exceeded its size limit."));
+        let count = io::copy(&mut (&file).take(LIMIT + 1), &mut hash)?;
+        let after = file.metadata()?;
+        let state = |m: &std::fs::Metadata| {
+            (
+                m.uid(),
+                m.mode(),
+                m.nlink(),
+                m.len(),
+                m.mtime(),
+                m.mtime_nsec(),
+                m.ctime(),
+                m.ctime_nsec(),
+            )
+        };
+        if count > LIMIT || count != meta.len() || state(&meta) != state(&after) {
+            return Err(invalid("Selected desktop changed during verification."));
         }
-        Ok(hash.finalize().into())
+        file.rewind()?;
+        Ok((file, hash.finalize().into()))
     };
-    if dig(selected)? != dig(current_binary)? {
+    let (_, expected) = fingerprint(current_binary)?;
+    let (verified, actual) = fingerprint(selected)?;
+    if actual != expected {
         return Err(invalid(
             "Selected desktop does not match the verified current package; it was not replaced.",
         ));
     }
-    Ok(())
+    Ok(verified)
+}
+
+fn check_selection(current_binary: &Path, selected: &Path) -> io::Result<()> {
+    open_selected(current_binary, selected).map(drop)
 }
 
 /// Check the newest compatible filename in a private explicitly supplied

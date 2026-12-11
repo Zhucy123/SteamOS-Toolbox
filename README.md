@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.90`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.91`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -291,7 +291,9 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 普通窗口在后台核对已选中的版本，系统信息页显示结果；独立 Clover 设置不检查。可运行 `--check-startup-cache` 检查同一配置而不用打开界面。移走配置文件即关闭。不会联网、下载、替换当前程序或执行候选；缓存与托管目录必须是两个本人拥有的规范绝对目录，权限 0700。检查跟随已经验签的托管版本和回退记录，升级或回滚后无需编辑配置。仍可使用旧的 selection、current_archive、current_manifest、current_signature 四字段代替 managed_store；旧模式升级后仍须更新这三条基线路径，两种模式不能混用。
 
 
-离线托管版本试验（命令行）：在本人拥有的空白 `0700` 绝对路径下，可用 `--managed-release init ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR` 预检。加 `--apply` 后，工作目录内会保存经过核验的桌面程序、原始签名包和签名元数据，并一次切换记有当前版本与上个版本的记录。后续将 `init` 换成 `upgrade`；无须另填当前版本的三份文件。用 `--managed-release status --public-key HEX --to PRIVATE_DIR` 核验记录；`rollback` 加 `--apply` 可回退一次。旧版本文件会保留，本试验不自动清理。私有记录不是防止同一用户手动降级的机制。该命令不会运行程序、安装管理员助手或联网；启动检查可以跟随托管版本；桌面快捷入口尚未接入。旧流程不受影响。
+离线托管版本试验（命令行）：在本人拥有的空白 `0700` 绝对路径下，可用 `--managed-release init ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR` 预检。加 `--apply` 后，工作目录内会保存经过核验的桌面程序、原始签名包和签名元数据，并一次切换记有当前版本与上个版本的记录。后续将 `init` 换成 `upgrade`；无须另填当前版本的三份文件。用 `--managed-release status --public-key HEX --to PRIVATE_DIR` 核验记录；`rollback` 加 `--apply` 可回退一次。旧版本文件会保留，本试验不自动清理。私有记录不是防止同一用户手动降级的机制。该命令不会运行程序、安装管理员助手或联网；启动检查和托管快捷方式可以跟随托管版本。旧流程不受影响。
+
+要使用固定桌面入口，将一份独立核验过的工具箱程序保存在托管目录之外的固定路径，并用该程序运行 `--managed-release shortcut --public-key HEX --to PRIVATE_DIR --apply`；不带 `--apply` 仅预检。生成的「SteamOS 工具箱（托管版）」不会替换原图标，也不会更新这份独立程序。打开时会按当前收据验签并核对即将运行的桌面文件；也可直接运行 `--managed-release launch --public-key HEX --to PRIVATE_DIR`，加 `--version` 只显示已激活程序的版本。此入口不安装或调用管理员助手，并禁止通过执行文件获得新权限；系统级配置仍走独立的授权步骤。移动独立程序或更换公钥后，需重新创建入口。
 
 已有通过签名选中的桌面版时，可用 `--upgrade-release NEW_ARCHIVE NEW_MANIFEST NEW_SIGNATURE --public-key HEX --to PRIVATE_DIR --replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE` 离线预检。它用同一个可信公钥验证两套文件，比对私有目录中的桌面程序及当前包的程序字节，拒绝相同版本、降级和稳定版切换到 Beta。加 `--apply` 才重新验证并原子替换私有桌面程序；不会下载、启动或修改管理员程序。这里比较的是你提供的已签名当前包，不是联网更新渠道或全局防回退记录；有意回退仍使用独立的 `--select-release` 流程。
 
@@ -302,8 +304,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.90
-archive=steamos-toolbox-0.2.0-beta.90-linux-x86_64.tar.gz
+version=0.2.0-beta.91
+archive=steamos-toolbox-0.2.0-beta.91-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```

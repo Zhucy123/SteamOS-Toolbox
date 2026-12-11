@@ -179,6 +179,7 @@ xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" bash -ceu '
 ' bash "$shortcut" "$output" "$app_shortcut"
 echo 'An actual desktop entry launched Clover Settings from a path with spaces and Chinese; existing shortcut bytes were preserved.'
 echo 'The new Toolbox desktop entry launched the main application directly from a Unicode path.'
+bash /opt/managed-desktop-smoke.sh "$shortcut_binary" "$archive" "$HOME/我的 桌面" "$output"
 
 # Before font bundling this crop contained only the separator dot (about 32 lit pixels).
 # Check the subtitle, not the English title or any chrome, to catch missing CJK glyphs.

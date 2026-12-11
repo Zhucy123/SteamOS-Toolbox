@@ -1,7 +1,7 @@
-//! User-only offline signed release state. No launch, elevation, or networking.
+//! User-only offline signed releases. No administration or networking.
 use super::{
-    DESKTOP, MANIFEST_LIMIT, MAX_ARCHIVE, SignedRelease, Verified, check_selection, hex,
-    inspect_archive, invalid, parse, pin_path, private_directory, regular, require_upgrade, small,
+    DESKTOP, MANIFEST_LIMIT, MAX_ARCHIVE, SignedRelease, Verified, hex, inspect_archive, invalid,
+    open_selected, parse, pin_path, private_directory, regular, require_upgrade, small,
     verify_inner,
 };
 use crate::safe_fs::rename_new;
@@ -78,6 +78,10 @@ impl Store {
     }
 
     fn release(&self, id: &str, key: &str) -> io::Result<Verified> {
+        self.open_release(id, key).map(|(result, _)| result)
+    }
+
+    fn open_release(&self, id: &str, key: &str) -> io::Result<(Verified, File)> {
         let dir = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
@@ -111,8 +115,8 @@ impl Store {
         }
         snapshot.rewind()?;
         inspect_archive(snapshot, &result.version, Some((scratch.path(), true)))?;
-        check_selection(&scratch.path().join(DESKTOP), &path.join(DESKTOP))?;
-        Ok(result)
+        let program = open_selected(&scratch.path().join(DESKTOP), &path.join(DESKTOP))?;
+        Ok((result, program))
     }
 
     fn status(&self, receipt: &Receipt, key: &str) -> io::Result<Status> {
@@ -214,6 +218,40 @@ fn stage(
     )?;
     File::open(dir.path())?.sync_all()?;
     Ok((dir, result))
+}
+
+/// Execute the verified desktop through the same opened file, never by
+/// looking up its release path again. No helper is selected or invoked.
+pub fn launch(directory: &Path, key: &str, version_only: bool) -> io::Result<()> {
+    use std::{os::unix::process::CommandExt, process::Command};
+    if unsafe { libc::getuid() != libc::geteuid() || libc::getgid() != libc::getegid() } {
+        return Err(invalid(
+            "Managed launch does not accept elevated identities.",
+        ));
+    }
+    let store = Store::open(directory, false)?;
+    let current = store
+        .receipt()?
+        .ok_or_else(|| invalid("Managed release not initialized."))?;
+    let (active, program) = store.open_release(&current.active, key)?;
+    if let Some(previous) = current.previous {
+        let previous = store.release(&previous, key)?;
+        require_upgrade(&previous.version, &active.version)?;
+    }
+    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1_u64, 0_u64, 0_u64, 0_u64) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // For the ELF binary, Linux resolves this descriptor while exec is
+    // entering the process image; it closes the descriptor on success.
+    let mut command = Command::new(pin_path(&program));
+    command.arg0(DESKTOP);
+    if version_only {
+        command.arg("--version");
+    }
+    let error = command.exec();
+    drop(program);
+    drop(store);
+    Err(error)
 }
 
 /// Read the cache against the signed current receipt. Never rely on a
