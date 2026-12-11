@@ -1,21 +1,17 @@
-# 旧版功能对照
+# 当前功能
 
-目标是把常用能力做成可维护、可验证的模块，不把旧版的中英 Bash 脚本重新包进二进制。
-适配对象为 SteamOS 系统，而非单一 Steam Deck。硬件相关能力以设备检测与实测记录为准。
+SteamOS Toolbox 是面向 **x86_64 SteamOS 桌面模式**的 Rust + Slint 重写版，包括 Steam Deck 与受支持的其他设备。运行界面不用安装 Python、GTK 或 VTE；Flatpak、Wine、UDisks 等是对应功能的可选条件，不是启动要求。适用范围见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
-| 旧版功能 | 0.2.0-beta.25 状态 |
-|---|---|
-| 系统概览、识别多个 Steam 游戏库 | 已迁移，SD 卡路径需实机验收。 |
-| 常用 Flatpak 软件、列表、更新与卸载 | 软件库支持按范围搜索、隐藏已安装项、勾选批量安装与卸载、同产品 ID 回退和 Fcitx 中文附加包。已加入 Flathub 稳定版在线搜索及已装应用的安全桌面快捷方式。 |
-| Flatpak 镜像、系统源修复 | 可添加官方 Flathub，并切换四个旧版镜像或恢复官方源。分用户/系统范围，保留 GPG，刷新失败会尝试恢复原地址；不改其他源或 SteamOS 系统包源。 |
-| GE-Proton | 原生与 Flatpak Steam 分范围识别、校验安装和卸载 GE-Proton、CachyOS SLR、DW Proton；仅选稳定 x86_64 版本，不跨目录写入。 |
-| Steam 着色器与兼容数据维护 | 按 App ID 查看和可逆移出两种缓存；永久清理仅限已验证备份，删除 Proton 前缀需额外确认存档风险。 |
-| 双语与主题、自动更新 | 中英文、深浅色记忆已迁移；未迁移扩展主题、在线自动更新。 |
-| 游戏平台 | 游戏平台页可为当前用户从 Flathub 安装、打开 Heroic 和 Lutris，并打开上游设置指南；Ubisoft Connect、Epic Games、Battle.net 可通过本机 Wine 安装官方启动器，并启动、移出或恢复各自的独立前缀；不代为登录，厂商安装器仍需在 SteamOS 实机验收。 |
-| Flatpak 游戏图形扩展 | 用户版 Flatpak Steam 可安装运行时匹配的 LSFG-VK，撤销仅针对工具箱有记录的同一部署；不代为配置游戏。原生 LSFG-VK 可暂存、移出、恢复固定官方包；不全局启用。 |
-| Decky 与 ToMoon/Freedeck/LSFG-VK/Framegen、小黄鸭 | Decky 常见安装位置和插件清单已迁移；可对已有安装中的普通插件从已校验本地 ZIP 或官方稳定目录安装、更新，也可移出与恢复。支持非 root Decky 用户服务安装、启动、停用和卸载；不含系统级 Decky 安装迁移、自定义商店或需要提权与额外二进制的插件。Decky 可按[项目原始说明](https://github.com/SteamDeckHomebrew/decky-loader)安装；工具箱不会执行第三方安装脚本。 |
-| 网络加速器、Watt Toolkit 证书、远程工具 | 目录含 RustDesk/Remmina；KDE KRDC 提供用户级安装、客户端启动和保留设置卸载，不开启被控端；Watt Toolkit 支持官方 Linux 包的私有安装、启动、移出和恢复。不修改系统证书或代理。 |
-| Clover / 引导修复、共享盘 fstab、NTFS 修复 | 有只读检查。NTFS 共享盘支持 UUID 识别、UDisks 会话只读挂载、受控卸载、只读检查、fstab 私有副本演练及经系统授权的只读持久登记与定向撤销；Clover 可检查常见挂载位置，备份整个 Clover 目录（含驱动和主题）并校验、演练恢复；Clover 安装/引导顺序写入与 NTFS 实际修复未迁移。独立设置支持超时、默认卷、主题草稿；图形和命令行可在已可写的 EFI 上经确认应用单个配置并在同次挂载内撤销。未识别 Windows 引导时隐藏专用操作。 |
-| Swap/ZRAM、设备与扳机校准、Hosts 清理 | Swap/ZRAM 状态可读，ZRAM 可导出保守/均衡草稿；符合条件的既有 ZRAM 单元可在当前会话暂停与恢复。Swap 文件与持久设置尚待迁移。Steam Deck 可打开系统自带的摇杆/扳机校准；Hosts 仅生成精确清理草稿，不写系统文件。 |
+| 模块 | 可以做什么 | 关键限制 |
+|---|---|---|
+| 软件库 | 分用户与系统管理 Flatpak；本地目录、Flathub 在线精确搜索、批量安装卸载、四种镜像、官方源及桌面快捷方式 | 不禁用签名校验，也不改 SteamOS 软件包源 |
+| Steam 游戏库 | 发现内置与已挂载外置库；按游戏备份、恢复和定向清理着色器、Proton 前缀 | 永久清理只针对经核验的工具箱备份；删除前缀备份有存档风险 |
+| 兼容层和游戏平台 | 按原生或 Flatpak Steam 管理 GE-Proton、CachyOS SLR、DW Proton；安装 Heroic/Lutris；通过本机 Wine 管理厂商启动器各自的前缀 | 不覆盖外部版本；厂商登录与实际游戏启动须上机检查 |
+| Decky 和帧生成 | 插件管理与数据备份；非 root 用户加载器的安装、停用、更新和回退；旧标准系统服务的诊断和受控退役；正版 Lossless Scaling 的 Steam 入口 | 不是系统级 Decky 安装；不接管复杂旧服务或代替实际插件运行验证 |
+| 远程与网络 | 用户版 KRDC、Watt Toolkit；内置 RustDesk/Remmina 目录；部分厂商官方网页入口 | 打开网页不等于安装。不会开启远程被控服务、全局代理或信任未知证书 |
+| Clover / EFI | EFI 备份、草稿、目录迁移和限条件回退；使用官方候选迁移内置主题和安全静态默认卷，保持手动选择；可以显式修改既有 UEFI 启动顺序 | 不从菜单出现推断实际系统能启动；主 EFI 整套重装和全部旧自定义配置不在当前范围 |
+| Windows 互通盘 | NTFS 只读挂载和登记、命中已知休眠标记时提示；修复可丢弃镜像副本中的部分引导区损坏 | 不写真实 NTFS 盘、不清除 Windows 休眠状态；无已知标记不等于可安全写入 |
+| 虚拟内存 | ZRAM 与 Swap 诊断；符合前置条件时设置下次启动、撤销和恢复；共享 Btrfs 使用已准备的独立 Swap 子卷 | 不切换当前普通磁盘 Swap；不在系统子卷安装 Swap，不绕过 SteamOS 只读系统 |
+| 应用自身 | 简体中文和英文、13 套主题、导入旧界面偏好；已签名桌面包的显式更新和回退，可启用启动时的签名检查 | 默认不联网，也不自动安装；无正式发布公钥或更新频道 |
 
-旧版入口在确认替代方案之前保留。
+对照每个旧操作的迁移及未验证项见 [PARITY.md](PARITY.md)。开始实机验收前先看 [TEST-PLAN.md](TEST-PLAN.md)，不要在日用磁盘或主 EFI 上制造故障。

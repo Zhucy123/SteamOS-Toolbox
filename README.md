@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.94`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.97`，用于集中验证，不是正式发布。只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -20,12 +20,12 @@
 |---|---|
 | Steam 游戏库 | 识别内置存储、已挂载移动存储和 Steam 配置中的库；按 App ID 备份、恢复或单独清理着色器与 Proton 前缀；不会自动删除存档 |
 | Flatpak | 分用户和系统范围列出、安装、卸载和更新；切换镜像或恢复官方 Flathub，保留签名校验 |
-| 兼容层 | 从上游安装、校验和管理原生 Steam 的 GE-Proton，不覆盖已有版本 |
+| 兼容层 | 分开管理原生 Steam 和 Flatpak Steam 的 GE-Proton、CachyOS SLR 和 DW Proton；核对发行包，不覆盖已有版本 |
 | 游戏与插件 | 安装或打开 Heroic/Lutris；有可用 Wine 时从官方安装 Ubisoft Connect、Epic Games、Battle.net 并分别管理独立前缀；查看 Decky 安装与插件，从官方稳定目录或可信本地 ZIP 管理普通插件 |
-| 高级维护 | 只读诊断 UEFI、NTFS、Swap 和 ZRAM；导出 ZRAM 草稿；在私有目录演练 NTFS 配置和 Clover 目录备份与恢复演练 |
+| 高级维护 | UEFI、NTFS、Swap 和 ZRAM 诊断；受条件限制的 Clover 备份与回退、NTFS 只读持久登记和下次开机内存设置；高风险写入须另行确认 |
 | 界面 | 中英文、深浅色、偏好记忆 |
 
-是否能使用某项功能，取决于本机实际安装、权限和硬件。已实现的引导和内存写入操作仍需按条件使用并做实机验收。NTFS 修复、Decky root 版、旧服务迁移、正式签名发布及部分厂商工具仍未迁移。参见[当前功能](FEATURES.md)和[完整替换清单](PARITY.md)。
+是否能使用某项功能，取决于本机实际安装、权限和硬件。已实现的引导和内存写入操作仍需按条件使用并做实机验收。真实 NTFS 磁盘修复、Windows 休眠处理、Decky 系统级安装和运行、正式签名发布渠道及部分厂商安装仍未迁移。旧 Decky 标准服务的退役和数据备份恢复不等同于系统级安装。参见[当前功能](FEATURES.md)和[完整替换清单](PARITY.md)。
 
 ## 命令行
 
@@ -338,8 +338,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.94
-archive=steamos-toolbox-0.2.0-beta.94-linux-x86_64.tar.gz
+version=0.2.0-beta.97
+archive=steamos-toolbox-0.2.0-beta.97-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```
