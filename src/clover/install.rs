@@ -18,6 +18,8 @@ const LOADER: &str = "CLOVERX64.efi";
 const CONFIG: &str = "config.plist";
 const MARKER: &str = "toolbox-install-id.txt";
 const RECEIPT: &str = "install-v1.json";
+const VENDOR_INSTALL_PREFIX: &str = "clover-vinstall-";
+const RESTORE_PREFIX: &str = "clover-restore-";
 const RESTORE_RECEIPT: &str = "restored-tree-v1.json";
 const LOADER_RECEIPT: &str = "loader-change-v1.json";
 const PREVIOUS: &str = "previous-loader.efi";
@@ -36,10 +38,12 @@ pub enum Operation {
         mount: &'static str,
         clover: String,
         baseline: String,
+        vendor: bool,
     },
     ParkRestored {
         mount: &'static str,
         receipt: String,
+        vendor: bool,
     },
     ReplaceTree {
         mount: &'static str,
@@ -90,10 +94,25 @@ impl Operation {
                 mount: Request::standard(mount)?,
                 clover: local_id(clover, "clover-")?,
                 baseline: local_id(baseline, "esp-files-")?,
+                vendor: false,
             }),
+            ("clover-vendor-install-new", [mount, candidate, baseline]) => {
+                Ok(Self::RestoreMissing {
+                    mount: Request::standard(mount)?,
+                    clover: local_id(candidate, super::vendor_tree::CANDIDATE_PREFIX)?,
+                    baseline: local_id(baseline, "esp-files-")?,
+                    vendor: true,
+                })
+            }
             ("clover-restore-park", [mount, receipt]) => Ok(Self::ParkRestored {
                 mount: Request::standard(mount)?,
-                receipt: local_id(receipt, "clover-restore-")?,
+                receipt: local_id(receipt, RESTORE_PREFIX)?,
+                vendor: false,
+            }),
+            ("clover-vendor-install-park", [mount, receipt]) => Ok(Self::ParkRestored {
+                mount: Request::standard(mount)?,
+                receipt: local_id(receipt, VENDOR_INSTALL_PREFIX)?,
+                vendor: true,
             }),
             ("clover-tree-replace", [mount, source, baseline]) => Ok(Self::ReplaceTree {
                 mount: Request::standard(mount)?,
@@ -134,6 +153,46 @@ impl Operation {
             ),
             (Self::Install { mount, .. }, false) => format!(
                 "在 {mount} 新建 EFI/CLOVER，仅写入已校验的引导文件和配置。需要完整备份、可写分区及关闭安全启动。不会覆盖已有文件或修改启动顺序。"
+            ),
+            (
+                Self::RestoreMissing {
+                    mount,
+                    vendor: true,
+                    ..
+                },
+                true,
+            ) => format!(
+                "Install the verified official Clover tree into absent EFI/CLOVER on secondary ESP {mount}. Requires Secure Boot off, a whole-ESP backup and verified independent SteamOS boot. No fallback or firmware changes."
+            ),
+            (
+                Self::RestoreMissing {
+                    mount,
+                    vendor: true,
+                    ..
+                },
+                false,
+            ) => format!(
+                "将已核验的 Clover 官方整套文件新装到次要 EFI 分区 {mount}。要求 EFI/CLOVER 不存在、全分区备份、安全启动关闭且从另一分区启动 SteamOS。不改固件或备用启动入口。"
+            ),
+            (
+                Self::ParkRestored {
+                    mount,
+                    vendor: true,
+                    ..
+                },
+                true,
+            ) => format!(
+                "Park only the unchanged official installation on secondary ESP {mount} using the original mount and receipt. Other files and firmware settings stay untouched."
+            ),
+            (
+                Self::ParkRestored {
+                    mount,
+                    vendor: true,
+                    ..
+                },
+                false,
+            ) => format!(
+                "只在原挂载上移出由该凭据标记且未修改的官方 Clover 安装（次要 EFI：{mount}），保留文件，不改其他路径或固件。"
             ),
             (Self::RestoreMissing { mount, .. }, true) => format!(
                 "Restore the full directory from your own trusted Clover backup into missing EFI/CLOVER at {mount}. Requires a current whole-ESP backup and Secure Boot off. No overwrite, raw disk write, or firmware changes."
@@ -220,14 +279,38 @@ impl Operation {
                 install(mount, &esp, &efi, &root, uid, release, backup, identity)
             }
             Self::RestoreMissing {
-                clover, baseline, ..
+                clover,
+                baseline,
+                vendor,
+                ..
             } => {
                 secure_boot_off()?;
-                restore_missing(&efi, &root, uid, clover, baseline, identity)
+                restore_missing_inner(
+                    &efi,
+                    &root,
+                    uid,
+                    clover,
+                    baseline,
+                    identity,
+                    *vendor,
+                    || {
+                        if *vendor {
+                            replace::secondary_only(&esp)
+                        } else {
+                            Ok(())
+                        }
+                    },
+                )
             }
-            Self::ParkRestored { receipt, .. } => {
-                park_restored(&efi, &root.join(receipt), uid, identity)
-            }
+            Self::ParkRestored {
+                receipt, vendor, ..
+            } => park_restored_inner(&efi, &root.join(receipt), uid, identity, *vendor, || {
+                if *vendor {
+                    replace::secondary_only(&esp)
+                } else {
+                    Ok(())
+                }
+            }),
             Self::ReplaceTree {
                 source, baseline, ..
             } => {
@@ -452,11 +535,14 @@ struct RestoreReceipt {
     stable: firmware::StableEsp,
     inode: u64,
     manifest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    outside_sha512: Option<String>,
 }
 
 /// File-level restore into an absent Clover directory. The private rehearsal is
 /// complete and verified before the volume is touched; the final rename never
 /// replaces an existing directory even if one appears after the checks.
+#[cfg(test)]
 fn restore_missing(
     efi: &File,
     root: &Path,
@@ -465,6 +551,20 @@ fn restore_missing(
     baseline: &str,
     binding: Identity,
 ) -> io::Result<PathBuf> {
+    restore_missing_inner(efi, root, uid, backup, baseline, binding, false, || Ok(()))
+}
+
+fn restore_missing_inner(
+    efi: &File,
+    root: &Path,
+    uid: u32,
+    backup: &str,
+    baseline: &str,
+    binding: Identity,
+    vendor: bool,
+    check_boot: impl Fn() -> io::Result<()>,
+) -> io::Result<PathBuf> {
+    check_boot()?;
     let efi_path = snapshot::fd_path(efi);
     let dest = efi_path.join("CLOVER");
     match fs::symlink_metadata(&dest) {
@@ -483,9 +583,18 @@ fn restore_missing(
     let payload = private_copy.path().join("CLOVER");
     fs::create_dir(&payload)?;
     let source = root.join(backup);
-    let manifest = snapshot::stage_clover(&source, &payload, uid)?;
+    let pinned = vendor.then_some(super::vendor_tree::CANDIDATE_DIGEST);
+    let stage = |dest: &Path| {
+        if vendor {
+            snapshot::stage_pinned_clover(&source, dest, uid, pinned)
+        } else {
+            snapshot::stage_clover(&source, dest, uid)
+        }
+    };
+    let manifest = stage(&payload)?;
     let loader = snapshot::bounded(&snapshot::open_dir(&payload)?, LOADER.as_ref(), LOADER_CAP)?;
-    if !release::official_loader(&loader) && !release::previous_official_loader(&loader) {
+    if !(release::official_loader(&loader) || !vendor && release::previous_official_loader(&loader))
+    {
         return Err(io::Error::other(
             "The backup loader is not an exact supported official Clover x86-64 binary.",
         ));
@@ -506,12 +615,18 @@ fn restore_missing(
         }
     };
     check_mount()?;
+    let outside_sha512 = if vendor {
+        Some(snapshot::esp_outside_digest(&mounted_esp, &[])?)
+    } else {
+        None
+    };
+    snapshot::esp_verify(&binding.mount, &root.join(baseline), uid)?;
     let work = tempfile::Builder::new()
         .prefix(".toolbox-clover-restore-")
         .tempdir_in(&efi_path)?;
     // Revalidate the entire private backup while copying and verify the result.
     // Ensure its loader is still exactly the one already approved above.
-    if snapshot::stage_clover(&source, work.path(), uid)? != manifest {
+    if stage(work.path())? != manifest {
         return Err(invalid());
     }
     let staged = snapshot::open_dir(work.path())?;
@@ -519,7 +634,11 @@ fn restore_missing(
         return Err(invalid());
     }
     let note = tempfile::Builder::new()
-        .prefix(".clover-restore-")
+        .prefix(if vendor {
+            ".clover-vinstall-"
+        } else {
+            ".clover-restore-"
+        })
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(root)?;
     let id = note
@@ -535,6 +654,7 @@ fn restore_missing(
         stable: firmware::stable_esp(&mounted_esp)?,
         inode: staged.metadata()?.ino(),
         manifest,
+        outside_sha512,
     };
     file(
         note.path(),
@@ -544,6 +664,19 @@ fn restore_missing(
     snapshot::open_dir(note.path())?.sync_all()?;
     let note = snapshot::publish(note, root)?;
     check_mount()?;
+    check_boot()?;
+    if let Some(expected) = record.outside_sha512.as_ref() {
+        let stage_path = format!(
+            "EFI/{}",
+            work.path()
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(invalid)?
+        );
+        if snapshot::esp_outside_digest(&mounted_esp, &[&stage_path])? != *expected {
+            return Err(invalid());
+        }
+    }
     crate::safe_fs::rename_new(work.path(), &dest)?;
     efi.sync_all().map_err(|error| io::Error::other(format!(
         "Clover directory was restored but sync failed: {error}. Recovery record: {}. Do not reboot until the volume is checked.",
@@ -554,12 +687,33 @@ fn restore_missing(
 
 /// Move exactly our restored tree out of the active path. Keeping the entire tree on
 /// the same filesystem permits a single no-replace rename and avoids deleting files.
+#[cfg(test)]
 fn park_restored(efi: &File, note_path: &Path, uid: u32, now: Identity) -> io::Result<PathBuf> {
+    park_restored_inner(efi, note_path, uid, now, false, || Ok(()))
+}
+
+fn park_restored_inner(
+    efi: &File,
+    note_path: &Path,
+    uid: u32,
+    now: Identity,
+    vendor: bool,
+    check_boot: impl Fn() -> io::Result<()>,
+) -> io::Result<PathBuf> {
+    check_boot()?;
     private(note_path, uid, 0o077)?;
     let note = snapshot::open_dir(note_path)?;
     let data = snapshot::bounded(&note, RESTORE_RECEIPT.as_ref(), 4096)?;
     let record: RestoreReceipt = serde_json::from_slice(&data).map_err(io::Error::other)?;
-    let id = local_id(&record.id, "clover-restore-").map_err(io::Error::other)?;
+    let prefix = if vendor {
+        VENDOR_INSTALL_PREFIX
+    } else {
+        RESTORE_PREFIX
+    };
+    let id = local_id(&record.id, prefix).map_err(io::Error::other)?;
+    if record.outside_sha512.is_some() != vendor {
+        return Err(invalid());
+    }
     if note_path.file_name().and_then(|name| name.to_str()) != Some(&id) || record.identity != now {
         return Err(invalid());
     }
@@ -588,6 +742,13 @@ fn park_restored(efi: &File, note_path: &Path, uid: u32, now: Identity) -> io::R
     let parked_name = format!(".{id}-parked");
     let parked = base.join(&parked_name);
     check_mount()?;
+    check_boot()?;
+    if let Some(expected) = record.outside_sha512.as_ref() {
+        let esp = snapshot::esp_root(&now.mount)?;
+        if snapshot::esp_outside_digest(&esp, &["EFI/CLOVER"])? != *expected {
+            return Err(invalid());
+        }
+    }
     crate::safe_fs::rename_new(&active, &parked)?;
     if let Err(error) = snapshot::open_dir(&parked).and_then(|dir| same_tree(&dir)) {
         if let Err(rollback) =
@@ -808,6 +969,22 @@ fn undo(efi: &File, note: &Path, uid: u32, current: Identity) -> io::Result<Path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vendor_initial_install_accepts_only_standard_mounts_and_distinct_receipts() {
+        let install = "clover-vendor-install-new";
+        let park = "clover-vendor-install-park";
+        let op = Operation::parse(install, "/esp|clover-vendor-abc123|esp-files-xyz123").unwrap();
+        assert!(matches!(op, Operation::RestoreMissing { vendor: true, .. }));
+        assert!(op.describe(true).contains("secondary ESP"));
+        assert!(
+            Operation::parse(install, "/tmp/esp|clover-vendor-abc123|esp-files-xyz123").is_err()
+        );
+        assert!(Operation::parse(install, "/esp|clover-abc123|esp-files-xyz123").is_err());
+        assert!(Operation::parse(park, "/esp|clover-restore-abc123").is_err());
+        assert!(Operation::parse("clover-restore-park", "/esp|clover-vinstall-abc123").is_err());
+        assert!(Operation::parse(park, "/esp|clover-vinstall-abc123").is_ok());
+    }
     #[test]
     fn secure_boot_gate_needs_an_explicit_currently_disabled_value() {
         assert!(disabled_flag(&[7, 0, 0, 0, 0]));
@@ -1228,6 +1405,56 @@ mod tests {
         eprintln!(
             "Installed the pinned Clover 5176 UEFI candidate in a disposable VFAT image and restored the exact previous EFI tree."
         );
+
+        // Finish the pinned upstream full-tree first install in this same disposable image.
+        // The real entry point requires independent firmware evidence through the callback.
+        fs::remove_dir_all(&installed).unwrap();
+        snapshot::esp_verify(mount, &backup, uid).unwrap();
+        let official_install =
+            |id| restore_missing_inner(&efi, &data, uid, id, backup_id, current(), true, || Ok(()));
+        assert!(official_install(tampered.file_name().unwrap().to_str().unwrap()).is_err());
+        assert!(!installed.exists());
+        let gate = std::cell::Cell::new(0);
+        let refused = restore_missing_inner(
+            &efi,
+            &data,
+            uid,
+            menu_id,
+            backup_id,
+            current(),
+            true,
+            || {
+                gate.set(gate.get() + 1);
+                if gate.get() == 1 {
+                    Ok(())
+                } else {
+                    Err(io::Error::other("independent boot changed"))
+                }
+            },
+        );
+        assert!(refused.is_err() && gate.get() == 2 && !installed.exists());
+        snapshot::esp_verify(mount, &backup, uid).unwrap();
+        let fresh = official_install(menu_id).unwrap();
+        assert_eq!(fs::read_to_string(installed.join(CONFIG)).unwrap(), valid);
+        assert!(installed.join("drivers/UEFI/FSInject.efi").is_file());
+        assert!(!mount.join("EFI/BOOT").exists());
+        assert!(official_install(menu_id).is_err());
+        assert!(park_restored(&efi, &fresh, uid, current()).is_err());
+        let outside = mount.join("outside-marker");
+        fs::write(&outside, b"foreign volume change").unwrap();
+        let park = || park_restored_inner(&efi, &fresh, uid, current(), true, || Ok(()));
+        assert!(park().is_err() && installed.exists());
+        fs::remove_file(&outside).unwrap();
+        let parked = park().unwrap();
+        assert!(!installed.exists() && parked.join("drivers/UEFI/FSInject.efi").is_file());
+        assert_eq!(fs::read_to_string(parked.join(CONFIG)).unwrap(), valid);
+        fs::remove_dir_all(&parked).unwrap(); // disposable test only
+        snapshot::esp_verify(mount, &backup, uid).unwrap();
+        eprintln!(
+            "Pinned full Clover first install on disposable VFAT: false boot guard, forged candidate and changed outside files refused; active tree parked without touching other loaders."
+        );
+        restore_missing(&efi, &data, uid, save_id, backup_id, current()).unwrap();
+        snapshot::esp_verify(mount, &old_backup, uid).unwrap();
 
         let second = attempt().unwrap();
         fs::write(

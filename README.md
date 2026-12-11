@@ -363,3 +363,5 @@ sha256=<压缩包的 SHA-256>
 ### Arch Linux 运行环境验证
 
 CI 额外在[官方 Arch Linux 容器](https://hub.docker.com/_/archlinux)中，以普通用户离线运行同一个 x86_64 发布包，检查动态库、实际 X11 窗口，以及用 OpenSSL 独立对照 Arch 生成的 TLS 包。记录所用软件包版本，不安装 Python，不刷新或改变系统证书。这是对 Arch 用户空间的补充验证，不等于 SteamOS 内核、Game Mode、设备驱动或真实机器验收。
+
+已有按官方 ZIP 生成的手动菜单候选和最新的整分区文件备份时，`--action clover-vendor-install-new '/esp|clover-vendor-ID|esp-files-ID'` 可预览次要 EFI 上的整套首次安装。只有当前 SteamOS 从另一 GPT 分区启动、是启动顺序首项、没有 BootNext、且 Secure Boot 可证实已关闭时，才能显式应用。仅新建缺失的 EFI/CLOVER，不改启动顺序、备用引导器或固件变量。以 `--action clover-vendor-install-park '/esp|clover-vinstall-ID'` 预览原挂载上的撤回；目标树或其他文件有变动时拒绝，不删除移出的文件。不是主 EFI 重装或实机引导验证。

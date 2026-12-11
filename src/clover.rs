@@ -458,6 +458,8 @@ impl Request {
     pub fn parse(op: &str, target: &str) -> Result<Self, &'static str> {
         match op {
             "clover-install-new"
+            | "clover-vendor-install-new"
+            | "clover-vendor-install-park"
             | "clover-restore-missing"
             | "clover-restore-park"
             | "clover-install-rollback"
