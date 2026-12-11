@@ -1,4 +1,6 @@
 //! User-scoped Decky service with official release verification and no system unit writes.
+mod exchange;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -44,6 +46,8 @@ WantedBy=default.target
 pub enum Operation {
     Install,
     InstallStopped,
+    Update,
+    RollbackUpdate,
     Activate,
     Remove,
     Start,
@@ -55,6 +59,8 @@ impl Operation {
         match op {
             "decky-service-install" => Ok(Self::Install),
             "decky-service-install-stopped" => Ok(Self::InstallStopped),
+            "decky-service-update" => Ok(Self::Update),
+            "decky-service-rollback-update" => Ok(Self::RollbackUpdate),
             "decky-service-activate" => Ok(Self::Activate),
             "decky-service-remove" => Ok(Self::Remove),
             "decky-service-start" => Ok(Self::Start),
@@ -72,6 +78,14 @@ impl Operation {
             Self::InstallStopped => (
                 "校验并安装 Decky 用户服务，不启动、不启用开机启动，留出恢复备份的机会。会为当前用户的原生 Steam 创建 CEF 本地调试标记。",
                 "Install the verified Decky user service without starting it or enabling it at login. This allows restoring a backup first. Creates the native Steam CEF local debugging marker.",
+            ),
+            Self::Update => (
+                "仅在工具箱 Decky 用户服务完全停止且无旧服务时，校验官方新版并原子换入，只保留原启用状态；不启动，不改插件和设置。",
+                "While the exact Toolbox Decky user service is stopped and no legacy unit exists, verify and exchange the official newer loader. Never start it or change enablement, plugins, or settings.",
+            ),
+            Self::RollbackUpdate => (
+                "仅在工具箱 Decky 用户服务完全停止时恢复上个已核验版本，不启动、不改插件和设置。",
+                "Restore the previous verified loader only while the managed service is stopped; leave enablement, plugins, and settings unchanged.",
             ),
             Self::Activate => (
                 "确认没有旧 Decky 服务后，启用并启动尚未启用的工具箱 Decky 用户服务。",
@@ -115,7 +129,35 @@ impl Operation {
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| home.join(".config"));
         let paths = Paths::new(&home, &config, uid)?;
+        let service_lock =
+            exchange::lock(&paths, matches!(self, Self::Install | Self::InstallStopped))?;
         match self {
+            Self::Update | Self::RollbackUpdate => {
+                let guard = || {
+                    check_migration_unit(&paths, false)?;
+                    let (ok, queue) =
+                        systemctl(true, &["list-jobs", "--no-legend", "--no-pager", "--plain"])?;
+                    if !ok || queue.split_ascii_whitespace().any(|s| s == UNIT) {
+                        return Err(io::Error::other(
+                            "The Decky unit is queued or the user manager could not be checked.",
+                        ));
+                    }
+                    Ok(())
+                };
+                guard()?;
+                if self == Self::RollbackUpdate {
+                    return exchange::rollback(&paths, &service_lock, guard);
+                }
+                let (tag, digest, source) = download()?;
+                exchange::update(
+                    &paths,
+                    &service_lock,
+                    &tag,
+                    &digest,
+                    source.as_file(),
+                    guard,
+                )
+            }
             Self::Install | Self::InstallStopped => {
                 let native = crate::proton::native_root().map_err(io::Error::other)?;
                 if !native.starts_with(&home) {
@@ -169,7 +211,13 @@ impl Operation {
                 }
                 Ok(paths.unit)
             }
-            Self::Remove => uninstall(&paths, control),
+            Self::Remove => uninstall(&paths, |action| {
+                control(action)?;
+                if action == "disable-stop" {
+                    exchange::retain_for_removal(&paths, &service_lock)?;
+                }
+                Ok(())
+            }),
             Self::Start | Self::Stop => {
                 paths.receipt()?;
                 if self == Self::Start
@@ -276,13 +324,13 @@ impl Paths {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct Receipt {
     tag: String,
     digest: String,
     marker: Option<Marker>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct Marker {
     path: PathBuf,
     dev: u64,

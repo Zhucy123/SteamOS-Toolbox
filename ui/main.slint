@@ -460,13 +460,13 @@ export component Toolbox inherits Window {
             loader-op := ComboBox {
                 horizontal-stretch: 1;
                 enabled: !root.busy && !root.confirming;
-                model: root.english ? ["Install Decky user service", "Uninstall user service", "Start user service", "Stop user service"]
-                                     : ["安装 Decky 用户服务", "卸载用户服务", "启动用户服务", "停止用户服务"];
+                model: root.english ? ["Install Decky user service", "Uninstall user service", "Start user service", "Stop user service", "Update stopped Decky Loader", "Roll back stopped Decky Loader"]
+                                     : ["安装 Decky 用户服务", "卸载用户服务", "启动用户服务", "停止用户服务", "更新已停止的 Decky", "回退已停止的 Decky"];
             }
             Button {
                 text: root.english ? "Preview service action" : "预览服务操作";
                 enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(23 + loader-op.current-index, false, ""); }
+                clicked => { root.preview(loader-op.current-index < 4 ? 23 + loader-op.current-index : 90 + loader-op.current-index, false, ""); }
             }
         }
         if !root.about && root.page == 5 : HorizontalLayout {

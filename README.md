@@ -263,6 +263,9 @@ cargo build --locked --release
 
 退役旧系统和用户服务后，用 `--action decky-service-install-stopped --apply` 安装未启动、未启用的工具箱 Decky 用户服务。若已安装并停止该服务，可用 `--decky-state-restore decky-state-ID settings --apply`（或 `data`）把一类备份恢复到当前用户不存在的同名目录。不会合并或覆盖已有数据。需要撤销时用 `--decky-state-park decky-state-ID settings --apply`，只移回同一收据恢复且未改变的数据，放到私有备份中，不删除。恢复和撤回命令不改变服务状态。恢复完成后，用 `--action decky-service-activate --apply` 验证此单元、启用并启动；若旧目录仍在，保留现有目录或用恢复演练查看，不要强行覆盖。两种安装都会为原生 Steam 创建本地调试标记，但迁移模式不会提前启动加载器。
 
+更新时先停止工具箱 Decky 用户服务，再预览 `--action decky-service-update`，确认后加 `--apply`。它核验官方较新的稳定 Linux x86_64 加载器，只原子切换程序和收据，保留原启用状态；不启动服务、不改插件、设置和 Steam 调试标记。如果需要回退，保持服务停止，使用 `--action decky-service-rollback-update` 预览后明确确认。它不接管旧 root 或旧用户服务。卸载保留可核对的历史加载器备份；不处理官方 root 安装。
+
+
 ### 原版 Decky 图形插件
 
 从上游下载 [Decky LSFG-VK v0.14.4](https://github.com/xXJSONDeruloXx/decky-lsfg-vk/releases/tag/v0.14.4) 或 [Decky-Framegen v0.17](https://github.com/xXJSONDeruloXx/Decky-Framegen/releases/tag/v0.17) 的原始 ZIP。停止 Decky，使用游戏页面的安装/更新选项，输入 `lsfg@/绝对路径.zip` 或 `framegen@/绝对路径.zip`。CLI 对应 `--action decky-vendor-install` 或 `decky-vendor-update`，默认预览。安装仅使用固定发布摘要和 ZIP 中经逐个校验的内置组件，不读取依赖链接、不运行插件、不启动服务。移出和恢复使用现有插件操作，目录名为 `Decky LSFG-VK`、`Decky-Framegen`。实机加载、游戏兼容性和插件内部操作单独验收；LSFG 功能可能还需用户拥有正版 Lossless Scaling。

@@ -314,6 +314,8 @@ impl Action {
             }
             "decky-service-install"
             | "decky-service-install-stopped"
+            | "decky-service-update"
+            | "decky-service-rollback-update"
             | "decky-service-activate"
             | "decky-service-remove"
             | "decky-service-start"
@@ -324,6 +326,8 @@ impl Action {
             }
             "decky-service-install"
             | "decky-service-install-stopped"
+            | "decky-service-update"
+            | "decky-service-rollback-update"
             | "decky-service-activate"
             | "decky-service-remove"
             | "decky-service-start"
