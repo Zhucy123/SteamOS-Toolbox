@@ -17,13 +17,59 @@ const LIMIT: u64 = 8192;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Config {
+struct LegacyConfig {
     cache: PathBuf,
     selection: PathBuf,
     public_key: String,
     current_archive: PathBuf,
     current_manifest: PathBuf,
     current_signature: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManagedConfig {
+    cache: PathBuf,
+    managed_store: PathBuf,
+    public_key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Config {
+    Legacy(LegacyConfig),
+    Managed(ManagedConfig),
+}
+
+fn parse(data: &[u8]) -> io::Result<Config> {
+    let c: Config = serde_json::from_slice(data)
+        .map_err(|_| io::Error::other("Malformed startup update config; see README."))?;
+    let (paths, key) = match &c {
+        Config::Legacy(c) => (
+            vec![
+                &c.cache,
+                &c.selection,
+                &c.current_archive,
+                &c.current_manifest,
+                &c.current_signature,
+            ],
+            &c.public_key,
+        ),
+        Config::Managed(c) => (vec![&c.cache, &c.managed_store], &c.public_key),
+    };
+    if !paths
+        .iter()
+        .all(|p| p.is_absolute() && p.file_name().is_some())
+        || key.len() != 64
+        || !key
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(io::Error::other(
+            "Use absolute paths and a separately trusted Ed25519 public key in lowercase hex.",
+        ));
+    }
+    Ok(c)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -105,28 +151,7 @@ fn open(dir: &Path, uid: u32) -> io::Result<Option<Config>> {
             "Startup update config changed while it was reading.",
         ));
     }
-    let c: Config = serde_json::from_slice(&data)
-        .map_err(|_| io::Error::other("Malformed startup update config; see README."))?;
-    if ![
-        &c.cache,
-        &c.selection,
-        &c.current_archive,
-        &c.current_manifest,
-        &c.current_signature,
-    ]
-    .into_iter()
-    .all(|p| p.is_absolute() && p.file_name().is_some())
-        || c.public_key.len() != 64
-        || !c
-            .public_key
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err(io::Error::other(
-            "Use absolute paths and a separately trusted Ed25519 public key in lowercase hex.",
-        ));
-    }
-    Ok(Some(c))
+    parse(&data).map(Some)
 }
 
 pub fn check() -> io::Result<ResultState> {
@@ -136,23 +161,53 @@ pub fn check() -> io::Result<ResultState> {
     let Some(c) = open(&dir, unsafe { libc::geteuid() })? else {
         return Ok(ResultState::Disabled);
     };
-    let signed = SignedRelease {
-        archive: &c.current_archive,
-        manifest: &c.current_manifest,
-        signature: &c.current_signature,
+    let candidate = match c {
+        Config::Legacy(c) => release_verify::check_cached_update(
+            &c.cache,
+            SignedRelease {
+                archive: &c.current_archive,
+                manifest: &c.current_manifest,
+                signature: &c.current_signature,
+            },
+            &c.public_key,
+            &c.selection,
+        )?,
+        Config::Managed(c) => {
+            release_verify::managed::check_cached_update(&c.managed_store, &c.cache, &c.public_key)?
+        }
     };
-    Ok(
-        match release_verify::check_cached_update(&c.cache, signed, &c.public_key, &c.selection)? {
-            Some(r) => ResultState::Available(r.version),
-            None => ResultState::UpToDateInCache,
-        },
-    )
+    Ok(match candidate {
+        Some(r) => ResultState::Available(r.version),
+        None => ResultState::UpToDateInCache,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn startup_cache_managed_config_cannot_mix_baselines() {
+        let cfg = format!(
+            r#"{{"cache":"/test/cache","managed_store":"/test/store","public_key":"{}"}}"#,
+            "b".repeat(64)
+        );
+        assert!(matches!(parse(cfg.as_bytes()).unwrap(), Config::Managed(_)));
+        for changed in [
+            cfg.replace("/test/store", "./store"),
+            cfg.replace("/test/store", "/"),
+            cfg.replace("public_key", "package_key"),
+            cfg.replace(
+                r#""managed_store":"#,
+                r#""managed_store":"/other","managed_store":"#,
+            ),
+            cfg.replace(r#""cache":"#, r#""selection":"/legacy","cache":"#),
+            cfg.replace(r#""cache":"#, r#""current_archive":"/legacy","cache":"#),
+        ] {
+            assert!(parse(changed.as_bytes()).is_err(), "{changed}");
+        }
+    }
 
     #[test]
     fn startup_cache_requires_an_explicit_private_config() {

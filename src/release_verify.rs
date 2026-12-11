@@ -431,15 +431,12 @@ pub fn check_cached_update(
     selection: &Path,
 ) -> io::Result<Option<Verified>> {
     use std::os::fd::AsRawFd;
-    const MAX_ENTRIES: usize = 128;
     let selected = private_directory(selection)?;
     if unsafe { libc::flock(selected.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } != 0 {
         return Err(io::Error::other(
             "Could not lock the selection directory for reading.",
         ));
     }
-    let cache = private_directory(cache)?;
-    let cache_path = pin_path(&cache);
     let scratch = tempfile::tempdir()?;
     let baseline = current.unpack(key, scratch.path())?;
     check_selection(
@@ -447,6 +444,19 @@ pub fn check_cached_update(
         &pin_path(&selected).join(SELECTED),
     )?;
 
+    scan_release_cache(cache, &baseline.version, key)
+}
+
+/// Called only after authenticating the exact current selection, with its
+/// shared lock still held for the entire read.
+fn scan_release_cache(
+    cache: &Path,
+    baseline_version: &str,
+    key: &str,
+) -> io::Result<Option<Verified>> {
+    const MAX_ENTRIES: usize = 128;
+    let cache = private_directory(cache)?;
+    let cache_path = pin_path(&cache);
     let mut best = None;
     for (i, entry) in std::fs::read_dir(&cache_path)?.enumerate() {
         if i >= MAX_ENTRIES {
@@ -460,7 +470,7 @@ pub fn check_cached_update(
         else {
             continue;
         };
-        if require_upgrade(&baseline.version, candidate).is_err() {
+        if require_upgrade(baseline_version, candidate).is_err() {
             continue;
         }
         let number =
@@ -482,7 +492,7 @@ pub fn check_cached_update(
         key,
         Some(&mut snapshot),
     )?;
-    require_upgrade(&baseline.version, &v.version)?;
+    require_upgrade(baseline_version, &v.version)?;
     snapshot.rewind()?;
     inspect_archive(snapshot, &v.version, None)?;
     Ok(Some(v))

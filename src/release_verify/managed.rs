@@ -216,6 +216,24 @@ fn stage(
     Ok((dir, result))
 }
 
+/// Read the cache against the signed current receipt. Never rely on a
+/// caller-supplied baseline or create anything inside the store or cache.
+pub fn check_cached_update(
+    directory: &Path,
+    cache: &Path,
+    key: &str,
+) -> io::Result<Option<Verified>> {
+    if directory == cache {
+        return Err(invalid("Use a separate directory for the release cache."));
+    }
+    let store = Store::open(directory, false)?;
+    let current = store
+        .receipt()?
+        .ok_or_else(|| invalid("Managed release not initialized."))?;
+    let active = store.status(&current, key)?.active;
+    super::scan_release_cache(cache, &active.version, key)
+}
+
 pub fn status(directory: &Path, key: &str) -> io::Result<Status> {
     let store = Store::open(directory, false)?;
     let current = store

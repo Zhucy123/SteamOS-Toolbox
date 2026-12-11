@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.89`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.90`。旧版功能仍在迁移：只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -278,23 +278,20 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 
 #### 可选：启动时离线检查
 
-默认不检查。在选定受信任的桌面版后，按需新建 XDG 配置目录下的 `steamos-toolbox/offline-startup-update.json`（默认 `~/.config` 下），文件权限 `0600`。所有路径都填绝对路径，公钥必须是独立确认的 Ed25519 公钥，不要采用随安装包提供的钥匙。
+默认不检查。在初始化托管版本（见下文）后，按需新建 XDG 配置目录下的 `steamos-toolbox/offline-startup-update.json`（默认 `~/.config` 下），文件权限 `0600`。所有路径都填绝对路径，公钥必须是独立确认的 Ed25519 公钥，不要采用随安装包提供的钥匙。
 
 ```json
 {
   "cache": "/home/user/toolbox-cache",
-  "selection": "/home/user/toolbox-selection",
-  "public_key": "替换为64位小写十六进制公钥",
-  "current_archive": "/home/user/current/steamos-toolbox-VERSION-linux-x86_64.tar.gz",
-  "current_manifest": "/home/user/current/release.manifest",
-  "current_signature": "/home/user/current/release.sig"
+  "managed_store": "/home/user/toolbox-store",
+  "public_key": "替换为64位小写十六进制公钥"
 }
 ```
 
-普通窗口在后台核对已选中的版本，系统信息页显示结果；独立 Clover 设置不检查。可运行 `--check-startup-cache` 检查同一配置而不用打开界面。移走配置文件即关闭。不会联网、下载、替换当前程序或执行候选；如果应用已升级，配置中的当前发布包也须更新为实际已选中的版本。
+普通窗口在后台核对已选中的版本，系统信息页显示结果；独立 Clover 设置不检查。可运行 `--check-startup-cache` 检查同一配置而不用打开界面。移走配置文件即关闭。不会联网、下载、替换当前程序或执行候选；缓存与托管目录必须是两个本人拥有的规范绝对目录，权限 0700。检查跟随已经验签的托管版本和回退记录，升级或回滚后无需编辑配置。仍可使用旧的 selection、current_archive、current_manifest、current_signature 四字段代替 managed_store；旧模式升级后仍须更新这三条基线路径，两种模式不能混用。
 
 
-离线托管版本试验（命令行）：在本人拥有的空白 `0700` 绝对路径下，可用 `--managed-release init ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR` 预检。加 `--apply` 后，工作目录内会保存经过核验的桌面程序、原始签名包和签名元数据，并一次切换记有当前版本与上个版本的记录。后续将 `init` 换成 `upgrade`；无须另填当前版本的三份文件。用 `--managed-release status --public-key HEX --to PRIVATE_DIR` 核验记录；`rollback` 加 `--apply` 可回退一次。旧版本文件会保留，本试验不自动清理。私有记录不是防止同一用户手动降级的机制。该命令不会运行程序、安装管理员助手或联网；桌面快捷入口和启动检查尚未接到这个托管流程。旧流程不受影响。
+离线托管版本试验（命令行）：在本人拥有的空白 `0700` 绝对路径下，可用 `--managed-release init ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR` 预检。加 `--apply` 后，工作目录内会保存经过核验的桌面程序、原始签名包和签名元数据，并一次切换记有当前版本与上个版本的记录。后续将 `init` 换成 `upgrade`；无须另填当前版本的三份文件。用 `--managed-release status --public-key HEX --to PRIVATE_DIR` 核验记录；`rollback` 加 `--apply` 可回退一次。旧版本文件会保留，本试验不自动清理。私有记录不是防止同一用户手动降级的机制。该命令不会运行程序、安装管理员助手或联网；启动检查可以跟随托管版本；桌面快捷入口尚未接入。旧流程不受影响。
 
 已有通过签名选中的桌面版时，可用 `--upgrade-release NEW_ARCHIVE NEW_MANIFEST NEW_SIGNATURE --public-key HEX --to PRIVATE_DIR --replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE` 离线预检。它用同一个可信公钥验证两套文件，比对私有目录中的桌面程序及当前包的程序字节，拒绝相同版本、降级和稳定版切换到 Beta。加 `--apply` 才重新验证并原子替换私有桌面程序；不会下载、启动或修改管理员程序。这里比较的是你提供的已签名当前包，不是联网更新渠道或全局防回退记录；有意回退仍使用独立的 `--select-release` 流程。
 
@@ -305,8 +302,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.89
-archive=steamos-toolbox-0.2.0-beta.89-linux-x86_64.tar.gz
+version=0.2.0-beta.90
+archive=steamos-toolbox-0.2.0-beta.90-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```

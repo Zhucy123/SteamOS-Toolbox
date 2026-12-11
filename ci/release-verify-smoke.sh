@@ -103,6 +103,15 @@ cp "$work/$next_pkg/"steamos-toolbox* "$work/$beta_pkg/"
 tar --format=ustar -C "$work" -czf "$beta" "$beta_pkg"
 "$binary" --prepare-release-manifest "$beta" > "$work/manifest-beta"
 openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$work/manifest-beta" -out "$work/signature-beta"
+last_version=100.0.0
+last_pkg="steamos-toolbox-$last_version-linux-x86_64"
+last="$work/$last_pkg.tar.gz"
+mkdir -m 700 "$work/$last_pkg"
+cp "$work/$next_pkg/"steamos-toolbox* "$work/$last_pkg/"
+printf '\n' >> "$work/$last_pkg/steamos-toolbox"
+tar --format=ustar -C "$work" -czf "$last" "$last_pkg"
+"$binary" --prepare-release-manifest "$last" > "$work/manifest-last"
+openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$work/manifest-last" -out "$work/signature-last"
 rm -- "$work/private.pem"
 selection="$work/selection/selected-steamos-toolbox"
 "$binary" --select-release "$archive" "$work/manifest" "$work/signature" --public-key "$key" --to "$work/selection"
@@ -264,3 +273,59 @@ done
 hash=$(sha256sum "$work/manifest")
 cmp "$staged/steamos-toolbox" "$managed/release-${hash%% *}/steamos-toolbox"
 echo 'Managed release kept the authenticated baseline with the desktop and atomically restored the prior receipt; no administrator executable was installed.'
+
+# Use a single managed startup config across A -> B -> C and rollback.
+cache="$work/managed-cache"
+mkdir -m 700 "$cache"
+printf '{"cache":"%s","managed_store":"%s","public_key":"%s"}\n' \
+  "$cache" "$managed" "$key" > "$startup_file"
+configuration_hash=$(sha256sum "$startup_file")
+last_release=("$last" "$work/manifest-last" "$work/signature-last")
+state_fingerprint() {
+  {
+    find "$managed" "$cache" -printf '%p\t%y\t%m\t%l\n' | LC_ALL=C sort
+    find "$managed" "$cache" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+    sha256sum "$startup_file"
+  } | sha256sum
+}
+expect_managed_startup() {
+  local snapshot output
+  snapshot=$(state_fingerprint)
+  output=$(startup_check) || return 1
+  grep -F "$1" <<< "$output" || return 1
+  [[ $(state_fingerprint) == "$snapshot" && $(sha256sum "$startup_file") == "$configuration_hash" ]]
+}
+copy_into_cache "${newer[@]}"
+expect_managed_startup "Verified startup cache update $next_version. Nothing was installed."
+manage upgrade "${newer[@]}" --apply
+expect_managed_startup 'No newer compatible startup cache package.'
+copy_into_cache "${last_release[@]}"
+expect_managed_startup "Verified startup cache update $last_version. Nothing was installed."
+manage upgrade "${last_release[@]}" --apply
+expect_managed_startup 'No newer compatible startup cache package.'
+manage rollback --apply
+expect_managed_startup "Verified startup cache update $last_version. Nothing was installed."
+
+# A valid-looking cache does not mask an invalid receipt and vice versa.
+last_sig="$cache/${last##*/}.sig"
+mv "$last_sig" "$work/healthy-cache-sig"
+head -c 64 /dev/zero > "$last_sig"
+before_bad=$(state_fingerprint)
+if startup_check; then
+  echo 'Managed check accepted a bad candidate signature' >&2
+  exit 1
+fi
+[[ $(state_fingerprint) == "$before_bad" ]]
+mv "$work/healthy-cache-sig" "$last_sig"
+receipt="$managed/managed-release-v1.json"
+cp "$receipt" "$work/healthy-receipt"
+printf '{"active":"%064d","previous":null}\n' 0 > "$receipt"
+before_bad=$(state_fingerprint)
+if startup_check; then
+  echo 'Managed check accepted an invalid receipt' >&2
+  exit 1
+fi
+[[ $(state_fingerprint) == "$before_bad" ]]
+cp "$work/healthy-receipt" "$receipt"
+expect_managed_startup "Verified startup cache update $last_version. Nothing was installed."
+echo 'One unchanged managed startup config followed three signed releases and rollback; invalid inputs were refused without writes.'
