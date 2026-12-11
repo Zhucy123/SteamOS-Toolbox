@@ -2,13 +2,13 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.100`，用于集中验证，不是正式发布。只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.101`，用于集中验证，不是正式发布。只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
 ## 运行
 
-1. 下载并解压 Linux x86_64 构建包。
+1. x86_64 设备下载并解压 Linux x86_64 构建包。另有私有 ARM64 试用构建，功能范围和限制见[适用范围和验证状态](COMPATIBILITY.md)，还没有 Steam Frame 实机验收。
 2. 在 SteamOS 上切换到桌面模式，以普通用户打开 `steamos-toolbox`。也可在解压目录运行 `./steamos-toolbox`。
 3. 先看「系统信息」里的发行版、版本和设备，再进入相应功能页。旧入口 `steamdeck-toolbox` 在压缩包里保留为别名。
 
@@ -342,8 +342,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.100
-archive=steamos-toolbox-0.2.0-beta.100-linux-x86_64.tar.gz
+version=0.2.0-beta.101
+archive=steamos-toolbox-0.2.0-beta.101-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```

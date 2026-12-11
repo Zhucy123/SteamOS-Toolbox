@@ -374,6 +374,25 @@ impl Action {
         }
     }
 
+    /// Non-x86 builds start with an explicit allowlist. Unsupported actions
+    /// cannot execute even if a caller bypasses the desktop controls.
+    pub fn allowed_on(&self, architecture: crate::system::BuildArchitecture) -> bool {
+        architecture.allows_platform_tools()
+            || matches!(
+                self,
+                Self::Flathub(_)
+                    | Self::Mirror(_, _)
+                    | Self::Install(_, _)
+                    | Self::CatalogInstall(_, _)
+                    | Self::OnlineInstall(_, _)
+                    | Self::Shortcut(_, _)
+                    | Self::ToolboxShortcut
+                    | Self::Uninstall(_, _)
+                    | Self::Update(_)
+                    | Self::VendorGuide(_)
+            )
+    }
+
     pub fn can_cancel(&self) -> bool {
         matches!(
             self,
@@ -565,6 +584,11 @@ impl Action {
     }
 
     pub fn execute(&self, cancel: &AtomicBool) -> Result<Option<String>, String> {
+        if !self.allowed_on(crate::system::BuildArchitecture::current()) {
+            return Err(
+                "This action is not available on this build architecture; no changes made.".into(),
+            );
+        }
         match self {
             Self::Flathub(scope) => flatpak::add_flathub(*scope),
             Self::Mirror(scope, m) => flatpak::set_mirror(*scope, *m),
@@ -696,5 +720,30 @@ impl Action {
             }
         }
         .map(|_| None)
+    }
+}
+
+#[cfg(test)]
+mod architecture_tests {
+    use super::*;
+    use crate::system::BuildArchitecture;
+
+    #[test]
+    fn architecture_policy_allows_portable_actions_but_blocks_platform_specific_actions() {
+        for (op, arg, expected) in [
+            ("install", "org.mozilla.firefox", true),
+            ("toolbox-desktop-shortcut", "", true),
+            ("vendor-guide", "anydesk", true),
+            ("ge-install", "latest", false),
+            ("decky-service-install", "", false),
+            ("clover-esp-backup", "/esp", false),
+            ("lsfg-native-install", "", false),
+            ("krdc-install", "", false),
+        ] {
+            let op = Action::parse(op, Scope::User, arg).unwrap();
+            assert!(op.allowed_on(BuildArchitecture::X86_64));
+            assert_eq!(op.allowed_on(BuildArchitecture::Aarch64), expected);
+            assert_eq!(op.allowed_on(BuildArchitecture::Other), expected);
+        }
     }
 }

@@ -21,6 +21,12 @@ fn main() -> ExitCode {
         println!("SteamOS Toolbox Admin {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
+    if !steamdeck_toolbox::system::BuildArchitecture::current().allows_platform_tools() {
+        eprintln!(
+            "Administrator operations are not available on this build architecture; no changes made."
+        );
+        return ExitCode::FAILURE;
+    }
     if arguments.first().map(String::as_str) == Some("watt-legacy-anchor") {
         let apply = arguments.last().is_some_and(|s| s == "--apply");
         if apply {

@@ -70,6 +70,14 @@ impl Report {
 
 fn report(view: View) -> Report {
     let mut out = Report::new();
+    let platform_tools = system::BuildArchitecture::current().allows_platform_tools();
+    if !platform_tools && matches!(view, View::Clover | View::DeckyStore | View::Gaming) {
+        out.line(
+            "此架构的试用构建不提供此平台功能。",
+            "This feature is unavailable in this architecture preview.",
+        );
+        return out;
+    }
     match view {
         View::System => {
             let info = system::inspect();
@@ -102,6 +110,17 @@ fn report(view: View) -> Report {
                 format!("Device family: {hw_en}"),
             );
             out.field("硬件", "Device", info.device);
+            out.field(
+                "构建架构",
+                "Build architecture",
+                Some(env::consts::ARCH.to_owned()),
+            );
+            if !info.build_architecture.allows_platform_tools() {
+                out.line(
+                    "非 x86_64 试用：仅开放基础检查和通用软件管理。",
+                    "Non-x86_64 preview: basic reports and general software management only.",
+                );
+            }
             out.field("内核", "Kernel", info.kernel);
             out.field("总内存", "Installed memory", info.memory.map(size));
             match info.root_readonly {
@@ -506,49 +525,54 @@ fn report(view: View) -> Report {
             );
         }
         View::Manage => {
-            let (zh, en) = match watt::inspect() {
-                watt::Status::Missing => ("未安装", "not installed"),
-                watt::Status::Active => ("已安装", "installed"),
-                watt::Status::Parked => ("已移出", "parked"),
-                watt::Status::Unknown => ("状态未知", "unrecognized state"),
-            };
-            out.line(format!("Watt Toolkit：{zh}"), format!("Watt Toolkit: {en}"));
-            for target in proton::SteamTarget::ALL {
-                out.line(
-                    format!("Proton 兼容层 · {}", target.label(false)),
-                    format!("Proton compatibility tools · {}", target.label(true)),
-                );
-                match proton::installed(target) {
-                    Ok(versions) if versions.is_empty() => {
-                        out.line("未找到已安装版本。", "No installed version found.")
-                    }
-                    Ok(versions) => {
-                        for (tag, managed) in versions {
-                            out.line(
-                                format!(
-                                    "{tag} · {}",
-                                    if managed {
-                                        "工具箱安装"
-                                    } else {
-                                        "外部安装"
-                                    }
-                                ),
-                                format!("{tag} · {}", if managed { "managed" } else { "external" }),
-                            );
+            if platform_tools {
+                let (zh, en) = match watt::inspect() {
+                    watt::Status::Missing => ("未安装", "not installed"),
+                    watt::Status::Active => ("已安装", "installed"),
+                    watt::Status::Parked => ("已移出", "parked"),
+                    watt::Status::Unknown => ("状态未知", "unrecognized state"),
+                };
+                out.line(format!("Watt Toolkit：{zh}"), format!("Watt Toolkit: {en}"));
+                for target in proton::SteamTarget::ALL {
+                    out.line(
+                        format!("Proton 兼容层 · {}", target.label(false)),
+                        format!("Proton compatibility tools · {}", target.label(true)),
+                    );
+                    match proton::installed(target) {
+                        Ok(versions) if versions.is_empty() => {
+                            out.line("未找到已安装版本。", "No installed version found.")
                         }
-                    }
-                    Err(e) => out.line(&e, &e),
-                }
-                match proton::parked_external(target) {
-                    Ok(parked) => {
-                        for name in parked {
-                            out.line(
-                                format!("{name} · 外部安装（已移出）"),
-                                format!("{name} · external (parked)"),
-                            );
+                        Ok(versions) => {
+                            for (tag, managed) in versions {
+                                out.line(
+                                    format!(
+                                        "{tag} · {}",
+                                        if managed {
+                                            "工具箱安装"
+                                        } else {
+                                            "外部安装"
+                                        }
+                                    ),
+                                    format!(
+                                        "{tag} · {}",
+                                        if managed { "managed" } else { "external" }
+                                    ),
+                                );
+                            }
                         }
+                        Err(e) => out.line(&e, &e),
                     }
-                    Err(e) => out.line(&e, &e),
+                    match proton::parked_external(target) {
+                        Ok(parked) => {
+                            for name in parked {
+                                out.line(
+                                    format!("{name} · 外部安装（已移出）"),
+                                    format!("{name} · external (parked)"),
+                                );
+                            }
+                        }
+                        Err(e) => out.line(&e, &e),
+                    }
                 }
             }
             out.line(
@@ -741,6 +765,8 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
     use slint::ComponentHandle;
     let app = Toolbox::new()?;
     app.set_clover_only(clover_only);
+    let platform_tools = system::BuildArchitecture::current().allows_platform_tools();
+    app.set_limited_architecture(!platform_tools);
     app.set_calibrate_sticks(device_tools::Calibration::Thumbsticks.available());
     app.set_calibrate_triggers(device_tools::Calibration::Triggers.available());
     let prefs = steamdeck_toolbox::preferences::read();
@@ -1020,6 +1046,15 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
             flatpak::Scope::User
         };
         match Action::parse(op, scope, target.as_str()) {
+            Ok(action) if !action.allowed_on(system::BuildArchitecture::current()) => {
+                app.set_notice_zh("此构建架构暂不支持该操作，未作改动。".into());
+                app.set_notice_en(
+                    "This action is unavailable on this build architecture. No changes made."
+                        .into(),
+                );
+                app.set_confirming(false);
+                request.borrow_mut().take();
+            }
             Ok(action) => {
                 app.set_notice_zh(action.plan(false).into());
                 app.set_notice_en(action.plan(true).into());
@@ -1117,7 +1152,7 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
         }
     });
     app.invoke_load(if clover_only { 7 } else { 0 });
-    if !clover_only {
+    if !clover_only && platform_tools {
         let weak = app.as_weak();
         std::thread::spawn(move || {
             use steamdeck_toolbox::startup_cache::{
@@ -1198,6 +1233,10 @@ fn action_cli(args: &[String]) -> ExitCode {
         }
     }
     match Action::parse(op, scope, target.unwrap_or("")) {
+        Ok(action) if !action.allowed_on(system::BuildArchitecture::current()) => {
+            eprintln!("This action is not available on this build architecture; no changes made.");
+            ExitCode::FAILURE
+        }
         Ok(action) if !apply => {
             println!(
                 "Plan: {}\nNo changes made. Add --apply to confirm.",
@@ -1224,7 +1263,35 @@ fn action_cli(args: &[String]) -> ExitCode {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
+    let command = args.first().map(String::as_str);
+    if !system::BuildArchitecture::current().allows_platform_tools()
+        && matches!(
+            command,
+            Some(
+                "--check-startup-cache"
+                    | "--check-startup-https"
+                    | "--managed-release"
+                    | "--check-cached-update"
+                    | "--upgrade-release"
+                    | "--select-release"
+                    | "--stage-release"
+                    | "--prepare-release-manifest"
+                    | "--verify-release"
+                    | "--decky-state-restore"
+                    | "--decky-state-park"
+                    | "--decky-state-backup"
+                    | "--decky-state-rehearse"
+                    | "--clover-order-plan"
+                    | "--clover-settings"
+                    | "--check-watt-legacy-trust"
+                    | "--legacy-desktop"
+            )
+        )
+    {
+        eprintln!("This command is not available on this build architecture; no changes made.");
+        return ExitCode::FAILURE;
+    }
+    match command {
         Some("--help" | "-h") => println!(
             "SteamOS Toolbox\n\nRun without arguments for the desktop app.\nProton actions accept a -flatpak suffix to select Flatpak Steam.\n--import-legacy-preferences [--apply]\n--prepare-release-manifest ARCHIVE\n--verify-release ARCHIVE MANIFEST SIGNATURE --public-key HEX\n--stage-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to NEW_ABSOLUTE_DIR\n--check-watt-legacy-trust DER_SHA256\n--legacy-desktop park|restore [--apply]\n--check-startup-cache\n--check-startup-https\n--managed-release init|upgrade ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR [--apply]\n--managed-release status|rollback --public-key HEX --to PRIVATE_DIR [--apply only for rollback]\n--managed-release launch --public-key HEX --to PRIVATE_DIR [--version]\n--managed-release shortcut --public-key HEX --to PRIVATE_DIR [--apply]\n--managed-release fetch HTTPS_DIRECTORY --public-key HEX --to PRIVATE_DIR [--apply]\n--check-cached-update CACHE --public-key HEX --to PRIVATE_DIR --current ARCHIVE MANIFEST SIGNATURE\n--upgrade-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR --replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE [--apply]\n--select-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR [--replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE]\n--decky-state-backup [--apply]\n--decky-state-rehearse decky-state-ID [--apply]\n--decky-state-restore|--decky-state-park decky-state-ID settings|data [--apply]\n--clover-settings opens the standalone settings window.\n--clover-order-plan MOUNT previews a verified existing Clover entry first, read only.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store|decky-services|decky-retirement|watt-legacy-anchor|clover|device [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-shortcut|uninstall|update|ge-install|ge-remove|proton-offline|proton-external-park|proton-external-restore|cachy-install|cachy-remove|dw-install|dw-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|vendor-guide|zram-export|zram-pause|zram-resume|deck-calibrate-sticks|deck-calibrate-triggers|hosts-steam-draft|ntfs-image-boot-rehearse|ntfs-image-backup-boot-rehearse|ntfs-image-zeroed-primary-rehearse|ntfs-image-zeroed-backup-rehearse|ntfs-draft|ntfs-rollback|ntfs-mount-ro|ntfs-unmount|ntfs-check|ntfs-flags|ntfs-hibernation|ntfs-register-ro|ntfs-unregister|clover-backup|clover-rehearse|clover-esp-backup|clover-esp-rehearse|clover-esp-verify|esp-image-capture|esp-image-import|esp-image-verify|esp-image-rehearse|clover-upstream-stage|clover-upstream-candidate|clover-upstream-migrate|clover-release-stage|clover-release-verify|clover-release-rehearse|clover-restore-missing|clover-restore-park|clover-install-new|clover-vendor-install-new|clover-vendor-install-park|clover-install-rollback|clover-tree-replace|clover-tree-rollback|clover-tree-recover|clover-loader-update|clover-loader-rollback|clover-settings-draft|clover-settings-apply|clover-settings-rollback|clover-settings-shortcut|toolbox-desktop-shortcut|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-vendor-install|decky-vendor-update|decky-store-install|decky-store-update|decky-service-install|decky-service-install-stopped|decky-service-update|decky-service-rollback-update|decky-service-activate|decky-service-remove|decky-service-start|decky-service-stop|lsfg-flatpak-install|lsfg-flatpak-remove|lsfg-native-install|lsfg-native-remove|lsfg-native-restore|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore|krdc-install|krdc-launch|krdc-remove|watt-install|watt-launch|watt-remove|watt-restore [target] [--user|--system] [--apply]"
         ),
@@ -1732,6 +1799,10 @@ fn main() -> ExitCode {
 }
 
 fn run_gui(clover_only: bool) -> ExitCode {
+    if clover_only && !system::BuildArchitecture::current().allows_platform_tools() {
+        eprintln!("Clover settings are unavailable on this build architecture.");
+        return ExitCode::FAILURE;
+    }
     #[cfg(feature = "gui")]
     {
         if let Err(error) = gui(clover_only) {

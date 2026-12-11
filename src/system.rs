@@ -14,12 +14,40 @@ pub enum DeviceFamily {
     Unknown,
 }
 
+/// The build target controls eligibility of this version's platform-specific
+/// artifacts. Do not infer firmware or hardware compatibility from OS ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildArchitecture {
+    X86_64,
+    Aarch64,
+    Other,
+}
+
+impl BuildArchitecture {
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "x86_64" => Self::X86_64,
+            "aarch64" => Self::Aarch64,
+            _ => Self::Other,
+        }
+    }
+
+    pub fn current() -> Self {
+        Self::from_name(env::consts::ARCH)
+    }
+
+    pub fn allows_platform_tools(self) -> bool {
+        self == Self::X86_64
+    }
+}
+
 #[derive(Debug)]
 pub struct System {
     pub os: Option<String>,
     pub os_id: Option<String>,
     pub version: Option<String>,
     pub host_os: HostOs,
+    pub build_architecture: BuildArchitecture,
     pub vendor: Option<String>,
     pub family: DeviceFamily,
     pub kernel: Option<String>,
@@ -92,8 +120,7 @@ pub fn inspect() -> System {
     let os_id = property(&release, "ID");
     let version = property(&release, "VERSION_ID");
     let host_os = classify_os(os_id.as_deref());
-    let kernel =
-        read_trimmed("/proc/sys/kernel/osrelease").map(|v| format!("{} · {v}", env::consts::ARCH));
+    let kernel = read_trimmed("/proc/sys/kernel/osrelease");
     let device = read_trimmed("/sys/class/dmi/id/product_name");
     let vendor = read_trimmed("/sys/class/dmi/id/sys_vendor");
     let family = classify_device(vendor.as_deref(), device.as_deref());
@@ -116,6 +143,7 @@ pub fn inspect() -> System {
         os_id,
         version,
         host_os,
+        build_architecture: BuildArchitecture::current(),
         vendor,
         family,
         kernel,

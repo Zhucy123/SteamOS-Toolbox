@@ -31,6 +31,7 @@ export component Toolbox inherits Window {
     }
 
     in property <bool> clover-only;
+    in property <bool> limited-architecture;
     in property <[string]> clover-mounts;
     in property <[string]> clover-vendor-mounts;
     out property <bool> clover-vendor-available: !root.about && root.page == 7 && root.clover-vendor-mounts.length > 1;
@@ -158,7 +159,7 @@ export component Toolbox inherits Window {
                 primary: root.page == 4;
                 clicked => { root.load(4); }
             }
-            Button {
+            if !root.limited-architecture : Button {
                 text: root.english ? "Gaming" : "游戏平台";
                 enabled: !root.busy && !root.confirming;
                 primary: root.page == 5;
@@ -177,7 +178,7 @@ export component Toolbox inherits Window {
                 : (root.page == 0 ? (root.english ? "SYSTEM OVERVIEW" : "系统概览")
                   : root.page == 1 ? (root.english ? "INSTALLED APPLICATIONS" : "已安装应用")
                   : root.page == 2 ? (root.english ? "LIBRARY SIZE PREVIEW" : "游戏库占用预览")
-                  : root.page == 3 ? (root.english ? "APPLICATIONS & GE-PROTON" : "应用与 GE-PROTON")
+                  : root.page == 3 ? (root.limited-architecture ? (root.english ? "APPLICATIONS" : "应用管理") : (root.english ? "APPLICATIONS & GE-PROTON" : "应用与 GE-PROTON"))
                   : root.page == 4 ? (root.english ? "SYSTEM CHECKS & DRAFTS" : "高级检查与草稿")
                   : root.page == 7 ? (root.english ? "CLOVER SETTINGS" : "Clover 引导设置")
                   : root.page == 8 ? (root.english ? "DEVICE & HOSTS TOOLS" : "设备与 Hosts 工具")
@@ -199,7 +200,10 @@ export component Toolbox inherits Window {
                 spacing: 8px;
                 operation := ComboBox {
                     enabled: !root.busy && !root.confirming;
-                    model: root.english ? ["Add Flathub", "Install from catalog", "Uninstall app", "Update Flatpaks", "Install Proton tools", "Remove Proton tool", "Back up shaders", "Restore shaders", "Delete shader backup", "Back up Proton prefix", "Restore Proton prefix", "Delete Proton backup and its saves"]
+                    model: root.limited-architecture
+                        ? (root.english ? ["Add Flathub", "Install from catalog", "Uninstall app", "Update Flatpaks"]
+                                        : ["添加 Flathub", "从软件库安装", "卸载应用", "更新 Flatpak"])
+                        : root.english ? ["Add Flathub", "Install from catalog", "Uninstall app", "Update Flatpaks", "Install Proton tools", "Remove Proton tool", "Back up shaders", "Restore shaders", "Delete shader backup", "Back up Proton prefix", "Restore Proton prefix", "Delete Proton backup and its saves"]
                                         : ["添加 Flathub", "从软件库安装", "卸载应用", "更新 Flatpak", "安装 Proton 兼容层", "卸载 Proton 兼容层", "备份着色器", "恢复着色器", "永久删除着色器备份", "备份 Proton 前缀", "恢复 Proton 前缀", "永久删除 Proton 备份及存档"];
                     selected => { target.text = ""; }
                 }
@@ -244,7 +248,7 @@ export component Toolbox inherits Window {
                        source.current-index == 3 ? "ustc-mobile" : source.current-index == 4 ? "cernet" : "official"); }
                 }
             }
-            HorizontalLayout {
+            if !root.limited-architecture : HorizontalLayout {
                 spacing: 8px;
                 watt-action := ComboBox {
                     horizontal-stretch: 1;
@@ -258,7 +262,7 @@ export component Toolbox inherits Window {
                     clicked => { root.preview(74 + watt-action.current-index, false, ""); }
                 }
             }
-            HorizontalLayout {
+            if !root.limited-architecture : HorizontalLayout {
                 spacing: 8px;
                 remote-vendor-action := ComboBox {
                     horizontal-stretch: 1;
@@ -525,7 +529,7 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(plugin-op.current-index >= 4 ? 81 + plugin-op.current-index : 17 + plugin-op.current-index, false, plugin-target.text); }
             }
         }
-        if !root.about && root.page == 4 : HorizontalLayout {
+        if !root.about && !root.limited-architecture && root.page == 4 : HorizontalLayout {
             spacing: 8px;
             profile := ComboBox {
                 model: root.english ? ["Conservative ZRAM draft", "Balanced ZRAM draft"] : ["保守 ZRAM 草稿", "均衡 ZRAM 草稿"];
@@ -538,7 +542,7 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(11, false, profile.current-index == 0 ? "conservative" : "balanced"); }
             }
         }
-        if !root.about && root.page == 4 : HorizontalLayout {
+        if !root.about && !root.limited-architecture && root.page == 4 : HorizontalLayout {
             spacing: 8px;
             zram-device := LineEdit {
                 horizontal-stretch: 1;
@@ -556,7 +560,7 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(53, false, zram-device.text == "" ? "zram0" : zram-device.text); }
             }
         }
-        if !root.about && root.page == 4 && root.windows-detected : HorizontalLayout {
+        if !root.about && !root.limited-architecture && root.page == 4 && root.windows-detected : HorizontalLayout {
             spacing: 8px;
             ntfs-input := LineEdit {
                 horizontal-stretch: 1;
@@ -574,7 +578,7 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(ntfs-operation.current-index < 3 ? 47 + ntfs-operation.current-index : ntfs-operation.current-index < 5 ? 9 + ntfs-operation.current-index : ntfs-operation.current-index < 7 ? 45 + ntfs-operation.current-index : ntfs-operation.current-index == 7 ? 78 : 87, false, ntfs-input.text); }
             }
         }
-        if !root.about && (root.page == 4 || root.page == 7) : HorizontalLayout {
+        if !root.about && !root.limited-architecture && (root.page == 4 || root.page == 7) : HorizontalLayout {
             spacing: 8px;
             clover-input := LineEdit {
                 horizontal-stretch: 1;
@@ -592,7 +596,7 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(15, false, clover-input.text); }
             }
         }
-        if !root.about && (root.page == 4 || root.page == 7) : HorizontalLayout {
+        if !root.about && !root.limited-architecture && (root.page == 4 || root.page == 7) : HorizontalLayout {
             spacing: 8px;
             esp-input := LineEdit {
                 horizontal-stretch: 1;
@@ -612,7 +616,7 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(esp-operation.current-index <= 5 ? 79 + esp-operation.current-index : 90 + esp-operation.current-index, false, esp-input.text); }
             }
         }
-        if !root.about && root.page == 4 : HorizontalLayout {
+        if !root.about && !root.limited-architecture && root.page == 4 : HorizontalLayout {
             spacing: 8px;
             Button {
                 text: root.english ? "Clover settings" : "Clover 引导设置";
