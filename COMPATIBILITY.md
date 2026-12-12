@@ -7,11 +7,11 @@
 | SteamOS x86_64 桌面模式 | 本项目的主要目标。先按发行版、软件能力和设备识别，再决定具体操作是否可用。 |
 | Steam Deck 的 SteamOS | 属于目标范围，也是设备专属功能的一种来源。 |
 | 非 Steam Deck 的 x86_64 SteamOS（例如 Legion Go S） | 同样属于目标范围。没有经过该机型实机验证的功能，不承诺已经兼容。 |
-| Linux ARM64（aarch64） | 私有试用构建：系统和应用清单、基础报告、通用 Flatpak 软件管理。仅验证原生 ARM64 Ubuntu 桌面构建与启动，不代表 Steam Frame 或其他 SteamOS ARM64 硬件已兼容。 |
+| Linux ARM64（aarch64） | 私有试用构建：系统和应用清单、基础报告、通用 Flatpak 软件管理。计划在原生 ARM64 Ubuntu 验证桌面构建与启动，目前尚未通过该项验证。未验证 Steam Frame 或其他 SteamOS ARM64 设备。 |
 | 其他架构 | 无预编译包；x86_64 构建不是通用二进制。 |
 | Bazzite、其他 Linux | 部分通用操作可能可用；不作为 SteamOS 本身，也不是当前主要验收目标。 |
 
-设备能否安装 SteamOS 由 Valve 说明，不由工具箱决定。 [Valve 的 Steam Frame 规格](https://store.steampowered.com/hardware/steamframe)列出的 ARM64 不是 x86_64。ARM64 构建有单独包与校验文件，不包含管理员工具，也不启用 Clover、Decky、Proton 安装、系统写入或现有 x86_64 签名更新通道。参见 [Valve 的 SteamOS 安装与修复说明](https://help.steampowered.com/en/faqs/view/65B4-2AA3-5F37-4227)。Wayland 与 X11 取决于本机图形环境。发版 CI 用实际归档在独立运行环境测试两种图形会话，并生成中文截图，具体结果以对应版本运行记录为准。内置简体中文界面字形，无需另外安装中文字体以显示固定界面。
+设备能否安装 SteamOS 由 Valve 说明，不由工具箱决定。 [Valve 的 Steam Frame 规格](https://store.steampowered.com/hardware/steamframe)列出的 ARM64 不是 x86_64。ARM64 工作流设计为生成单独归档与校验文件，当前尚无已验证归档，不包含管理员工具，也不启用 Clover、Decky、Proton 安装、系统写入或现有 x86_64 签名更新通道。参见 [Valve 的 SteamOS 安装与修复说明](https://help.steampowered.com/en/faqs/view/65B4-2AA3-5F37-4227)。Wayland 与 X11 取决于本机图形环境。只有该版本的具体运行证据才能证明 X11 或 Wayland 已验证。x86_64 本地交接包随附按归档与源码绑定的测试覆盖表；无窗口的软件渲染不算桌面会话通过。内置简体中文界面字形，无需另外安装中文字体以显示固定界面。
 
 ## 功能按什么判断
 

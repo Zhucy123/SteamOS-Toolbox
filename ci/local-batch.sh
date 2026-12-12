@@ -24,19 +24,29 @@ if (( $# )); then
     compiler=$(rustc --version)
     command -v readelf >/dev/null
 fi
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+record() {
+    printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$work/checks.tsv"
+}
 for script in ci/*.sh; do bash -n "$script"; done
 cargo fmt --check
+record lint PASS 'Shell syntax and Rust format'
+PYTHONDONTWRITEBYTECODE=1 python3 ci/test_publish_handoff.py
+record handoff-evidence-test PASS 'Evidence validation and atomic publication fixtures'
 cargo test --locked --no-default-features
+record no-default-tests PASS 'Cargo suite; ignored cases are not included'
 cargo test --locked --release
+record release-tests PASS 'Cargo suite including software rendering; ignored cases are not included'
 cargo build --locked --release
 if [[ -x /usr/bin/systemctl ]]; then
     cargo test --locked --release --lib offline_systemctl_observes_disabled_then_missing_then_disabled -- --ignored
+    record decky-unit PASS 'Offline user unit fixture'
 else
+    record decky-unit SKIPPED 'systemctl unavailable'
     echo 'SKIP offline user-unit file check (need systemctl)'
 fi
 
-work=$(mktemp -d)
-trap 'rm -rf -- "$work"' EXIT
 target_dir=${CARGO_TARGET_DIR:-target}
 case ${CARGO_BUILD_TARGET:-} in
     '') ;;
@@ -44,44 +54,45 @@ case ${CARGO_BUILD_TARGET:-} in
     *) echo 'Local batch packages only x86_64-unknown-linux-gnu.' >&2; exit 2 ;;
 esac
 bin=$(realpath "$target_dir/release")
-if [[ -n $handoff || -n ${TOOLBOX_JAMMY_ROOT:-} ]]; then
-    bash ci/check-glibc.sh "$bin"
-fi
-if [[ -n ${TOOLBOX_JAMMY_ROOT:-} ]]; then
-    jammy_args=("$TOOLBOX_JAMMY_ROOT" "$bin")
-    if [[ ${TOOLBOX_JAMMY_GUI_LIBS:-0} == 1 ]]; then jammy_args+=(--gui-libs); fi
-    bash ci/jammy-cli-smoke.sh "${jammy_args[@]}"
-else
-    echo 'SKIP Ubuntu 22.04 CLI runtime (set TOOLBOX_JAMMY_ROOT to verified Ubuntu Base)'
-fi
 tool="$bin/steamos-toolbox"
 if [[ -n ${TOOLBOX_ASKLINK_PACKAGE:-} ]]; then
     export TOOLBOX_ASKLINK_PACKAGE
     TOOLBOX_ASKLINK_PACKAGE=$(realpath -- "$TOOLBOX_ASKLINK_PACKAGE")
     cargo test --locked --release asklink_ -- --ignored
+    record asklink-archive PASS 'Pinned vendor package; no remote session'
 else
+    record asklink-archive SKIPPED 'No vendor package supplied'
     echo 'SKIP AskLink vendor archive (set TOOLBOX_ASKLINK_PACKAGE)'
 fi
 if [[ -n ${TOOLBOX_CLOVER_ZIP:-} ]]; then
     bash ci/clover-upstream-smoke.sh "$tool" "$TOOLBOX_CLOVER_ZIP"
+    record clover-archive PASS 'Pinned upstream archive; no live EFI write'
 else
+    record clover-archive SKIPPED 'No upstream ZIP supplied'
     echo 'SKIP Clover vendor archive (set TOOLBOX_CLOVER_ZIP)'
 fi
 bash ci/decky-state-smoke.sh "$tool"
+record decky-user-state PASS 'User data fixture'
 if [[ -n ${TOOLBOX_ZRAM_GENERATOR:-} ]]; then
     bash ci/zram-generator-smoke.sh "$bin/steamos-toolbox-admin" "$TOOLBOX_ZRAM_GENERATOR"
+    record zram-generator PASS 'Isolated generator fixture'
 else
+    record zram-generator SKIPPED 'No generator supplied'
     echo 'SKIP isolated zram unit generation (set TOOLBOX_ZRAM_GENERATOR)'
 fi
 if command -v mkfs.vfat >/dev/null && command -v fsck.vfat >/dev/null; then
     bash ci/esp-image-smoke.sh "$tool"
+    record esp-image PASS 'Regular file image only'
 else
+    record esp-image SKIPPED 'Image tooling unavailable'
     echo 'SKIP regular ESP image tests (need dosfstools)'
 fi
 if command -v mkntfs >/dev/null && command -v ntfsfix >/dev/null && command -v blkid >/dev/null; then
     cargo test --locked --no-default-features --lib real_ntfs_image_dirty_bit_mirror_and_read_only_descriptor -- --ignored
     bash ci/ntfs-boot-image-smoke.sh "$tool"
+    record ntfs-image PASS 'Regular file image only'
 else
+    record ntfs-image SKIPPED 'Image tooling unavailable'
     echo 'SKIP regular NTFS image tests (need mkntfs, ntfsfix and blkid)'
 fi
 
@@ -109,10 +120,33 @@ if [[ -n $handoff ]]; then pack | cmp "$work/$pkg.tar.gz" -; fi
 mkdir "$work/out"
 tar -C "$work/out" -xzf "$work/$pkg.tar.gz"
 app="$work/out/$pkg"
+if [[ -n $handoff || -n ${TOOLBOX_JAMMY_ROOT:-} ]]; then
+    bash ci/check-glibc.sh "$app"
+    record glibc-ceiling PASS 'Both archived executables at or below GLIBC 2.35'
+else
+    record glibc-ceiling SKIPPED 'No handoff or Jammy runtime requested'
+fi
+if [[ -n ${TOOLBOX_JAMMY_ROOT:-} ]]; then
+    jammy_args=("$TOOLBOX_JAMMY_ROOT" "$app")
+    if [[ ${TOOLBOX_JAMMY_GUI_LIBS:-0} == 1 ]]; then jammy_args+=(--gui-libs); fi
+    bash ci/jammy-cli-smoke.sh "${jammy_args[@]}"
+    record jammy-cli PASS 'Extracted application and admin helper using Ubuntu 22.04 libraries'
+    if [[ ${TOOLBOX_JAMMY_GUI_LIBS:-0} == 1 ]]; then
+        record jammy-gui-libs PASS 'Library dependency resolution only, not a desktop session'
+    else
+        record jammy-gui-libs SKIPPED 'Graphical library check not requested'
+    fi
+else
+    record jammy-cli SKIPPED 'No verified Ubuntu Base supplied'
+    record jammy-gui-libs SKIPPED 'No verified Ubuntu Base supplied'
+    echo 'SKIP Ubuntu 22.04 CLI runtime (set TOOLBOX_JAMMY_ROOT to verified Ubuntu Base)'
+fi
 "$app/steamdeck-toolbox" --version
 "$app/steamos-toolbox" --inspect system --en
 bash ci/release-verify-smoke.sh "$app/steamos-toolbox" "$work/$pkg.tar.gz"
+record signed-offline PASS 'Exact archive; ephemeral test key'
 bash ci/signed-update-https-smoke.sh "$app/steamos-toolbox" "$work/$pkg.tar.gz"
+record signed-https PASS 'Loopback only; ephemeral TLS and signing keys'
 if [[ -n ${DISPLAY:-} ]] && command -v xwininfo >/dev/null; then
     check_window() (
         SLINT_BACKEND=winit-software WINIT_UNIX_BACKEND=x11 "$app/$1" &
@@ -131,9 +165,15 @@ if [[ -n ${DISPLAY:-} ]] && command -v xwininfo >/dev/null; then
     )
     check_window steamos-toolbox "SteamOS Toolbox"
     check_window clover-settings "SteamOS Toolbox - Clover Settings"
+    record x11-windows PASS 'Both packaged windows mapped on X11'
 else
+    record x11-windows SKIPPED 'No test display or xwininfo'
     echo 'SKIP X11 windows (use a clean X11 test display and xwininfo)'
 fi
+record wayland-session NOT_TESTED 'No compositor test in this batch'
+record arm64-native NOT_TESTED 'x86_64 batch'
+record steamos-hardware NOT_TESTED 'No actual device, disk, firmware or service changes'
+record project-signature NOT_TESTED 'Unsigned candidate; test keys are not release keys'
 if [[ -n $handoff ]]; then
     [[ $(source_tree) == "$tree" ]] || { echo 'Sources changed during testing.' >&2; exit 1; }
     "$tool" --prepare-release-manifest "$work/$pkg.tar.gz" >"$work/release.manifest"
@@ -149,8 +189,14 @@ if [[ -n $handoff ]]; then
         done
         printf 'No project key or signature. Verify origin separately. No SteamOS hardware acceptance.\n'
     } > "$work/build-info.txt"
-    (cd "$work"; sha256sum "$pkg.tar.gz" release.manifest build-info.txt > SHA256SUMS)
-    # Publish only these four files. Never include test keys, the test feed or HOME.
+    {
+        printf 'git_tree\t%s\narchive\t%s\narchive_sha256\t%s\n' \
+            "$tree" "$pkg.tar.gz" "$(sha256sum "$work/$pkg.tar.gz" | cut -d' ' -f1)"
+        printf 'check\tresult\tdetail\n'
+        cat "$work/checks.tsv"
+    } >"$work/verification.tsv"
+    (cd "$work"; sha256sum "$pkg.tar.gz" release.manifest build-info.txt verification.tsv > SHA256SUMS)
+    # Do not publish test keys, the test feed, runtime logs or HOME.
     python3 ci/publish-handoff.py "$work" "$pkg.tar.gz" "$handoff"
     (cd "$handoff"; sha256sum --strict -c SHA256SUMS)
     echo "Unsigned candidate saved to $handoff"
