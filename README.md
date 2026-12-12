@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.102`，用于集中验证，不是正式发布。只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.104`，用于集中验证，不是正式发布。只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -25,7 +25,13 @@
 | 高级维护 | UEFI、NTFS、Swap 和 ZRAM 诊断；受条件限制的 Clover 备份与回退、NTFS 只读持久登记和下次开机内存设置；高风险写入须另行确认 |
 | 界面 | 中英文、深浅色、偏好记忆 |
 
-是否能使用某项功能，取决于本机实际安装、权限和硬件。已实现的引导和内存写入操作仍需按条件使用并做实机验收。真实 NTFS 磁盘修复、Windows 休眠处理、Decky 系统级安装和运行、正式签名发布渠道及部分厂商安装仍未迁移。旧 Decky 标准服务的退役和数据备份恢复不等同于系统级安装。参见[当前功能](FEATURES.md)和[完整替换清单](PARITY.md)。
+是否能使用某项功能，取决于本机实际安装、权限和硬件。已实现的引导和内存写入操作仍需按条件使用并做实机验收。本版支持在 Windows 端核对和修复数据卷的脚本导出，以及禁用状态下的 Decky 系统单元管理。SteamOS 直接修盘、清除休眠状态、系统级 Decky 自动启用、部分厂商软件和正式发布渠道仍未完成。参见[当前功能](FEATURES.md)和[完整替换清单](PARITY.md)。
+
+## 高级操作的验证范围
+
+**主 EFI 上的 Clover**。仅在备有独立恢复介质的可丢弃测试系统上使用。预览 `--action clover-primary-reinstall '/esp|GPT-PARTUUID|clover-vendor-ID|esp-files-ID'`，回退预览 `--action clover-primary-rollback '/esp|GPT-PARTUUID|clover-primary-ID'`。要求当前直接从目标分区首位 SteamOS 启动项启动、没有 BootNext、Secure Boot 已关闭。重装要求匹配完整分区文件备份、原有受支持的官方加载器及固定 5176 手动菜单候选。只交换 `EFI/CLOVER`，保留旧目录及回退记录，不改启动顺序。回退复核分区、两个目录和其余文件。交换失败时先核对两份目录和记录，避免直接重启。断电仍有损坏文件系统的风险。
+
+**Windows 数据盘**。用 `--action ntfs-windows-recovery 'GPT-PARTUUID|NTFS-UUID'` 预览，确认导出时加 `--apply`。核对输出的 SHA-256 后在 Windows 审阅 `Check-DataVolume.ps1`。先恢复休眠的 Windows，备份数据，再用 Windows 管理员 PowerShell 运行。无参数时只核对唯一 GPT 数据分区和 NTFS 序列号。可单独用 `-Scan` 扫描。仅在关闭占用程序、确认可离线后才考虑 `-Repair`，还需输入完整序列号并确认 [Repair-Volume](https://learn.microsoft.com/en-us/powershell/module/storage/repair-volume?view=windowsserver2025-ps)。修复会使卷离线并写盘，无法由工具箱撤销。完成后完整关闭 Windows。SteamOS 不运行脚本、不写入目标分区、不删除休眠文件。
 
 ## 命令行
 
@@ -100,9 +106,13 @@ Flatpak 操作默认当前用户，可显式传 `--user` 或 `--system`。退回
 
 Steam 缓存操作只在已识别、当前用户拥有的游戏库内执行，先退出 Steam 和游戏。备份是在同一文件系统移出目录，不立即释放空间。永久清理只允许已验证的工具箱备份，不会删除活动缓存或前缀；旧版无凭据的着色器备份可先恢复再备份。删除 Proton 备份可能永久丢失其中的本地存档、模组和设置，必须额外输入 `#DELETE-SAVES`，再确认执行。需要保留已生成的新前缀时，不要覆盖它；应用会拒绝恢复。
 
-Decky 本地管理仅支持已有、当前用户可维护的标准安装。安装/更新需要可信上游 ZIP 与单独核对的 SHA-256；官方商店入口按 ID 和确切版本解析下载，只接受上游标准 CDN 和目录 SHA-256，不支持任意下载地址。可在原生 Steam 的 x86_64 SteamOS 安装或卸载单独的非 root Decky 用户服务；不覆盖既有官方服务，不支持 root 插件或 ZIP 之外的二进制。安装会为当前用户启用 Steam CEF 本地调试，需重启 Steam；卸载只撤销本工具箱创建且未被改动的标记，并保留插件与设置。用户服务暂不使用 Decky 内置更新器。退出 Decky 后才允许操作；更新与卸载都会保留插件目录备份，不删除设置。恢复可交换同一插件的两份版本；已有备份时不再覆盖，请先自行归档旧副本。
+Decky 插件本地管理仅支持已有、当前用户可维护的标准安装。安装/更新需要可信上游 ZIP 与单独核对的 SHA-256；官方商店入口按 ID 和确切版本解析下载，只接受上游标准 CDN 和目录 SHA-256，不支持任意下载地址。可在原生 Steam 的 x86_64 SteamOS 安装或卸载单独的非 root Decky 用户服务；不覆盖既有官方服务，不支持 root 插件或 ZIP 之外的二进制。安装会为当前用户启用 Steam CEF 本地调试，需重启 Steam；卸载只撤销本工具箱创建且未被改动的标记，并保留插件与设置。用户服务暂不使用 Decky 内置更新器。退出 Decky 后才允许操作；更新与卸载都会保留插件目录备份，不删除设置。恢复可交换同一插件的两份版本；已有备份时不再覆盖，请先自行归档旧副本。
 
-旧工具箱安装的 AnyDesk 用户便携版，可在远程工具菜单确认后原样移出或恢复。先退出 AnyDesk；仅当原目录、旧桌面快捷方式和命令链接形状一致时才移出，不运行或删除程序文件，不覆盖其他安装。快捷方式与命令链接本身不修改，移出期间会暂时失效。Flatpak、系统包、个人设置不受影响。此功能不安装或更新 AnyDesk。远程工具也可单独暂存 AskLink 4.4.2.6 的 x86_64 官方程序和资源（由工具箱核对固定下载的 SHA-256，不是厂商签名）。暂存不使用包管理器或提权，不改系统、不创建服务或自启，不会打开应用。运行所需的音频和 X11 库及 SteamOS 兼容性尚待实机确认。若厂商下载在当前网络不可用，先从官方站点取得固定版本的 DEB，再用 `--action asklink-stage /绝对路径/AskLink-4.4.2.6-x86_64.deb --apply` 离线暂存；两条路径验证同一 SHA-256。
+另有管理员助手命令 `decky-system install|update|rollback|remove|restore ACCOUNT`，默认只预览。只管理由工具箱创建的系统单元，限制为标准本地普通账号。安装时从标准输入读取 [Decky 官方发布](https://github.com/SteamDeckHomebrew/decky-loader/releases)的 x86_64 PluginLoader 3.3.0 或 3.3.1，升级仅允许从前者到后者，回退需要保留的旧版。应用时核对固定大小和 SHA-256。单元保持禁用，移除只归档单元，保留版本文件与用户数据。遇到活动服务、配置冲突或 systemd 尚未重新读取单元时会拒绝操作。该入口不重载服务、不设置 Steam CEF、不启用插件，也不支持以 root 身份运行插件。切勿以管理员身份直接运行用户可写目录中的程序。
+
+远程工具支持当前用户的 [AnyDesk Flatpak](https://flathub.org/apps/com.anydesk.Anydesk) 和 KRDC。命令为 `--action anydesk-install`、`anydesk-update`、`anydesk-launch`、`anydesk-remove`，KRDC 使用 `krdc-` 前缀。安装与更新要求官方 Flathub 的 x86_64 稳定分支。启动时不传入连接目标。卸载保留设置和共享运行库。
+
+旧工具箱安装的 AnyDesk 用户便携版，可在远程工具菜单确认后原样移出或恢复。先退出 AnyDesk；仅当原目录、旧桌面快捷方式和命令链接形状一致时才移出，不运行或删除程序文件，不覆盖其他安装。快捷方式与命令链接本身不修改，移出期间会暂时失效。Flatpak、系统包、个人设置不受影响。旧便携版由单独入口管理。远程工具也可单独暂存 AskLink 4.4.2.6 的 x86_64 官方程序和资源（由工具箱核对固定下载的 SHA-256，不是厂商签名）。暂存不使用包管理器或提权，不改系统、不创建服务或自启，不会打开应用。运行所需的音频和 X11 库及 SteamOS 兼容性尚待实机确认。若厂商下载在当前网络不可用，先从官方站点取得固定版本的 DEB，再用 `--action asklink-stage /绝对路径/AskLink-4.4.2.6-x86_64.deb --apply` 离线暂存；两条路径验证同一 SHA-256。
 
 管理页按目录状态提供 AskLink 操作。发现目录只表示存在，请先退出应用，再选择校验、移出或恢复。命令行默认预览，加 `--apply` 执行。
 
@@ -113,7 +123,9 @@ Decky 本地管理仅支持已有、当前用户可维护的标准安装。安�
 ./steamos-toolbox --action asklink-restore
 ```
 
-仅处理 `~/.local/share/steamos-toolbox/` 下的 `asklink-4.4.2.6` 与 `.asklink-4.4.2.6-parked`。校验对两种状态都有效。它逐项核对文件名、权限、归属、来源记录和三份程序资源的固定 SHA-256。链接、额外文件、改动或两处并存会阻止移动。移出后禁止重复暂存，恢复时不覆盖任何目标。移动保留全部文件，不释放空间，不停止后台进程，不接触应用的个人设置，也不代表应用已卸载。
+暂存后用 `--action asklink-install` 在默认的用户应用菜单登记入口。通过 `asklink-launch` 启动前会复核文件，直接点击桌面菜单会由系统启动应用。退出应用后用 `asklink-remove` 撤下原样菜单，再选择移出或 `asklink-purge`。后者永久删除经核验的程序文件，保留个人设置。以上命令默认预览，确认执行才加 `--apply`。不自动启动远程连接。
+
+程序目录管理仅处理 `~/.local/share/steamos-toolbox/` 下的 `asklink-4.4.2.6` 与 `.asklink-4.4.2.6-parked`。校验对两种状态都有效。它逐项核对文件名、权限、归属、来源记录和三份程序资源的固定 SHA-256。链接、额外文件、改动或两处并存会阻止移动。移出后禁止重复暂存，恢复时不覆盖任何目标。移动保留全部文件，不释放空间，不停止后台进程，不接触应用的个人设置，也不代表应用已卸载。
 
 没有系统 Wine 时，在「游戏与插件」选中厂商，再选「只下载 EXE（Bottles）」。确认后工具箱只保存厂商安装器与 SHA-256，显示完整文件路径，不启动安装器。可从软件库按用户安装 [Bottles Flatpak](https://flathub.org/apps/com.usebottles.bottles)，为每个平台新建一个独立容器，在容器内用「运行可执行文件」选择下载的 EXE。在文件选择器中可粘贴完整路径；不需要给 Flatpak 授权整个主目录。Bottles 自行管理兼容运行时和前缀，工具箱不会查看、覆盖或卸载这些容器。本流程不代表所有启动器已通过兼容性验收。
 
@@ -241,9 +253,9 @@ Clover 备份从已挂载的标准 VFAT 路径只读复制整个 Clover 目录�
 
 ## 开发与验证
 
-本候选分支的 `.github/workflows/check.yml` 仅声明 `workflow_dispatch`，保留原有七项作业和此前仅在推送时运行的测试。合入默认分支前，默认分支的自动触发规则仍然有效，手动入口也可能尚不可用。运行托管作业会消耗额度。日常开发在普通 Linux x86_64 测试账号使用 `bash ci/local-batch.sh`，它不调用 GitHub，不需要管理员权限。
+主分支的 `.github/workflows/check.yml` 仅声明 `workflow_dispatch`，保留原有七项作业和此前仅在推送时运行的测试。运行托管作业会消耗额度。日常开发在普通 Linux x86_64 测试账号使用 `bash ci/local-batch.sh`，它不调用 GitHub，不需要管理员权限。
 
-本地批量脚本检查格式、命令行和 Slint 发布测试、临时打包、Decky 用户数据夹具和签名更新（临时密钥与本机 HTTPS）。需要 Rust、Python 3、OpenSSL、可用的系统 TrueType 字体和本机回环网络。已缓存依赖时可设 `CARGO_NET_OFFLINE=true`。安装 dosfstools、ntfs-3g 和 blkid 可追加普通镜像测试。提供干净的 X11 测试显示和 xwininfo 可检查两种窗口。可设 `TOOLBOX_ASKLINK_PACKAGE` 和 `TOOLBOX_CLOVER_ZIP` 指向上述官方原包，增加离线验证。可设 `TOOLBOX_ZRAM_GENERATOR` 指向可信发行版的生成器可执行文件，以临时根目录检查首配和撤回。检查日志中的 `SKIP` 行。该脚本不挂载镜像，不运行厂商程序，不覆盖容器、虚拟机、ARM64 或 SteamOS 实机验收。
+本地批量脚本检查格式、命令行和 Slint 发布测试、临时打包、Decky 用户数据夹具和签名更新（临时密钥与本机 HTTPS）。需要 Rust、Python 3、OpenSSL、可用的系统 TrueType 字体和本机回环网络。已缓存依赖时可设 `CARGO_NET_OFFLINE=true`。安装 dosfstools、ntfs-3g 和 blkid 可追加普通镜像测试。提供干净的 X11 测试显示和 xwininfo 可检查两种窗口。可设 `TOOLBOX_ASKLINK_PACKAGE` 和 `TOOLBOX_CLOVER_ZIP` 指向上述官方原包，增加离线验证。可设 `TOOLBOX_ZRAM_GENERATOR` 指向可信发行版的生成器可执行文件，以临时根目录检查首配和撤回。设置 `TOOLBOX_DECKY_FIXTURES` 指向含 `loader-3.3.0` 和 `loader-3.3.1` 的目录可检查系统单元的离线操作。装有 pwsh 时运行 Windows 存储模拟测试。隔离环境可设 `TOOLBOX_VIRTUAL_KWIN=1`，用独立的 D-Bus 和虚拟 KWin 检查两个 Wayland 窗口的标题、缓冲区提交及回调。检查日志和交接表中的跳过项。该脚本不挂载镜像，不运行厂商程序，不覆盖容器、虚拟机、ARM64 或 SteamOS 实机验收。
 
 Ubuntu 22.04 CI 构建 Linux x86_64 包，执行 Rust 测试，并在核验 SHA-256 后解包启动主界面和独立 Clover 界面。另设干净 Ubuntu 运行容器以普通用户、断网验证 X11 与原生 Wayland，保存中英文 X11 截图及协议日志；只有对应 CI 成功才算通过，截图仍需目视核验。它不能代表所有 SteamOS 设备均已实测。新增模块按[兼容性规则](COMPATIBILITY.md)和[跨设备验收清单](TEST-PLAN.md)验证。
 
@@ -266,7 +278,7 @@ cargo build --locked --release
 
 系统已有发行版提供的 zram-generator、且没有其他 ZRAM 配置或已初始化设备时（内核预建但初始化状态和容量均为零的单个 zram0 不算已使用），可用 `steamos-toolbox-admin zram bootstrap conservative|balanced` 查看计划。只在手动以管理员身份传入 `--apply` 时写入用于未来启动的配置：分别以 2 GiB 或 4 GiB 为上限，且不超过总内存的一半。不安装系统包、不加载模块、不改变当前交换空间。已有 ZRAM 的系统仍用 `zram set`；如遇其他生成器配置、服务、掩码或内核参数则拒绝。
 
-没有生成器时仍可导出用户草稿。真正首配还需要发行版提供的 [zram-generator](https://github.com/systemd/zram-generator) 和配套的 `systemd-zram-setup@.service`。单独复制配置不会生成交换单元。工具箱不会关闭 SteamOS 的系统保护、注入早期启动程序或代装其他发行版的软件包。缺少任一组件时，请等待当前系统映像提供匹配组件，再检查是否能首配。
+优先使用发行版的 [zram-generator](https://github.com/systemd/zram-generator) 与配套单元。若两者均缺失、无冲突配置或活动设备，可预览管理员助手的 `zram install-generator`。此离线选项限 x86_64 SteamOS、glibc 2.39 及以上。执行时标准输入只接受从已验证签名的 [Arch 1.2.1-1 归档](https://archive.archlinux.org/packages/z/zram-generator/zram-generator-1.2.1-1-x86_64.pkg.tar.zst) 提取的 `usr/lib/systemd/system-generators/zram-generator`，SHA-256 为 `ec52309aa99a2cf7f428a1ee8d043d49ab50009a9a30c1ff52d25cd25c3dd316`。只在 `/etc/systemd` 下安装生成器及固定服务单元。配置需另行执行 `zram bootstrap`。撤销配置并确认无活动设备后，才可用 `zram remove-generator` 移除工具箱组件。系统更新后若发行版新增组件，请先核对重叠配置。
 
 ### 检查 NTFS 卷状态
 
@@ -338,7 +350,7 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 
 ### x86_64 离线交接与完整安装
 
-维护者在 Git 工作树中提交或暂存全部源文件，运行 `bash ci/local-batch.sh --handoff /私有父目录/新的交接目录`。需要 Git、GNU tar、gzip、readelf 和本地批量测试依赖。测试通过后只保存本次验过的 Linux x86_64 压缩包、待签名的 `release.manifest`、`build-info.txt` 和 `SHA256SUMS`。打包时固定时间、属主、权限和顺序，对同一批输入打包两次并比较。脚本不承诺不同编译环境产出相同二进制。请另存测试日志中的跳过项。
+维护者在 Git 工作树中提交或暂存全部源文件，运行 `bash ci/local-batch.sh --handoff /私有父目录/新的交接目录`。需要 Git、GNU tar、gzip、readelf 和本地批量测试依赖。测试通过后只保存本次验过的 Linux x86_64 压缩包、待签名的 `release.manifest`、`build-info.txt`、`verification.tsv` 和 `SHA256SUMS`。打包时固定时间、属主、权限和顺序，对同一批输入打包两次并比较。脚本不承诺不同编译环境产出相同二进制。请另存测试日志中的跳过项。
 
 在交接目录运行 `sha256sum --strict -c SHA256SUMS`，对照源码提交的 `git rev-parse 'HEAD^{tree}'` 和构建记录中的 `git_tree`，核对运行库版本与目标系统。摘要只能发现文件变化。交接包尚未签名，不要将它当作可信的更新源。正式签名步骤见下节。
 
@@ -391,8 +403,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.102
-archive=steamos-toolbox-0.2.0-beta.102-linux-x86_64.tar.gz
+version=0.2.0-beta.104
+archive=steamos-toolbox-0.2.0-beta.104-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```
@@ -402,7 +414,7 @@ sha256=<压缩包的 SHA-256>
 
 如需在专用用户目录内切换版本，先创建一个由你所有、权限为 `0700` 的空目录，再使用 `--select-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR`。它只在目录中放置 `selected-steamos-toolbox`，不会启动桌面或改动已有安装。切换时追加 `--replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE`，对两个包重新验签，并确认当前程序与当前包完全一致才原子切换。回滚时把新旧包参数对调即可；请保留两个原包及签名。整个操作使用同一个独立可信公钥；不支持自动下载、自动迁移系统安装或更新管理员程序。
 
-已有 Clover 的迁移仅支持将官方 [5175](https://github.com/CloverHackyColor/CloverBootloader/releases/tag/5175) x86-64 单引导文件升级为已校验的 [5176](https://github.com/CloverHackyColor/CloverBootloader/releases/tag/5176)。选择已挂载可写的 ESP，保存并核对整个分区的文件备份，暂存 5176，然后用 `--action clover-loader-update '/esp|clover-release-ID|esp-files-ID' --apply`。仅在已关闭 Secure Boot 时允许应用；不覆盖配置、驱动、其他启动器或改 BootOrder。输出的回滚目录可在同次启动、同一挂载内用 `--action clover-loader-rollback '/esp|clover-loader-ID' --apply` 恢复原引导文件。若更新时有可靠 GPT 分区与 FAT 卷标识，换挂载或重启后也可申请恢复，但仅当两个标识和更新后整个 EFI 分区文件树一致。未记录稳定标识的收据只接受原挂载及同次启动。拒绝非原版和已被改动的引导文件；这不是整目录重装，不适用于克隆盘判别。
+Clover 单文件升级入口支持将官方 [5175](https://github.com/CloverHackyColor/CloverBootloader/releases/tag/5175) x86-64 单引导文件升级为已校验的 [5176](https://github.com/CloverHackyColor/CloverBootloader/releases/tag/5176)。选择已挂载可写的 ESP，保存并核对整个分区的文件备份，暂存 5176，然后用 `--action clover-loader-update '/esp|clover-release-ID|esp-files-ID' --apply`。仅在已关闭 Secure Boot 时允许应用；不覆盖配置、驱动、其他启动器或改 BootOrder。输出的回滚目录可在同次启动、同一挂载内用 `--action clover-loader-rollback '/esp|clover-loader-ID' --apply` 恢复原引导文件。若更新时有可靠 GPT 分区与 FAT 卷标识，换挂载或重启后也可申请恢复，但仅当两个标识和更新后整个 EFI 分区文件树一致。未记录稳定标识的收据只接受原挂载及同次启动。拒绝非原版和已被改动的引导文件；这不是整目录重装，不适用于克隆盘判别。
 
 ### 原始 ESP 镜像演练
 

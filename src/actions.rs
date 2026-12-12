@@ -39,6 +39,7 @@ pub enum Action {
     AskLink(asklink::Request),
     Watt(watt::Request, Option<std::path::PathBuf>),
     NtfsDraft(ntfs::Selection),
+    Recovery(crate::ntfs_recovery::Recovery),
     NtfsImage(ntfs_image::Request),
     NtfsRollback(ntfs::Rollback),
     NtfsSession(ntfs_session::Request),
@@ -154,13 +155,18 @@ impl Action {
             {
                 device_tools::Calibration::parse(op).map(Self::Calibration)
             }
-            "asklink-verify" | "asklink-park" | "asklink-restore" => {
+            "asklink-verify" | "asklink-park" | "asklink-restore" | "asklink-install"
+            | "asklink-launch" | "asklink-remove" | "asklink-purge" => {
                 if !matches!(scope, Scope::User) || !target.is_empty() {
                     return Err("AskLink stage management is user-only and accepts no target.");
                 }
                 Ok(Self::AskLink(match op {
                     "asklink-verify" => asklink::Request::Verify,
                     "asklink-park" => asklink::Request::Park,
+                    "asklink-install" => asklink::Request::Install,
+                    "asklink-launch" => asklink::Request::Launch,
+                    "asklink-remove" => asklink::Request::Remove,
+                    "asklink-purge" => asklink::Request::Purge,
                     _ => asklink::Request::Restore,
                 }))
             }
@@ -187,13 +193,12 @@ impl Action {
                     legacy_anydesk::Request::Restore
                 }))
             }
-            "krdc-install" | "krdc-launch" | "krdc-remove"
-                if matches!(scope, Scope::User) && target.is_empty() =>
-            {
+            "krdc-install" | "krdc-launch" | "krdc-update" | "krdc-remove" | "anydesk-install"
+            | "anydesk-launch" | "anydesk-update" | "anydesk-remove" => {
+                if !matches!(scope, Scope::User) || !target.is_empty() {
+                    return Err("Desktop clients are user-only and accept no host or file.");
+                }
                 remote_desktop::Request::parse(op).map(Self::RemoteDesktop)
-            }
-            "krdc-install" | "krdc-launch" | "krdc-remove" => {
-                Err("KRDC only supports the current user; no host or file is accepted.")
             }
             "watt-install" | "watt-launch" | "watt-remove" | "watt-restore"
                 if matches!(scope, Scope::User) =>
@@ -250,6 +255,10 @@ impl Action {
             "ntfs-register-ro" | "ntfs-unregister" => Err(
                 "Use the normal desktop user; UDisks requests system authorization for the exact change.",
             ),
+            "ntfs-windows-recovery" if matches!(scope, Scope::User) => {
+                crate::ntfs_recovery::Recovery::parse(target).map(Self::Recovery)
+            }
+            "ntfs-windows-recovery" => Err("Recovery export is user-only."),
             "ntfs-mount-ro" | "ntfs-unmount" | "ntfs-check" | "ntfs-flags" | "ntfs-hibernation"
             | "ntfs-boot-capture"
                 if matches!(scope, Scope::User) =>
@@ -301,6 +310,8 @@ impl Action {
             | "clover-restore-missing"
             | "clover-restore-park"
             | "clover-install-rollback"
+            | "clover-primary-reinstall"
+            | "clover-primary-rollback"
             | "clover-tree-replace"
             | "clover-tree-rollback"
             | "clover-tree-recover"
@@ -335,6 +346,8 @@ impl Action {
             | "clover-restore-missing"
             | "clover-restore-park"
             | "clover-install-rollback"
+            | "clover-primary-reinstall"
+            | "clover-primary-rollback"
             | "clover-tree-replace"
             | "clover-tree-rollback"
             | "clover-tree-recover"
@@ -445,13 +458,15 @@ impl Action {
     }
 
     pub fn can_cancel(&self) -> bool {
+        if let Self::RemoteDesktop(request) = self {
+            return request.can_cancel();
+        }
         matches!(
             self,
             Self::ProtonInstall(_, _)
                 | Self::ProtonXzInstall(_, _, _)
                 | Self::ProtonOffline(_, _)
                 | Self::NativeLsfg(lsfg_native::Request::Stage)
-                | Self::RemoteDesktop(remote_desktop::Request::Install)
                 | Self::Watt(watt::Request::Install, _)
                 | Self::DeckyStore(_)
                 | Self::Launcher(launchers::Request {
@@ -495,6 +510,7 @@ impl Action {
             (Self::LegacyDeckyUser(op),_)=>op.describe(en).into(),
             (Self::Launcher(op), _) => op.describe(en),
             (Self::DeckyStore(request), _) => request.describe(en),
+            (Self::Recovery(op),_)=>op.describe(en),
             (Self::NtfsImage(op), _) => op.describe(en).into(),
             (Self::NtfsPersistent(op), _) => op.describe(en),
             (Self::NtfsSession(op), _) => op.describe(en),
@@ -523,7 +539,7 @@ impl Action {
                 };
                 format!("{} {label} {}", op.describe(en), path.display())
             }
-            (Self::RemoteDesktop(op), _) => op.describe(en).into(),
+            (Self::RemoteDesktop(op), _) => op.describe(en),
             (Self::LegacyAnyDesk(op), _) => op.describe(en).into(),
             (Self::AskLink(op), _) => op.plan(en).into(),
             (Self::AskLinkStage(None), _) => asklink::plan(en).into(),
@@ -732,6 +748,7 @@ impl Action {
                     .map(|p| Some(p.display().to_string()))
                     .map_err(|e| e.to_string());
             }
+            Self::Recovery(op) => return op.export().map(Some).map_err(|e| e.to_string()),
             Self::NtfsImage(request) => {
                 return request
                     .execute()
@@ -811,6 +828,15 @@ mod architecture_tests {
             ("clover-esp-backup", "/esp", false),
             ("lsfg-native-install", "", false),
             ("krdc-install", "", false),
+            ("anydesk-install", "", false),
+            ("anydesk-update", "", false),
+            ("anydesk-launch", "", false),
+            ("anydesk-remove", "", false),
+            ("krdc-update", "", false),
+            ("asklink-install", "", false),
+            ("asklink-launch", "", false),
+            ("asklink-remove", "", false),
+            ("asklink-purge", "", false),
             ("asklink-stage", "", false),
             ("asklink-verify", "", false),
             ("asklink-park", "", false),

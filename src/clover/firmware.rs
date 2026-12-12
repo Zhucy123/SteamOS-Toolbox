@@ -247,6 +247,18 @@ pub struct OrderPlan {
     pub next: Option<u16>,
 }
 
+pub(super) fn valid_guid(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(offset, byte)| {
+            if [8, 13, 18, 23].contains(&offset) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+        && id != "00000000-0000-0000-0000-000000000000"
+}
+
 fn certified_esp_record(text: &str) -> io::Result<String> {
     const ESP_TYPE: &str = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
     fn field<'a>(text: &'a str, key: &str) -> io::Result<&'a str> {
@@ -258,16 +270,7 @@ fn certified_esp_record(text: &str) -> io::Result<String> {
         Ok(first)
     }
     let id = field(text, "E:ID_PART_ENTRY_UUID=")?;
-    let valid_guid = id.len() == 36
-        && id.bytes().enumerate().all(|(offset, byte)| {
-            if [8, 13, 18, 23].contains(&offset) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
-        && id != "00000000-0000-0000-0000-000000000000";
-    if !valid_guid
+    if !valid_guid(id)
         || field(text, "E:ID_PART_ENTRY_SCHEME=")? != "gpt"
         || !field(text, "E:ID_PART_ENTRY_TYPE=")?.eq_ignore_ascii_case(ESP_TYPE)
     {

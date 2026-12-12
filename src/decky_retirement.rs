@@ -1,6 +1,7 @@
 //! Read-only assessment of the official CLI-installed Decky system service.
 pub mod boot_link;
 pub mod quiesce;
+pub mod system;
 pub mod user;
 
 use crate::decky_service::{systemctl_at, systemctl_clean_system};

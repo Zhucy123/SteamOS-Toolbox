@@ -1776,7 +1776,7 @@ case "$2" in
   remotes) printf 'flathub\t%s\t%s\n' "$REMOTE_URL" "$REMOTE_OPTIONS" ;;
   remote-info) printf '%s\n' "$PACKAGE_REF" ;;
   info) printf '%s\n' "$ORIGIN" ;;
-  install|run|uninstall) ;;
+  install|run|uninstall|update) ;;
   *) exit 9 ;;
 esac
 "#,
@@ -1878,6 +1878,81 @@ esac
             "--user install --noninteractive flathub app/org.kde.krdc/x86_64/stable",
             "--user run app/org.kde.krdc/x86_64/stable",
             "--user uninstall --noninteractive app/org.kde.krdc/x86_64/stable",
+        ]
+    );
+    fs::remove_file(&calls).unwrap();
+    const ANY: &str = "app/com.anydesk.Anydesk/x86_64/stable";
+    for op in [
+        "anydesk-install",
+        "anydesk-update",
+        "anydesk-launch",
+        "anydesk-remove",
+    ] {
+        assert!(good(&["--action", op]).status.success());
+        assert!(
+            !good(&["--action", op, "--system", "--apply"])
+                .status
+                .success()
+        );
+        assert!(!good(&["--action", op, "other", "--apply"]).status.success());
+    }
+    assert!(!calls.exists());
+    assert!(
+        !good(&["--action", "anydesk-install", "--apply"])
+            .status
+            .success()
+    );
+    assert!(
+        !run(
+            &["--action", "anydesk-update", "--apply"],
+            OFFICIAL,
+            "",
+            ANY,
+            "foreign"
+        )
+        .status
+        .success()
+    );
+    assert!(
+        !run(
+            &["--action", "anydesk-update", "--apply"],
+            OFFICIAL,
+            "no-gpg-verify",
+            ANY,
+            "flathub"
+        )
+        .status
+        .success()
+    );
+    for op in [
+        "anydesk-install",
+        "anydesk-update",
+        "anydesk-launch",
+        "anydesk-remove",
+    ] {
+        assert!(
+            run(&["--action", op, "--apply"], OFFICIAL, "", ANY, "flathub")
+                .status
+                .success()
+        );
+    }
+    let logs = fs::read_to_string(&calls).unwrap();
+    let changes = logs
+        .lines()
+        .filter(|line| {
+            matches!(
+                line.split_whitespace().nth(1),
+                Some("install" | "update" | "run" | "uninstall")
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        changes,
+        [
+            format!("--user install --noninteractive flathub {ANY}"),
+            format!("--user update --noninteractive {ANY}"),
+            format!("--user run {ANY}"),
+            format!("--user uninstall --noninteractive {ANY}"),
         ]
     );
 }
@@ -2079,7 +2154,15 @@ fn asklink_controls_are_user_only_and_never_create_a_missing_stage() {
             .status
             .success()
     };
-    for op in ["asklink-verify", "asklink-park", "asklink-restore"] {
+    for op in [
+        "asklink-verify",
+        "asklink-park",
+        "asklink-restore",
+        "asklink-launch",
+        "asklink-install",
+        "asklink-remove",
+        "asklink-purge",
+    ] {
         assert!(check(&["--action", op]));
         assert!(!check(&["--action", op, "--system"]));
         assert!(!check(&["--action", op, "/tmp/example"]));
@@ -2172,6 +2255,38 @@ fn asklink_offline_cli_checks_and_moves_only_the_exact_stage() {
     assert!(!parked.exists());
     assert!(!home.join(".config").exists());
     assert!(!home.join(".local/share/applications").exists());
+    let install = ["--action", "asklink-install", "--apply"];
+    let remove = ["--action", "asklink-remove", "--apply"];
+    let purge = ["--action", "asklink-purge", "--apply"];
+    let entry = home.join(".local/share/applications/org.steamos_toolbox.AskLink.desktop");
+    let install_in_home = || {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(install)
+            .env("HOME", &home)
+            .env_remove("XDG_DATA_HOME")
+            .output()
+            .unwrap()
+    };
+    assert!(install_in_home().status.success());
+    let menu = fs::read_to_string(&entry).unwrap();
+    assert!(menu.contains(&format!("Exec=\"{}/AskLink\"", staged.display())));
+    assert!(!install_in_home().status.success());
+    refuses(&park);
+    refuses(&purge);
+    fs::write(&entry, "foreign").unwrap();
+    refuses(&remove);
+    assert_eq!(fs::read_to_string(&entry).unwrap(), "foreign");
+    fs::write(&entry, menu).unwrap();
+    run(&remove, &home);
+    assert!(!entry.exists());
+    fs::write(&extra, b"unknown").unwrap();
+    refuses(&purge);
+    assert!(extra.exists());
+    fs::remove_file(&extra).unwrap();
+    run(&park, &home);
+    run(&purge, &home);
+    assert!(!parked.exists() && !staged.exists());
+    refuses(&purge);
 }
 
 #[test]

@@ -11,9 +11,10 @@ import tempfile
 
 REQUIRED = {"lint", "no-default-tests", "release-tests", "decky-user-state",
             "glibc-ceiling", "handoff-evidence-test", "signed-offline", "signed-https"}
-OPTIONAL = {"decky-unit", "asklink-archive", "clover-archive", "zram-generator",
+OPTIONAL = {"swap-image", "ntfs-windows-mock", "wayland-session",
+            "zram-component", "decky-unit", "decky-system-files", "asklink-archive", "clover-archive", "zram-generator",
             "esp-image", "ntfs-image", "jammy-cli", "jammy-gui-libs", "x11-windows"}
-OUT_OF_SCOPE = {"wayland-session", "arm64-native", "steamos-hardware", "project-signature"}
+OUT_OF_SCOPE = {"arm64-native", "steamos-hardware", "project-signature"}
 META_LIMIT = 128 * 1024
 ARCHIVE_LIMIT = 256 * 1024 * 1024
 

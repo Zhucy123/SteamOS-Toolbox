@@ -47,6 +47,7 @@ impl Profile {
 
 pub fn generator_present() -> bool {
     [
+        "/etc/systemd/system-generators/zram-generator",
         "/usr/lib/systemd/system-generators/zram-generator",
         "/usr/local/lib/systemd/system-generators/zram-generator",
         "/lib/systemd/system-generators/zram-generator",

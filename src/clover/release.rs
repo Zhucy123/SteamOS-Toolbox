@@ -123,7 +123,7 @@ fn hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn pe(bytes: &[u8]) -> bool {
+pub(super) fn pe(bytes: &[u8]) -> bool {
     let Some(at) = bytes
         .get(0x3c..0x40)
         .and_then(|x| x.try_into().ok())

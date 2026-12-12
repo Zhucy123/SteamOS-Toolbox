@@ -1,4 +1,5 @@
 //! Fixed-file, next-boot ZRAM policy. No service starts, swapoff, or device changes.
+mod component;
 use crate::{safe_fs, zram};
 use std::{
     fs,
@@ -17,6 +18,8 @@ const DROP_DIR: &str = "systemd/zram-generator.conf.d";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Operation {
+    InstallGenerator,
+    RemoveGenerator,
     Set(zram::Profile),
     Bootstrap(zram::Profile),
     Rollback,
@@ -26,6 +29,8 @@ pub enum Operation {
 impl Operation {
     pub fn parse(args: &[String]) -> Result<Self, &'static str> {
         match args {
+            [kind] if kind == "install-generator" => Ok(Self::InstallGenerator),
+            [kind] if kind == "remove-generator" => Ok(Self::RemoveGenerator),
             [kind, profile] if kind == "set" => zram::Profile::parse(profile).map(Self::Set),
             [kind, profile] if kind == "bootstrap" => {
                 zram::Profile::parse(profile).map(Self::Bootstrap)
@@ -38,6 +43,8 @@ impl Operation {
 
     pub fn describe(self) -> String {
         match self {
+            Self::InstallGenerator=>"Install only the fixed Arch 1.2.1-1 binary from standard input and its setup unit under /etc/systemd on a blank system. Requires glibc 2.39+. No profile, activation or reload.".into(),
+            Self::RemoveGenerator=>"Remove only the offline Toolbox generator and setup unit after rollback, with no active ZRAM device or configuration.".into(),
             Self::Set(p) => format!(
                 "Create only /etc/{DROP_DIR}/{DROP_IN} for an existing generated zram0 swap device. Cap virtual size at {} MiB or half of RAM, whichever is lower. Does not change swap priority or compression. Takes effect on a future boot; never reloads services.",
                 p.cap_mib()
@@ -69,6 +76,9 @@ impl Operation {
                 io::ErrorKind::PermissionDenied,
                 "Only an administrator can apply the system profile. No changes made.",
             ));
+        }
+        if matches!(self, Self::InstallGenerator | Self::RemoveGenerator) {
+            return component::apply(self == Self::InstallGenerator);
         }
         let root = Path::new("/");
         let restore_bootstrap = if self == Self::Restore {
@@ -177,7 +187,9 @@ fn profile_kind(path: &Path, uid: u32) -> io::Result<bool> {
 // Reject masks, local overrides and legacy managers instead of assuming which
 // service will win on a future boot. Only paths provided by system packages.
 fn pristine_runtime(root: &Path, uid: u32) -> io::Result<()> {
-    owned_dir(&root.join("run/systemd/system"), uid)?;
+    if component::present(root, uid)? {
+        return clean_policy(root, uid, true);
+    }
     for base in ["run", "etc"] {
         absent(
             &root
@@ -228,6 +240,12 @@ fn pristine_runtime(root: &Path, uid: u32) -> io::Result<()> {
             "The packaged systemd ZRAM setup service is missing.",
         ));
     }
+    clean_policy(root, uid, false)
+}
+
+fn clean_policy(root: &Path, uid: u32, managed: bool) -> io::Result<()> {
+    owned_dir(&root.join("run/systemd/system"), uid)?;
+    absent(&root.join("run/systemd/system-generators/zram-generator"))?;
     let mut cmdline = Vec::new();
     fs::OpenOptions::new()
         .read(true)
@@ -286,7 +304,9 @@ fn pristine_runtime(root: &Path, uid: u32) -> io::Result<()> {
             absent(&dir.join(unit))?;
         }
         if base.starts_with("etc/") || base.starts_with("run/") {
-            absent(&dir.join("systemd-zram-setup@.service"))?;
+            if !managed || !base.starts_with("etc/") {
+                absent(&dir.join("systemd-zram-setup@.service"))?;
+            }
             absent(&dir.join("systemd-zram-setup@.service.d"))?;
         }
     }
@@ -459,6 +479,9 @@ pub(crate) fn apply_at(root: &Path, uid: u32, op: Operation) -> io::Result<()> {
         bootstrap_conflicts(root, uid, &logical)?;
     }
     match op {
+        Operation::InstallGenerator | Operation::RemoveGenerator => {
+            return Err(io::Error::other("Use the dedicated generator operation."));
+        }
         Operation::Set(profile) | Operation::Bootstrap(profile) => {
             absent(&active)?;
             absent(&backup)?;

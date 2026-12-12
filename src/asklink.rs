@@ -1,4 +1,4 @@
-//! Stage one verified HTTPS-distributed AskLink package without running it.
+//! User-owned AskLink files and desktop launcher. Installation never launches the app.
 use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 use std::{
@@ -97,6 +97,7 @@ fn lock(root: &File) -> io::Result<()> {
 pub enum State {
     Empty,
     Staged,
+    Installed,
     Parked,
     Unavailable,
 }
@@ -116,15 +117,151 @@ fn state(root: &File, uid: u32) -> io::Result<State> {
 }
 
 // A presence hint only. Never claim that a non-empty tree has been verified.
+const ENTRY: &str = "org.steamos_toolbox.AskLink.desktop";
+
+fn menu_text(home: &Path) -> io::Result<String> {
+    let dir = home.join(PARTS.join("/")).join(STAGED);
+    let exe = dir.join("AskLink");
+    let exe = crate::shortcuts::safe_exec_path(&exe)?;
+    Ok(format!(
+        "[Desktop Entry]\nType=Application\nName=AskLink (SteamOS Toolbox)\nExec=\"{exe}\"\nPath={}\nTerminal=false\nCategories=Network;RemoteAccess;\n",
+        dir.display()
+    ))
+}
+
+fn applications(home: &Path, uid: u32, create: bool) -> io::Result<File> {
+    let mut current = directory(home, uid, false)?;
+    for component in [".local", "share", "applications"] {
+        let path = pinned(&current).join(component);
+        if create && component == "applications" {
+            match fs::DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => (),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+                Err(e) => return Err(e),
+            }
+        }
+        current = directory(&path, uid, false)?;
+    }
+    Ok(current)
+}
+
+fn check_entry(apps: &File, home: &Path, uid: u32) -> io::Result<()> {
+    let entry = menu_text(home)?;
+    check_file(
+        apps,
+        uid,
+        ENTRY,
+        0o600,
+        entry.len() as u64,
+        &format!("{:x}", Sha256::digest(entry)),
+    )
+}
+
+fn managed_state(home: &Path, uid: u32, files: State) -> io::Result<State> {
+    let apps = match applications(home, uid, false) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(files),
+        Err(e) => return Err(e),
+    };
+    match fs::symlink_metadata(pinned(&apps).join(ENTRY)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(files),
+        Err(e) => Err(e),
+        Ok(_) if files == State::Staged => {
+            check_entry(&apps, home, uid)?;
+            Ok(State::Installed)
+        }
+        Ok(_) => Ok(State::Unavailable),
+    }
+}
+
+fn install_menu(home: &Path, uid: u32) -> io::Result<String> {
+    let data = home.join(".local/share");
+    if env::var_os("XDG_DATA_HOME").is_some_and(|dir| !dir.is_empty() && Path::new(&dir) != data) {
+        return Err(bad(
+            "AskLink menu installation requires the default XDG data directory.",
+        ));
+    }
+    let entry = menu_text(home)?;
+    let apps = applications(home, uid, true)?;
+    let mut stage = tempfile::NamedTempFile::new_in(pinned(&apps))?;
+    stage.write_all(entry.as_bytes())?;
+    stage.as_file().sync_all()?;
+    stage
+        .persist_noclobber(pinned(&apps).join(ENTRY))
+        .map_err(|e| e.error)?;
+    apps.sync_all()?;
+    check_entry(&apps, home, uid)?;
+    Ok(data.join("applications").join(ENTRY).display().to_string())
+}
+
+fn remove_menu(home: &Path, uid: u32) -> io::Result<String> {
+    let apps = applications(home, uid, false)?;
+    check_entry(&apps, home, uid)?;
+    fs::remove_file(pinned(&apps).join(ENTRY))?;
+    apps.sync_all()?;
+    Ok("AskLink menu entry removed. Verified files retained for reinstall or deletion.".into())
+}
+
+// Never recursively delete unknown contents. Detach the checked tree into a
+// private directory and verify it again before removing only named files.
+fn purge(root: &File, source: &Path, uid: u32, identity: &fs::Metadata) -> io::Result<String> {
+    let trash = tempfile::Builder::new()
+        .prefix(".asklink-cleanup-")
+        .tempdir_in(pinned(root))?
+        .keep();
+    let path = trash.join("payload");
+    if let Err(e) = crate::safe_fs::rename_new(source, &path) {
+        let _ = fs::remove_dir(&trash);
+        return Err(e);
+    }
+    let cleanup = || -> io::Result<()> {
+        let dir = directory(&path, uid, true)?;
+        let current = dir.metadata()?;
+        if (current.dev(), current.ino()) != (identity.dev(), identity.ino()) {
+            return Err(bad("The AskLink directory changed."));
+        }
+        verify_tree(&dir, uid)?;
+        let skin = directory(&pinned(&dir).join("SkinSources"), uid, true)?;
+        let themes = directory(&pinned(&skin).join("Skin"), uid, true)?;
+        let fonts = directory(&pinned(&skin).join("Fonts"), uid, true)?;
+        let sc = directory(&pinned(&fonts).join("SC"), uid, true)?;
+        for (folder, name) in [
+            (&dir, "AskLink"),
+            (&themes, "Skin"),
+            (&sc, "Noto_Sans_SC.pack"),
+            (&dir, "SOURCE.txt"),
+        ] {
+            fs::remove_file(pinned(folder).join(name))?;
+        }
+        for (folder, name) in [
+            (&fonts, "SC"),
+            (&skin, "Fonts"),
+            (&skin, "Skin"),
+            (&dir, "SkinSources"),
+        ] {
+            fs::remove_dir(pinned(folder).join(name))?;
+        }
+        fs::remove_dir(&path)?;
+        fs::remove_dir(&trash)?;
+        root.sync_all()
+    };
+    cleanup().map_err(|e|io::Error::other(format!("Check the retained AskLink cleanup folder {:?} under ~/.local/share/steamos-toolbox: {e}",trash.file_name().unwrap())))?;
+    Ok(
+        "Removed verified AskLink application files. Settings and other installations were kept."
+            .into(),
+    )
+}
+
 pub fn availability() -> State {
     let Ok((home, uid)) = user() else {
         return State::Unavailable;
     };
-    match store(&home, uid, false) {
+    let files = match store(&home, uid, false) {
         Ok(root) => state(&root, uid).unwrap_or(State::Unavailable),
         Err(e) if e.kind() == io::ErrorKind::NotFound => State::Empty,
         Err(_) => State::Unavailable,
-    }
+    };
+    managed_state(&home, uid, files).unwrap_or(State::Unavailable)
 }
 
 pub fn stage(local: Option<&Path>) -> io::Result<String> {
@@ -432,11 +569,39 @@ pub enum Request {
     Verify,
     Park,
     Restore,
+    Install,
+    Launch,
+    Remove,
+    Purge,
 }
 
 impl Request {
     pub fn plan(self, en: bool) -> &'static str {
         match (self, en) {
+            (Self::Install, true) => {
+                "Verify staged AskLink and install an application menu entry for this user. No launch or autostart."
+            }
+            (Self::Install, false) => {
+                "校验暂存的 AskLink 并安装到当前用户应用菜单。不启动，不设置自启。"
+            }
+            (Self::Launch, true) => {
+                "Verify and open this user’s installed AskLink. No target is passed. Review sharing and access settings in the client."
+            }
+            (Self::Launch, false) => {
+                "校验并打开已安装的 AskLink。不传入连接目标。请在客户端核对共享和访问设置。"
+            }
+            (Self::Remove, true) => {
+                "Close AskLink first. Remove only the managed application menu entry. Keep the staged files and user settings."
+            }
+            (Self::Remove, false) => {
+                "请先退出 AskLink。卸载工具箱创建的应用菜单入口，保留暂存文件和用户设置。"
+            }
+            (Self::Purge, true) => {
+                "Close AskLink first. Permanently delete the verified staged or parked app files. This cannot be undone. Keep personal settings and other installations."
+            }
+            (Self::Purge, false) => {
+                "请先退出 AskLink。永久删除核验过的暂存或已移出程序文件，无法撤销。保留个人设置和其他安装。"
+            }
             (Self::Verify, true) => {
                 "Check the staged or parked AskLink 4.4.2.6 files against the pinned SHA-256 values offline. No launch or changes."
             }
@@ -462,7 +627,10 @@ impl Request {
         let (home, uid) = user()?;
         let root = store(&home, uid, false)?;
         lock(&root)?;
-        let (from, to) = match (state(&root, uid)?, self) {
+        let (from, to) = match (managed_state(&home, uid, state(&root, uid)?)?, self) {
+            (State::Installed, Self::Verify | Self::Launch | Self::Remove)
+            | (State::Staged, Self::Install | Self::Purge) => (STAGED, PARKED),
+            (State::Parked, Self::Purge) => (PARKED, STAGED),
             (State::Staged, Self::Verify | Self::Park) => (STAGED, PARKED),
             (State::Parked, Self::Verify | Self::Restore) => (PARKED, STAGED),
             _ => return Err(bad("Missing or conflicting AskLink stage. Nothing moved.")),
@@ -482,6 +650,34 @@ impl Request {
             Ok(())
         };
         same(&source)?;
+        match self {
+            Self::Install => return install_menu(&home, uid),
+            Self::Remove => return remove_menu(&home, uid),
+            Self::Purge => return purge(&root, &source, uid, &id),
+            Self::Launch => {
+                if !["DISPLAY", "WAYLAND_DISPLAY"]
+                    .iter()
+                    .any(|var| env::var_os(var).is_some_and(|value| !value.is_empty()))
+                {
+                    return Err(bad("Open a desktop session to launch AskLink."));
+                }
+                let file = OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                    .open(pinned(&dir).join("AskLink"))?;
+                let mut digest = Sha256::new();
+                if io::copy(&mut (&file).take(FILES[0].1 + 1), &mut digest)? != FILES[0].1
+                    || format!("{:x}", digest.finalize()) != PAYLOAD[0]
+                {
+                    return Err(bad("AskLink changed before launch."));
+                }
+                let mut command = std::process::Command::new(pinned(&file));
+                command.current_dir(pinned(&dir));
+                crate::gaming::dispatch_command(command, "AskLink").map_err(io::Error::other)?;
+                return Ok("AskLink launch requested. No connection was requested.".into());
+            }
+            _ => (),
+        }
         let result = if self == Self::Verify {
             from
         } else {

@@ -191,7 +191,7 @@ fn user_desktop() -> io::Result<(PathBuf, PathBuf)> {
     Ok((home, desktop))
 }
 
-fn safe_exec_path(program: &Path) -> io::Result<&str> {
+pub(crate) fn safe_exec_path(program: &Path) -> io::Result<&str> {
     program
         .to_str()
         .filter(|p| {

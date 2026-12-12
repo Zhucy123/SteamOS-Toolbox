@@ -55,6 +55,26 @@ case ${CARGO_BUILD_TARGET:-} in
 esac
 bin=$(realpath "$target_dir/release")
 tool="$bin/steamos-toolbox"
+if command -v pwsh >/dev/null; then
+    bash ci/ntfs-windows-recovery-smoke.sh "$tool"
+    record ntfs-windows-mock PASS 'PowerShell with mocked storage only'
+else
+    record ntfs-windows-mock SKIPPED 'PowerShell unavailable'
+fi
+if [[ -x /usr/bin/mkswap || -x /usr/sbin/mkswap ]]; then
+    cargo test --locked --release --lib real_swap_header_is_prepared_and_tampering_is_rejected -- --ignored
+    record swap-image PASS 'Temporary regular file, no active swap'
+else
+    record swap-image SKIPPED 'mkswap unavailable'
+fi
+if [[ -n ${TOOLBOX_DECKY_FIXTURES:-} ]]; then
+    export TOOLBOX_DECKY_FIXTURES
+    TOOLBOX_DECKY_FIXTURES=$(realpath -- "$TOOLBOX_DECKY_FIXTURES")
+    cargo test --locked --release --lib decky_system_offline_lifecycle -- --ignored
+    record decky-system-files PASS 'Verified both loader versions and unit lifecycle in a temporary root, without activation'
+else
+    record decky-system-files SKIPPED 'No pinned loader pair supplied'
+fi
 if [[ -n ${TOOLBOX_ASKLINK_PACKAGE:-} ]]; then
     export TOOLBOX_ASKLINK_PACKAGE
     TOOLBOX_ASKLINK_PACKAGE=$(realpath -- "$TOOLBOX_ASKLINK_PACKAGE")
@@ -65,7 +85,10 @@ else
     echo 'SKIP AskLink vendor archive (set TOOLBOX_ASKLINK_PACKAGE)'
 fi
 if [[ -n ${TOOLBOX_CLOVER_ZIP:-} ]]; then
+    export TOOLBOX_CLOVER_ZIP
+    TOOLBOX_CLOVER_ZIP=$(realpath -- "$TOOLBOX_CLOVER_ZIP")
     bash ci/clover-upstream-smoke.sh "$tool" "$TOOLBOX_CLOVER_ZIP"
+    env -u TOOLBOX_PRIMARY_VFAT_FIXTURE cargo test --locked --release --lib primary_exchange_offline_preserves_native_boot_and_refuses_drift -- --ignored
     record clover-archive PASS 'Pinned upstream archive; no live EFI write'
 else
     record clover-archive SKIPPED 'No upstream ZIP supplied'
@@ -75,8 +98,16 @@ bash ci/decky-state-smoke.sh "$tool"
 record decky-user-state PASS 'User data fixture'
 if [[ -n ${TOOLBOX_ZRAM_GENERATOR:-} ]]; then
     bash ci/zram-generator-smoke.sh "$bin/steamos-toolbox-admin" "$TOOLBOX_ZRAM_GENERATOR"
+    if [[ $(sha256sum "$TOOLBOX_ZRAM_GENERATOR" | cut -d' ' -f1) == ec52309aa99a2cf7f428a1ee8d043d49ab50009a9a30c1ff52d25cd25c3dd316 ]]; then
+        export TOOLBOX_ZRAM_GENERATOR
+        cargo test --locked --release --lib offline_generator_install_bootstrap_and_undo -- --ignored
+        record zram-component PASS 'Pinned Arch binary in temporary root'
+    else
+        record zram-component SKIPPED 'Different generator build'
+    fi
     record zram-generator PASS 'Isolated generator fixture'
 else
+    record zram-component SKIPPED 'No generator supplied'
     record zram-generator SKIPPED 'No generator supplied'
     echo 'SKIP isolated zram unit generation (set TOOLBOX_ZRAM_GENERATOR)'
 fi
@@ -101,6 +132,7 @@ mkdir -m 700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
 version=$("$tool" --version)
 version=${version#SteamOS Toolbox }
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+[[ $("$bin/steamos-toolbox-admin" --version) == "SteamOS Toolbox Admin $version" ]]
 pkg=steamos-toolbox-"$version"-linux-x86_64
 stage="$work/$pkg"
 mkdir -m 755 "$stage" "$stage/licenses"
@@ -170,7 +202,12 @@ else
     record x11-windows SKIPPED 'No test display or xwininfo'
     echo 'SKIP X11 windows (use a clean X11 test display and xwininfo)'
 fi
-record wayland-session NOT_TESTED 'No compositor test in this batch'
+if [[ ${TOOLBOX_VIRTUAL_KWIN:-0} == 1 ]]; then
+    timeout 45 dbus-run-session -- bash ci/wayland-virtual-smoke.sh "$app"
+    record wayland-session PASS 'Window titles and frame submission on isolated virtual KWin only'
+else
+    record wayland-session SKIPPED 'Virtual KWin not requested'
+fi
 record arm64-native NOT_TESTED 'x86_64 batch'
 record steamos-hardware NOT_TESTED 'No actual device, disk, firmware or service changes'
 record project-signature NOT_TESTED 'Unsigned candidate; test keys are not release keys'

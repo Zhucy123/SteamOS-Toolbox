@@ -80,6 +80,8 @@ run_fixture() {
     "TOOLBOX_TEST_CLOVER_FULL_ZIP=$d/CloverV2-5176.zip" "TOOLBOX_TEST_CLOVER_PHASE=$1" "$binary" clover::install::tests::real_vfat_first_install_and_exact_rollback --exact --ignored --nocapture
 }
 echo "Clover VFAT fixture: calibrated image and isolated udev state for device $device"
+runuser -u "$user" -- env "TOOLBOX_PRIMARY_VFAT_FIXTURE=/esp" "TOOLBOX_CLOVER_ZIP=$d/CloverV2-5176.zip" \
+  "$binary" clover::install::replace::primary_tests::primary_exchange_offline_preserves_native_boot_and_refuses_drift --exact --ignored --nocapture
 run_fixture update
 mount --bind /esp /efi
 sed -i 's/5555-AA01/5555-BB01/' "/run/udev/data/b$device"

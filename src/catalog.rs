@@ -35,7 +35,7 @@ pub const APPS: &[(&str, &str, &str)] = &[
     (
         "KRDC 远程桌面客户端",
         "KRDC Remote Desktop Client",
-        crate::remote_desktop::APP_ID,
+        crate::remote_desktop::KRDC_ID,
     ),
     ("RustDesk", "RustDesk", "com.rustdesk.RustDesk"),
     ("Remmina", "Remmina", "org.remmina.Remmina"),

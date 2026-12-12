@@ -31,6 +31,12 @@ check_loaded() {
     while IFS= read -r so; do
         case "$so" in
             *linux-vdso.so.*) ;;
+            *'statically linked')
+                # Jammy's small X11-XCB bridge has no DT_NEEDED entries.
+                # It is opened at startup and must not come from the host.
+                [[ "$file" == "$lib"/libX11-xcb.so.1* ]]
+                [[ $(readelf -d "$file") == *'Library soname: [libX11-xcb.so.1]'* ]]
+                [[ $(readelf -d "$file") != *'(NEEDED)'* ]] ;;
             *' => '*)
                 path=${so#* => }; path=${path%% *}
                 path=$(realpath -e -- "$path")
@@ -46,7 +52,7 @@ for exe in steamos-toolbox steamos-toolbox-admin; do
     check_loaded "$bin/$exe"
 done
 if [[ ${3:-} == --gui-libs ]]; then
-    for soname in libfontconfig.so.1 libX11.so.6 libXcursor.so.1 libXi.so.6 libXrandr.so.2 \
+    for soname in libfontconfig.so.1 libX11.so.6 libX11-xcb.so.1 libXcursor.so.1 libXi.so.6 libXrandr.so.2 \
                   libxcb.so.1 libxkbcommon.so.0 libxkbcommon-x11.so.0 \
                   libwayland-client.so.0 libwayland-cursor.so.0; do
         libfile=$(realpath -e -- "$lib/$soname")

@@ -1,5 +1,6 @@
-//! Outbound KDE KRDC client only. No RDP/VNC hosts, secrets or server setup.
+//! Explicit, user-scoped Flatpak operations. Never pass a host or connection file.
 use crate::flatpak::{self, Scope};
+pub const KRDC_ID: &str = "org.kde.krdc";
 use std::{
     env,
     process::{Command, Stdio},
@@ -7,126 +8,177 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const APP_ID: &str = "org.kde.krdc";
-const APP_REF: &str = "app/org.kde.krdc/x86_64/stable";
+#[derive(Clone, Copy, Debug)]
+enum Client {
+    Krdc,
+    AnyDesk,
+}
 
 #[derive(Clone, Copy, Debug)]
-pub enum Request {
+enum Operation {
     Install,
+    Update,
     Launch,
     Remove,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Request(Client, Operation);
+
 impl Request {
     pub fn parse(value: &str) -> Result<Self, &'static str> {
-        match value {
-            "krdc-install" => Ok(Self::Install),
-            "krdc-launch" => Ok(Self::Launch),
-            "krdc-remove" => Ok(Self::Remove),
-            _ => Err("Unknown KRDC action."),
+        let (name, op) = value.split_once('-').ok_or("Missing client operation.")?;
+        let client = match name {
+            "krdc" => Client::Krdc,
+            "anydesk" => Client::AnyDesk,
+            _ => return Err("Unknown client."),
+        };
+        let op = match op {
+            "install" => Operation::Install,
+            "update" => Operation::Update,
+            "launch" => Operation::Launch,
+            "remove" => Operation::Remove,
+            _ => return Err("Unknown client operation."),
+        };
+        Ok(Self(client, op))
+    }
+
+    pub fn can_cancel(self) -> bool {
+        matches!(self.1, Operation::Install | Operation::Update)
+    }
+
+    fn client(self) -> (&'static str, &'static str) {
+        match self.0 {
+            Client::Krdc => ("KDE KRDC", KRDC_ID),
+            Client::AnyDesk => ("AnyDesk", "com.anydesk.Anydesk"),
         }
     }
 
-    pub fn describe(self, en: bool) -> &'static str {
-        match (self, en) {
-            (Self::Install, true) => {
-                "Install the exact stable x86-64 KDE KRDC Flatpak from official Flathub for this user; it may also install the KDE runtime. No remote desktop server is enabled."
+    pub fn describe(self, en: bool) -> String {
+        let (name, id) = self.client();
+        let action = match (self.1, en) {
+            (Operation::Install, true) => {
+                "Install the stable x86-64 app from Flathub for this user, including required runtimes. No launch."
             }
-            (Self::Install, false) => {
-                "从官方 Flathub 为当前用户安装 KDE KRDC 的 x86-64 稳定版，可能同时安装 KDE 运行库。不启用远程服务。"
+            (Operation::Install, false) => {
+                "从 Flathub 安装当前用户的 x86-64 稳定版及所需运行库。安装后不启动。"
             }
-            (Self::Launch, true) => {
-                "Open the user-installed KDE KRDC client without passing a host, credentials, or connection file. You choose the device in KRDC."
+            (Operation::Update, true) => {
+                "Update this user's stable x86-64 Flatpak from Flathub. Close the app first."
             }
-            (Self::Launch, false) => {
-                "打开当前用户安装的 KDE KRDC 客户端，不传入主机、凭据或连接文件。请在 KRDC 中自行选择设备。"
+            (Operation::Update, false) => {
+                "请先退出程序。只更新当前用户的这个 Flathub x86-64 稳定版。"
             }
-            (Self::Remove, true) => {
-                "Remove only the stable x86-64 KRDC app from this user. Keep settings, bookmarks and runtimes."
+            (Operation::Launch, true) => {
+                "Open this user's client without a host or connection file. Check sharing permissions in the app."
             }
-            (Self::Remove, false) => {
-                "仅卸载当前用户安装的 KRDC x86-64 稳定版，保留设置、书签和运行库。"
+            (Operation::Launch, false) => {
+                "打开当前用户的客户端，不传入主机或连接文件。请在应用中核对共享权限。"
             }
-        }
+            (Operation::Remove, true) => {
+                "Remove only this user's stable x86-64 Flatpak. Keep settings and runtimes."
+            }
+            (Operation::Remove, false) => {
+                "仅卸载当前用户的 x86-64 稳定版 Flatpak，保留设置和运行库。"
+            }
+        };
+        let note = match (self.0, en) {
+            (Client::AnyDesk, true) => {
+                "This is the Flathub build. The legacy portable copy is separate. No automatic remote connection is requested."
+            }
+            (Client::AnyDesk, false) => {
+                "这是 Flathub 版本，与旧便携版独立。工具箱不请求自动远程连接。"
+            }
+            (Client::Krdc, true) => "No remote desktop server is enabled.",
+            (Client::Krdc, false) => "不启用远程服务。",
+        };
+        format!("{name} ({id})\n{action}\n{note}")
     }
 
     pub fn execute(self) -> Result<String, String> {
         if unsafe { libc::geteuid() } == 0 || !cfg!(target_arch = "x86_64") {
-            return Err("Use KRDC as a regular user on x86-64 Linux.".into());
+            return Err("Use the desktop client as a regular user on x86-64 Linux.".into());
         }
-        match self {
-            Self::Install => {
-                flatpak::require_official_flathub(Scope::User)?;
-                check_candidate()?;
-                flatpak::run(
-                    Scope::User,
-                    &["install", "--noninteractive", "flathub", APP_REF],
-                )?;
-                require_installed()?;
-                Ok("Installed stable user KRDC. No desktop sharing service was enabled.".into())
+        let (name, id) = self.client();
+        let reference = format!("app/{id}/x86_64/stable");
+        if !matches!(self.1, Operation::Remove) {
+            flatpak::require_official_flathub(Scope::User)?;
+        }
+        if !matches!(self.1, Operation::Install) {
+            require_installed(id)?;
+        }
+        match self.1 {
+            Operation::Install | Operation::Update => {
+                let mut cmd = Command::new("flatpak");
+                cmd.args(["--user", "remote-info", "--show-ref", "flathub", &reference]);
+                let answer = flatpak::read_columns(cmd, Duration::from_secs(25))
+                    .map_err(|e| format!("Could not read the Flathub ref for {name}: {e}"))?;
+                if answer.trim() != reference {
+                    return Err(format!(
+                        "Flathub did not return the exact stable {name} ref."
+                    ));
+                }
+                let action: &[&str] = if matches!(self.1, Operation::Install) {
+                    &["install", "--noninteractive", "flathub", &reference]
+                } else {
+                    &["update", "--noninteractive", &reference]
+                };
+                flatpak::run(Scope::User, action)?;
+                require_installed(id)?;
+                Ok(format!("Verified user installation: {reference}"))
             }
-            Self::Launch => {
+            Operation::Launch => {
                 if !["DISPLAY", "WAYLAND_DISPLAY"]
                     .iter()
                     .any(|name| env::var_os(name).is_some_and(|v| !v.is_empty()))
                 {
-                    return Err("Open a graphical Desktop Mode session to start KRDC.".into());
+                    return Err("Open a graphical Desktop Mode session to start the app.".into());
                 }
-                flatpak::require_official_flathub(Scope::User)?;
-                require_installed()?;
-                launch()
+                launch(name, &reference)
             }
-            Self::Remove => {
-                require_installed()?;
-                flatpak::run(Scope::User, &["uninstall", "--noninteractive", APP_REF])?;
-                Ok("Removed stable user KRDC. Settings and runtimes were kept.".into())
+            Operation::Remove => {
+                flatpak::run(Scope::User, &["uninstall", "--noninteractive", &reference])?;
+                Ok(format!(
+                    "Removed user {name}. Settings and runtimes were kept."
+                ))
             }
         }
     }
 }
 
-fn check_candidate() -> Result<(), String> {
-    let mut cmd = Command::new("flatpak");
-    cmd.args(["--user", "remote-info", "--show-ref", "flathub", APP_REF]);
-    let answer = flatpak::read_columns(cmd, Duration::from_secs(25))
-        .map_err(|e| format!("Could not read the official KRDC Flatpak ref: {e}"))?;
-    if answer.trim() != APP_REF {
-        return Err("Official Flathub did not return the exact stable KRDC ref.".into());
-    }
-    Ok(())
-}
-
-fn require_installed() -> Result<(), String> {
+fn require_installed(id: &str) -> Result<(), String> {
     let mut cmd = Command::new("flatpak");
     cmd.args([
         "--user",
         "info",
         "--arch=x86_64",
         "--show-origin",
-        APP_ID,
+        id,
         "stable",
     ]);
     let origin = flatpak::read_columns(cmd, Duration::from_secs(8))
-        .map_err(|_| "No stable x86-64 KRDC is installed for this user.")?;
+        .map_err(|_| format!("No stable x86-64 {id} is installed for this user."))?;
     if origin.trim() != "flathub" {
-        return Err("The selected KRDC installation did not come from Flathub.".into());
+        return Err(format!(
+            "The selected {id} installation did not come from Flathub."
+        ));
     }
     Ok(())
 }
 
-fn launch() -> Result<String, String> {
+fn launch(name: &str, reference: &str) -> Result<String, String> {
     let mut child = Command::new("flatpak")
-        .args(["--user", "run", APP_REF])
+        .args(["--user", "run", reference])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("Could not start KRDC: {e}"))?;
+        .map_err(|e| format!("Could not start {name}: {e}"))?;
     let deadline = Instant::now() + Duration::from_millis(400);
     loop {
         match child.try_wait().map_err(|e| e.to_string())? {
             Some(exit) if exit.success() => break,
-            Some(exit) => return Err(format!("KRDC could not start: {exit}")),
+            Some(exit) => return Err(format!("{name} could not start: {exit}")),
             None if Instant::now() >= deadline => {
                 thread::spawn(move || {
                     let _ = child.wait();
@@ -136,5 +188,5 @@ fn launch() -> Result<String, String> {
             None => thread::sleep(Duration::from_millis(25)),
         }
     }
-    Ok("KRDC launch requested. The Toolbox did not select a host or verify a connection.".into())
+    Ok(format!("{name} launch requested. No host was specified."))
 }

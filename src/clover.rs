@@ -489,6 +489,8 @@ impl Request {
             | "clover-restore-missing"
             | "clover-restore-park"
             | "clover-install-rollback"
+            | "clover-primary-reinstall"
+            | "clover-primary-rollback"
             | "clover-tree-replace"
             | "clover-tree-rollback"
             | "clover-tree-recover"

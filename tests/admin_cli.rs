@@ -275,3 +275,25 @@ fn watt_legacy_anchor_requires_a_fixed_location_and_explicit_file_digest() {
         );
     }
 }
+
+#[test]
+fn decky_system_only_accepts_known_actions_and_local_names() {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_steamos-toolbox-admin"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for op in ["install", "update", "rollback", "remove", "restore"] {
+        let preview = run(&["decky-system", op, "player"]);
+        assert!(preview.status.success());
+        assert!(String::from_utf8_lossy(&preview.stdout).contains("No changes made"));
+        for account in ["root", "../deck", "--apply", "x\nUser=root", "0"] {
+            assert_eq!(run(&["decky-system", op, account]).status.code(), Some(2));
+        }
+    }
+    assert_eq!(
+        run(&["decky-system", "start", "player"]).status.code(),
+        Some(2)
+    );
+}

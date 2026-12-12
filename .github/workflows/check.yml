@@ -8,6 +8,8 @@ permissions:
 
 jobs:
   linux:
+    outputs:
+      package: ${{ steps.package.outputs.name }}
     runs-on: ubuntu-22.04
     env:
       CARGO_TERM_COLOR: always
@@ -117,8 +119,14 @@ jobs:
       - name: Test scoped system hosts cleanup on synthetic etc
         run: bash ci/hosts-smoke.sh target/release/steamos-toolbox-admin
       - name: Package beta
+        id: package
         run: |
-          pkg=steamos-toolbox-0.2.0-beta.102-linux-x86_64
+          version=$(target/release/steamos-toolbox --version)
+          version=${version#SteamOS Toolbox }
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+          [[ "$(target/release/steamos-toolbox-admin --version)" == *" $version" ]]
+          pkg="steamos-toolbox-$version-linux-x86_64"
+          echo "name=$pkg" >> "$GITHUB_OUTPUT"
           mkdir -p "dist/$pkg"
           install -m 755 target/release/steamos-toolbox "dist/$pkg/"
           install -m 755 target/release/steamos-toolbox-admin "dist/$pkg/"
@@ -130,9 +138,9 @@ jobs:
           tar --format=ustar -C dist -czf "dist/$pkg.tar.gz" "$pkg"
           (cd dist && sha256sum "$pkg.tar.gz" > "$pkg.tar.gz.sha256")
       - name: Verify the actual release archive against an ephemeral Ed25519 signature
-        run: bash ci/release-verify-smoke.sh target/release/steamos-toolbox dist/steamos-toolbox-0.2.0-beta.102-linux-x86_64.tar.gz
+        run: bash ci/release-verify-smoke.sh target/release/steamos-toolbox dist/${{ steps.package.outputs.name }}.tar.gz
       - name: Verify signed updates over isolated HTTPS
-        run: bash ci/signed-update-https-smoke.sh target/release/steamos-toolbox dist/steamos-toolbox-0.2.0-beta.102-linux-x86_64.tar.gz
+        run: bash ci/signed-update-https-smoke.sh target/release/steamos-toolbox dist/${{ steps.package.outputs.name }}.tar.gz
       - name: Verify extracted package and both desktop entry points
         shell: bash
         run: |
@@ -164,7 +172,7 @@ jobs:
           '
       - uses: actions/upload-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.102-linux-x86_64
+          name: ${{ steps.package.outputs.name }}
           path: dist/*.tar.gz*
 
 
@@ -176,7 +184,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.102-linux-x86_64
+          name: ${{ needs.linux.outputs.package }}
           path: dist
       - name: Build clean runtime-only test image
         run: docker build --pull -f ci/Dockerfile.runtime-smoke -t toolbox-runtime-smoke .
@@ -205,7 +213,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.102-linux-x86_64
+          name: ${{ needs.linux.outputs.package }}
           path: dist
       - name: Build pinned official Arch Linux runtime image
         run: docker build --platform linux/amd64 -f ci/Dockerfile.arch-runtime-smoke -t toolbox-arch-runtime .
@@ -235,13 +243,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.102-linux-x86_64
+          name: ${{ needs.linux.outputs.package }}
           path: dist
       - name: Check preparation, registration and rollback on a disposable Btrfs device
         shell: bash
         run: |
           sudo apt-get update && sudo apt-get install -y btrfs-progs
-          pkg=steamos-toolbox-0.2.0-beta.102-linux-x86_64
+          pkg=${{ needs.linux.outputs.package }}
           (cd dist && sha256sum --check "$pkg.tar.gz.sha256")
           unpack=$(mktemp -d "$RUNNER_TEMP/toolbox-btrfs-bin.XXXXXXXX")
           trap 'rm -rf -- "$unpack"' EXIT
@@ -256,13 +264,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.102-linux-x86_64
+          name: ${{ needs.linux.outputs.package }}
           path: dist
       - name: Verify BootOrder update and exact rollback inside isolated OVMF
         run: |
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
-          pkg=steamos-toolbox-0.2.0-beta.102-linux-x86_64
+          pkg=${{ needs.linux.outputs.package }}
           (cd dist && sha256sum --check "$pkg.tar.gz.sha256")
           tar --no-same-owner -C "$work" -xzf "dist/$pkg.tar.gz"
           install -Dm755 "$work/$pkg/steamos-toolbox" target/release/steamos-toolbox
@@ -287,13 +295,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: steamos-toolbox-0.2.0-beta.102-linux-x86_64
+          name: ${{ needs.linux.outputs.package }}
           path: dist
       - name: Verify guarded Decky stop and archive in diskless systemd VM
         run: |
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
-          pkg=steamos-toolbox-0.2.0-beta.102-linux-x86_64
+          pkg=${{ needs.linux.outputs.package }}
           (cd dist && sha256sum --check "$pkg.tar.gz.sha256")
           tar --no-same-owner -C "$work" -xzf "dist/$pkg.tar.gz"
           install -Dm755 "$work/$pkg/steamos-toolbox-admin" target/release/steamos-toolbox-admin

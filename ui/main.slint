@@ -33,11 +33,14 @@ export component Toolbox inherits Window {
     in property <string> asklink-state: "unavailable";
     public pure function remote-available(index: int) -> bool {
         return !root.limited-architecture && index >= 0 &&
-            (index < 12 ||
+            (index < 12 || (index >= 16 && index <= 20) ||
              (index == 12 && root.asklink-state == "empty") ||
-             (index == 13 && (root.asklink-state == "staged" || root.asklink-state == "parked")) ||
+             (index == 13 && (root.asklink-state == "staged" || root.asklink-state == "parked" || root.asklink-state == "installed")) ||
              (index == 14 && root.asklink-state == "staged") ||
-             (index == 15 && root.asklink-state == "parked"));
+             (index == 15 && root.asklink-state == "parked") ||
+             (index == 21 && root.asklink-state == "staged") ||
+             ((index == 22 || index == 23) && root.asklink-state == "installed") ||
+             (index == 24 && (root.asklink-state == "staged" || root.asklink-state == "parked")));
     }
     in property <bool> decky-service-supported;
     public pure function decky-service-action(index:int)->int {
@@ -282,8 +285,8 @@ export component Toolbox inherits Window {
                     horizontal-stretch: 1;
                     enabled: !root.busy && !root.confirming;
                     model: root.english
-                        ? ["Install KRDC client", "Open KRDC client", "Remove KRDC client", "AnyDesk official support", "ToDesk official Linux guide", "AskLink official download page", "NetEase UU official overview", "Xunyou official download page", "Qiyou official console guide", "ToMoon upstream project", "Park old AnyDesk portable", "Restore old AnyDesk portable", "Stage AskLink package", "Verify AskLink files", "Park AskLink files", "Restore AskLink files"]
-                        : ["安装 KRDC 客户端", "打开 KRDC 客户端", "卸载 KRDC 客户端", "AnyDesk 官方支持", "ToDesk 官方 Linux 指南", "AskLink 官方下载页", "网易 UU 主机加速官网", "迅游官方下载页", "奇游联机宝官方说明", "ToMoon 上游项目", "移出旧版 AnyDesk 便携版", "恢复旧版 AnyDesk 便携版", "暂存 AskLink 程序文件", "校验 AskLink 文件", "移出 AskLink 文件", "恢复 AskLink 文件"];
+                        ? ["Install KRDC client", "Open KRDC client", "Remove KRDC client", "AnyDesk official support", "ToDesk official Linux guide", "AskLink official download page", "NetEase UU official overview", "Xunyou official download page", "Qiyou official console guide", "ToMoon upstream project", "Park old AnyDesk portable", "Restore old AnyDesk portable", "Stage AskLink package", "Verify AskLink files", "Park AskLink files", "Restore AskLink files", "Install AnyDesk Flatpak", "Update AnyDesk Flatpak", "Open AnyDesk Flatpak", "Remove AnyDesk Flatpak", "Update KRDC", "Install staged AskLink", "Open AskLink", "Remove AskLink menu entry", "Delete AskLink files permanently"]
+                        : ["安装 KRDC 客户端", "打开 KRDC 客户端", "卸载 KRDC 客户端", "AnyDesk 官方支持", "ToDesk 官方 Linux 指南", "AskLink 官方下载页", "网易 UU 主机加速官网", "迅游官方下载页", "奇游联机宝官方说明", "ToMoon 上游项目", "移出旧版 AnyDesk 便携版", "恢复旧版 AnyDesk 便携版", "暂存 AskLink 程序文件", "校验 AskLink 文件", "移出 AskLink 文件", "恢复 AskLink 文件", "安装 AnyDesk Flatpak", "更新 AnyDesk Flatpak", "打开 AnyDesk Flatpak", "卸载 AnyDesk Flatpak", "更新 KRDC", "安装已暂存的 AskLink", "打开 AskLink", "卸载 AskLink 菜单入口", "永久删除 AskLink 程序文件"];
                 }
                 Button {
                     text: root.english ? "Preview" : "预览";
@@ -291,6 +294,8 @@ export component Toolbox inherits Window {
                     clicked => {
                         if remote-vendor-action.current-index < 3 {
                             root.preview(88 + remote-vendor-action.current-index, false, "");
+                        } else if remote-vendor-action.current-index >= 16 {
+                            root.preview(103 + remote-vendor-action.current-index, false, "");
                         } else if remote-vendor-action.current-index >= 10 {
                             root.preview(98 + remote-vendor-action.current-index, false, "");
                         } else {
@@ -585,13 +590,13 @@ export component Toolbox inherits Window {
             }
             ntfs-operation := ComboBox {
                 enabled: !root.busy && !root.confirming;
-                model: root.english ? ["Mount read-only", "Unmount", "Check without repair", "Persistent mount draft", "Rollback copy", "Register read-only automount", "Remove Toolbox automount", "Read NTFS flags", "Read hibernation marker", "Back up boot sectors"]
-                                    : ["临时只读挂载", "卸载本工具挂载", "只读检查，不修复", "持久挂载草稿", "恢复副本", "登记只读自动挂载", "撤销工具箱自动挂载", "检查 NTFS 状态", "检查休眠标记", "备份引导扇区"];
+                model: root.english ? ["Mount read-only", "Unmount", "Check without repair", "Persistent mount draft", "Rollback copy", "Register read-only automount", "Remove Toolbox automount", "Read NTFS flags", "Read hibernation marker", "Back up boot sectors","Export Windows repair script"]
+                                    : ["临时只读挂载", "卸载本工具挂载", "只读检查，不修复", "持久挂载草稿", "恢复副本", "登记只读自动挂载", "撤销工具箱自动挂载", "检查 NTFS 状态", "检查休眠标记", "备份引导扇区","导出 Windows 修复脚本"];
             }
             Button {
                 text: root.english ? "Preview NTFS action" : "预览 NTFS 操作";
                 enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(ntfs-operation.current-index < 3 ? 47 + ntfs-operation.current-index : ntfs-operation.current-index < 5 ? 9 + ntfs-operation.current-index : ntfs-operation.current-index < 7 ? 45 + ntfs-operation.current-index : ntfs-operation.current-index == 7 ? 78 : ntfs-operation.current-index == 8 ? 87 : 104, false, ntfs-input.text); }
+                clicked => { root.preview(ntfs-operation.current-index < 3 ? 47 + ntfs-operation.current-index : ntfs-operation.current-index < 5 ? 9 + ntfs-operation.current-index : ntfs-operation.current-index < 7 ? 45 + ntfs-operation.current-index : ntfs-operation.current-index == 7 ? 78 : ntfs-operation.current-index == 8 ? 87 : ntfs-operation.current-index == 9 ? 104 : 128, false, ntfs-input.text); }
             }
         }
         if !root.about && !root.limited-architecture && (root.page == 4 || root.page == 7) : HorizontalLayout {

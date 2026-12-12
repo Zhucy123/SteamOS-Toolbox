@@ -12,4 +12,4 @@
 
 已迁移和未完成的具体操作见 [FEATURES.md](FEATURES.md) 与 [PARITY.md](PARITY.md)。设备支持范围见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
-本轮停点、确切测试结果与恢复顺序见 [PROGRESS.md](PROGRESS.md)。
+本轮候选、验证范围与剩余工作见 [PROGRESS.md](PROGRESS.md)。

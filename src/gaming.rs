@@ -161,8 +161,13 @@ impl Request {
 }
 
 pub(crate) fn dispatch(program: &str, args: &[&str]) -> Result<(), String> {
-    let mut child = Command::new(program)
-        .args(args)
+    let mut command = Command::new(program);
+    command.args(args);
+    dispatch_command(command, program)
+}
+
+pub(crate) fn dispatch_command(mut command: Command, program: &str) -> Result<(), String> {
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

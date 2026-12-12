@@ -7,7 +7,7 @@ use steamdeck_toolbox::{
 
 fn usage() {
     println!(
-        "SteamOS Toolbox administrator helper\n\nsteamos-toolbox-admin zram set|bootstrap conservative|balanced [--apply|--print-config]\nsteamos-toolbox-admin zram rollback|restore [--apply]\nsteamos-toolbox-admin swap prepare|prepare-btrfs|prepare-btrfs-subvolume 1g|2g|16g [--apply]\nsteamos-toolbox-admin swap init-btrfs-subvolume UUID [--apply]\nsteamos-toolbox-admin swap register-btrfs-mount|rollback-btrfs-mount UUID [--apply]\nsteamos-toolbox-admin swap arm|rollback [--apply]\nsteamos-toolbox-admin hosts clean|rollback [--apply]\nsteamos-toolbox-admin decky-legacy park|quiesce|retire-boot-link ACCOUNT [--apply]\nsteamos-toolbox-admin watt-legacy-anchor park FILE_SHA256 [--apply]\nsteamos-toolbox-admin memory reset-next-boot [--apply]\nsteamos-toolbox-admin cryo-memory stage|rollback [--apply|--print-config]\nsteamos-toolbox-admin clover-order first MOUNT [--apply]\nsteamos-toolbox-admin clover-order rollback [--apply]\n\nWithout --apply, no changes are made. Only --apply requires an administrator."
+        "SteamOS Toolbox administrator helper\n\nsteamos-toolbox-admin zram install-generator|remove-generator [--apply]\nsteamos-toolbox-admin zram set|bootstrap conservative|balanced [--apply|--print-config]\nsteamos-toolbox-admin zram rollback|restore [--apply]\nsteamos-toolbox-admin swap prepare|prepare-btrfs|prepare-btrfs-subvolume 1g|2g|16g [--apply]\nsteamos-toolbox-admin swap init-btrfs-subvolume UUID [--apply]\nsteamos-toolbox-admin swap register-btrfs-mount|rollback-btrfs-mount UUID [--apply]\nsteamos-toolbox-admin swap arm|rollback [--apply]\nsteamos-toolbox-admin hosts clean|rollback [--apply]\nsteamos-toolbox-admin decky-system install|update|rollback|remove|restore ACCOUNT [--apply]\nsteamos-toolbox-admin decky-legacy park|quiesce|retire-boot-link ACCOUNT [--apply]\nsteamos-toolbox-admin watt-legacy-anchor park FILE_SHA256 [--apply]\nsteamos-toolbox-admin memory reset-next-boot [--apply]\nsteamos-toolbox-admin cryo-memory stage|rollback [--apply|--print-config]\nsteamos-toolbox-admin clover-order first MOUNT [--apply]\nsteamos-toolbox-admin clover-order rollback [--apply]\n\nWithout --apply, no changes are made. Only --apply requires an administrator."
     );
 }
 
@@ -53,6 +53,35 @@ fn main() -> ExitCode {
             }
             Err(error) => {
                 eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if arguments.first().map(String::as_str) == Some("decky-system") {
+        let apply = arguments.last().is_some_and(|s| s == "--apply");
+        if apply {
+            arguments.pop();
+        }
+        let request = match decky_retirement::system::Request::parse(&arguments[1..]) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(2);
+            }
+        };
+        if !apply {
+            println!("Plan: {}\nNo changes made.", request.describe());
+            return ExitCode::SUCCESS;
+        }
+        return match request.apply() {
+            Ok(()) => {
+                println!(
+                    "Changed the system unit on disk. Reload systemd or reboot before further operations. No service was started."
+                );
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{e}");
                 ExitCode::FAILURE
             }
         };

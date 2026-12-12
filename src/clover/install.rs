@@ -45,6 +45,11 @@ pub enum Operation {
         receipt: String,
         vendor: bool,
     },
+    Primary {
+        mount: &'static str,
+        partition: String,
+        selection: PrimarySelection,
+    },
     ReplaceTree {
         mount: &'static str,
         source: String,
@@ -71,6 +76,12 @@ pub enum Operation {
         mount: &'static str,
         receipt: String,
     },
+}
+
+#[derive(Clone, Debug)]
+pub enum PrimarySelection {
+    Reinstall { source: String, baseline: String },
+    Rollback { receipt: String },
 }
 
 fn local_id(value: &str, prefix: &str) -> Result<String, &'static str> {
@@ -114,6 +125,30 @@ impl Operation {
                 receipt: local_id(receipt, VENDOR_INSTALL_PREFIX)?,
                 vendor: true,
             }),
+            ("clover-primary-reinstall", [mount, part, source, baseline])
+                if firmware::valid_guid(part) =>
+            {
+                Ok(Self::Primary {
+                    mount: Request::standard(mount)?,
+                    partition: part.to_ascii_lowercase(),
+                    selection: PrimarySelection::Reinstall {
+                        source: local_id(source, super::vendor_tree::CANDIDATE_PREFIX)?,
+                        baseline: local_id(baseline, "esp-files-")?,
+                    },
+                })
+            }
+            ("clover-primary-rollback", [mount, part, receipt]) if firmware::valid_guid(part) => {
+                Ok(Self::Primary {
+                    mount: Request::standard(mount)?,
+                    partition: part.to_ascii_lowercase(),
+                    selection: PrimarySelection::Rollback {
+                        receipt: local_id(receipt, "clover-primary-")?,
+                    },
+                })
+            }
+            ("clover-primary-reinstall" | "clover-primary-rollback", _) => Err(
+                "Use MOUNT|PARTUUID|clover-vendor-ID|esp-files-ID or MOUNT|PARTUUID|clover-primary-ID.",
+            ),
             ("clover-tree-replace", [mount, source, baseline]) => Ok(Self::ReplaceTree {
                 mount: Request::standard(mount)?,
                 source: local_id(source, "clover-")
@@ -208,6 +243,38 @@ impl Operation {
             (Self::ParkRestored { mount, .. }, false) => format!(
                 "只移出本次启动、同一挂载中由所选恢复记录创建且未改动的 Clover 目录（{mount}）。文件仍保留在 EFI 分区，此操作可能暂时使 Clover 无法启动；不改固件。"
             ),
+            (
+                Self::Primary {
+                    mount,
+                    partition,
+                    selection,
+                },
+                _,
+            ) => {
+                let action = match (selection, en) {
+                    (PrimarySelection::Reinstall { source, baseline }, true) => {
+                        format!("Reinstall {source} using whole-ESP backup {baseline}")
+                    }
+                    (PrimarySelection::Reinstall { source, baseline }, false) => {
+                        format!("使用全分区备份 {baseline} 校验后重装 {source}")
+                    }
+                    (PrimarySelection::Rollback { receipt }, true) => {
+                        format!("Restore the previous Clover tree recorded by {receipt}")
+                    }
+                    (PrimarySelection::Rollback { receipt }, false) => {
+                        format!("使用记录 {receipt} 回退整个 Clover 目录")
+                    }
+                };
+                if en {
+                    format!(
+                        "{action} on the primary ESP {mount} ({partition}). Exchange only EFI/CLOVER, retaining both versions. Requires direct SteamOS boot first in BootOrder. No firmware changes. A power failure could damage the boot filesystem."
+                    )
+                } else {
+                    format!(
+                        "主 EFI 分区 {mount}（{partition}）：{action}。仅交换 EFI/CLOVER，保留两份文件。要求直接从首位 SteamOS 项启动。不改固件。断电可能损坏引导分区。"
+                    )
+                }
+            }
             (Self::ReplaceTree { mount, .. }, true) => format!(
                 "Replace the entire Clover directory on secondary ESP {mount} with your verified local backup or official menu-only candidate. Keep the previous tree, require a matching whole-ESP backup and independent SteamOS boot. No firmware changes; interruption may require recovery."
             ),
@@ -253,6 +320,7 @@ impl Operation {
             Self::Install { mount, .. }
             | Self::RestoreMissing { mount, .. }
             | Self::ParkRestored { mount, .. }
+            | Self::Primary { mount, .. }
             | Self::ReplaceTree { mount, .. }
             | Self::RollbackTree { mount, .. }
             | Self::RecoverTree { mount, .. }
@@ -313,6 +381,11 @@ impl Operation {
                     Ok(())
                 }
             }),
+            Self::Primary {
+                partition,
+                selection,
+                ..
+            } => replace::primary(&esp, &efi, &root, uid, identity, partition, selection),
             Self::ReplaceTree {
                 source, baseline, ..
             } => {
@@ -425,7 +498,7 @@ fn require_writable(esp: &File) -> io::Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Identity {
     mount: PathBuf,
