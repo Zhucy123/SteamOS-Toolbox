@@ -37,7 +37,23 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-bin=$(realpath "${CARGO_TARGET_DIR:-target}/release")
+target_dir=${CARGO_TARGET_DIR:-target}
+case ${CARGO_BUILD_TARGET:-} in
+    '') ;;
+    x86_64-unknown-linux-gnu) target_dir=$target_dir/$CARGO_BUILD_TARGET ;;
+    *) echo 'Local batch packages only x86_64-unknown-linux-gnu.' >&2; exit 2 ;;
+esac
+bin=$(realpath "$target_dir/release")
+if [[ -n $handoff || -n ${TOOLBOX_JAMMY_ROOT:-} ]]; then
+    bash ci/check-glibc.sh "$bin"
+fi
+if [[ -n ${TOOLBOX_JAMMY_ROOT:-} ]]; then
+    jammy_args=("$TOOLBOX_JAMMY_ROOT" "$bin")
+    if [[ ${TOOLBOX_JAMMY_GUI_LIBS:-0} == 1 ]]; then jammy_args+=(--gui-libs); fi
+    bash ci/jammy-cli-smoke.sh "${jammy_args[@]}"
+else
+    echo 'SKIP Ubuntu 22.04 CLI runtime (set TOOLBOX_JAMMY_ROOT to verified Ubuntu Base)'
+fi
 tool="$bin/steamos-toolbox"
 if [[ -n ${TOOLBOX_ASKLINK_PACKAGE:-} ]]; then
     export TOOLBOX_ASKLINK_PACKAGE

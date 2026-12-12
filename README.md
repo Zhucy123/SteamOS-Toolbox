@@ -418,3 +418,19 @@ CI 额外在[官方 Arch Linux 容器](https://hub.docker.com/_/archlinux)中，
 在 Clover 设置页，「准备官方整套文件」「迁移菜单偏好」可以生成候选；页面只在发现可写且具备独立 SteamOS 启动证据的次要 EFI 时显示首次安装和撤回。先查看分区、候选与备份编号，再确认。
 
 已有按官方 ZIP 生成的手动菜单候选和最新的整分区文件备份时，`--action clover-vendor-install-new '/esp|clover-vendor-ID|esp-files-ID'` 可预览次要 EFI 上的整套首次安装。只有当前 SteamOS 从另一 GPT 分区启动、是启动顺序首项、没有 BootNext、且 Secure Boot 可证实已关闭时，才能显式应用。仅新建缺失的 EFI/CLOVER，不改启动顺序、备用引导器或固件变量。以 `--action clover-vendor-install-park '/esp|clover-vinstall-ID'` 预览撤回；重挂载或重启后也须核对 GPT 与 FAT 标识、原厂候选和其他 EFI 文件，并重新验证独立 SteamOS 启动。拒绝移动改动后的目录，不删除移出的文件。不是主 EFI 重装或实机引导验证。
+
+### 兼容性构建（维护者）
+
+离线 x86_64 交接包的两个 ELF 程序都必须满足 **GLIBC 2.35** 上限。Ubuntu 22.04 构建环境可直接使用；在较新的 Linux 上可用本地 Zig 链接器（维护者构建时才用，用户不需要安装 Zig）：
+
+```sh
+export TOOLBOX_ZIG=/absolute/path/to/zig
+export CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$PWD/ci/zig-glibc235-linker.sh"
+export CC_x86_64_unknown_linux_gnu="$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER"
+export AWS_LC_SYS_CC="$CC_x86_64_unknown_linux_gnu"
+export TOOLBOX_JAMMY_ROOT=/absolute/path/to/verified/ubuntu-base
+bash ci/local-batch.sh --handoff /absolute/path/to/new-output
+```
+
+先从 [Ubuntu Base 官方发布页](https://cdimages.ubuntu.com/ubuntu-base/releases/22.04/release/)核验 Ubuntu 22.04 x86_64 归档及其校验文件，再解压到独立目录。脚本检查 ELF 符号，并通过对应 Ubuntu 加载器、真实库和隔离 HOME 启动 CLI；如该隔离目录另有 Ubuntu 的 Fontconfig、X11 和 Wayland 库，可设 `TOOLBOX_JAMMY_GUI_LIBS=1` 核对其加载路径。依赖核对不代替 SteamOS 桌面或真实设备验收，也不触发 GitHub Actions。
