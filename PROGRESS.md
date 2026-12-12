@@ -1,6 +1,6 @@
 # SteamOS Toolbox 重构进度
 
-更新于 2026-12-12（UTC+08）。**本轮已暂停，尚未完整交付。** 候选改动在私有分支 `migration/asklink-clover-local-batch`，未合入 `main`。目前没有定时续跑，也不需要中途实机测试。项目目标仍是面向 SteamOS 系统的 Rust + Slint 重写，不限于 Steam Deck。
+更新于 2026-12-12（UTC+08）。**本轮已暂停，尚未完整交付。** 下文记录暂停时的候选版本和验证范围；候选历史已纳入 `main`，不代表已正式发布。目前没有定时续跑，也不需要中途实机测试。项目目标仍是面向 SteamOS 系统的 Rust + Slint 重写，不限于 Steam Deck。
 
 ## 已完成及验证范围
 
