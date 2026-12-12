@@ -165,3 +165,5 @@ AskLink：确认空目录只可暂存，有目录时可校验并按状态移出�
 - 图形由单独 X11/Wayland 检查验证；软件渲染、CLI 启动或没有共享库报错，都不代表真机显示已通过。
 
 交接目录应有 `verification.tsv`：每项标记 `PASS`、`SKIPPED` 或 `NOT_TESTED`，表头绑定 Git 源码树和压缩包的 SHA-256，并与包一起列入 `SHA256SUMS`。跳过的项目不能算通过；以前版本的测试结果也不算作当前包的结果。
+
+ARM64 预览可先按 [COMPATIBILITY.md](COMPATIBILITY.md) 运行 QEMU 用户态归档冒烟测试；只计为模拟命令行、打包和架构限制通过。原生 ARM64 Ubuntu X11、SteamOS 窗口和硬件验收单独记录，不能由此跳过。
