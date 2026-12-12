@@ -1330,6 +1330,7 @@ fn main() -> ExitCode {
                     | "--prepare-release-manifest"
                     | "--verify-release"
                     | "--stage-release-feed"
+                    | "--install-release-feed"
                     | "--decky-state-restore"
                     | "--decky-state-park"
                     | "--decky-state-reapply"
@@ -1347,7 +1348,7 @@ fn main() -> ExitCode {
     }
     match command {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\nProton actions accept a -flatpak suffix to select Flatpak Steam.\n--import-legacy-preferences [--apply]\n--prepare-release-manifest ARCHIVE\n--stage-release-feed ARCHIVE MANIFEST SIGNATURE --public-key HEX --to NEW_ABSOLUTE_DIR [--apply]\n--verify-release ARCHIVE MANIFEST SIGNATURE --public-key HEX\n--stage-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to NEW_ABSOLUTE_DIR\n--check-watt-legacy-trust DER_SHA256\n--legacy-desktop park|restore [--apply]\n--check-startup-cache\n--check-startup-https\n--managed-release init|upgrade ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR [--apply]\n--managed-release status|rollback --public-key HEX --to PRIVATE_DIR [--apply only for rollback]\n--managed-release launch --public-key HEX --to PRIVATE_DIR [--version]\n--managed-release shortcut --public-key HEX --to PRIVATE_DIR [--apply]\n--managed-release fetch HTTPS_DIRECTORY --public-key HEX --to PRIVATE_DIR [--apply]\n--check-cached-update CACHE --public-key HEX --to PRIVATE_DIR --current ARCHIVE MANIFEST SIGNATURE\n--upgrade-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR --replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE [--apply]\n--select-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR [--replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE]\n--decky-state-backup [--apply]\n--decky-state-rehearse decky-state-ID [--apply]\n--decky-state-restore|--decky-state-park|--decky-state-reapply decky-state-ID settings|data [--apply]\n--clover-settings opens the standalone settings window.\n--clover-order-plan MOUNT previews a verified existing Clover entry first, read only.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store|decky-services|decky-retirement|decky-user-retirement|watt-legacy-anchor|clover|device [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-shortcut|uninstall|update|ge-install|ge-remove|proton-offline|proton-external-park|proton-external-restore|cachy-install|cachy-remove|dw-install|dw-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|vendor-guide|zram-export|zram-pause|zram-resume|deck-calibrate-sticks|deck-calibrate-triggers|hosts-steam-draft|ntfs-image-boot-rehearse|ntfs-image-backup-boot-rehearse|ntfs-image-zeroed-primary-rehearse|ntfs-image-zeroed-backup-rehearse|ntfs-draft|ntfs-rollback|ntfs-mount-ro|ntfs-unmount|ntfs-check|ntfs-flags|ntfs-hibernation|ntfs-boot-capture|ntfs-register-ro|ntfs-unregister|clover-backup|clover-rehearse|clover-esp-backup|clover-esp-rehearse|clover-esp-verify|esp-image-capture|esp-image-import|esp-image-verify|esp-image-rehearse|clover-upstream-stage|clover-upstream-candidate|clover-upstream-migrate|clover-upstream-migrate-display|clover-release-stage|clover-release-verify|clover-release-rehearse|clover-restore-missing|clover-restore-park|clover-install-new|clover-vendor-install-new|clover-vendor-install-park|clover-install-rollback|clover-tree-replace|clover-tree-rollback|clover-tree-recover|clover-loader-update|clover-loader-rollback|clover-settings-draft|clover-settings-apply|clover-settings-rollback|clover-settings-shortcut|toolbox-desktop-shortcut|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-vendor-install|decky-vendor-update|decky-store-install|decky-store-update|decky-user-park|decky-user-restore|decky-service-install|decky-service-install-stopped|decky-service-update|decky-service-rollback-update|decky-service-activate|decky-service-remove|decky-service-start|decky-service-stop|lsfg-flatpak-install|lsfg-flatpak-remove|lsfg-native-install|lsfg-native-remove|lsfg-native-restore|ubisoft-export-installer|epic-export-installer|battlenet-export-installer|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore|asklink-stage|asklink-verify|asklink-park|asklink-restore|anydesk-legacy-park|anydesk-legacy-restore|krdc-install|krdc-launch|krdc-remove|watt-install|watt-launch|watt-remove|watt-restore [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\nProton actions accept a -flatpak suffix to select Flatpak Steam.\n--import-legacy-preferences [--apply]\n--prepare-release-manifest ARCHIVE\n--install-release-feed PRIVATE_FEED --public-key HEX --to NEW_ABSOLUTE_DIR [--apply]\n--stage-release-feed ARCHIVE MANIFEST SIGNATURE --public-key HEX --to NEW_ABSOLUTE_DIR [--apply]\n--verify-release ARCHIVE MANIFEST SIGNATURE --public-key HEX\n--stage-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to NEW_ABSOLUTE_DIR\n--check-watt-legacy-trust DER_SHA256\n--legacy-desktop park|restore [--apply]\n--check-startup-cache\n--check-startup-https\n--managed-release init|upgrade ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR [--apply]\n--managed-release status|rollback --public-key HEX --to PRIVATE_DIR [--apply only for rollback]\n--managed-release launch --public-key HEX --to PRIVATE_DIR [--version]\n--managed-release shortcut --public-key HEX --to PRIVATE_DIR [--apply]\n--managed-release fetch HTTPS_DIRECTORY --public-key HEX --to PRIVATE_DIR [--apply]\n--check-cached-update CACHE --public-key HEX --to PRIVATE_DIR --current ARCHIVE MANIFEST SIGNATURE\n--upgrade-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR --replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE [--apply]\n--select-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR [--replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE]\n--decky-state-backup [--apply]\n--decky-state-rehearse decky-state-ID [--apply]\n--decky-state-restore|--decky-state-park|--decky-state-reapply decky-state-ID settings|data [--apply]\n--clover-settings opens the standalone settings window.\n--clover-order-plan MOUNT previews a verified existing Clover entry first, read only.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store|decky-services|decky-retirement|decky-user-retirement|watt-legacy-anchor|clover|device [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-shortcut|uninstall|update|ge-install|ge-remove|proton-offline|proton-external-park|proton-external-restore|cachy-install|cachy-remove|dw-install|dw-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|vendor-guide|zram-export|zram-pause|zram-resume|deck-calibrate-sticks|deck-calibrate-triggers|hosts-steam-draft|ntfs-image-boot-rehearse|ntfs-image-backup-boot-rehearse|ntfs-image-zeroed-primary-rehearse|ntfs-image-zeroed-backup-rehearse|ntfs-draft|ntfs-rollback|ntfs-mount-ro|ntfs-unmount|ntfs-check|ntfs-flags|ntfs-hibernation|ntfs-boot-capture|ntfs-register-ro|ntfs-unregister|clover-backup|clover-rehearse|clover-esp-backup|clover-esp-rehearse|clover-esp-verify|esp-image-capture|esp-image-import|esp-image-verify|esp-image-rehearse|clover-upstream-stage|clover-upstream-candidate|clover-upstream-migrate|clover-upstream-migrate-display|clover-release-stage|clover-release-verify|clover-release-rehearse|clover-restore-missing|clover-restore-park|clover-install-new|clover-vendor-install-new|clover-vendor-install-park|clover-install-rollback|clover-tree-replace|clover-tree-rollback|clover-tree-recover|clover-loader-update|clover-loader-rollback|clover-settings-draft|clover-settings-apply|clover-settings-rollback|clover-settings-shortcut|toolbox-desktop-shortcut|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-vendor-install|decky-vendor-update|decky-store-install|decky-store-update|decky-user-park|decky-user-restore|decky-service-install|decky-service-install-stopped|decky-service-update|decky-service-rollback-update|decky-service-activate|decky-service-remove|decky-service-start|decky-service-stop|lsfg-flatpak-install|lsfg-flatpak-remove|lsfg-native-install|lsfg-native-remove|lsfg-native-restore|ubisoft-export-installer|epic-export-installer|battlenet-export-installer|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore|asklink-stage|asklink-verify|asklink-park|asklink-restore|anydesk-legacy-park|anydesk-legacy-restore|krdc-install|krdc-launch|krdc-remove|watt-install|watt-launch|watt-remove|watt-restore [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--search-flathub") if (2..=3).contains(&args.len()) => {
@@ -1554,6 +1555,37 @@ fn main() -> ExitCode {
                 Ok(message) => println!("{message}"),
                 Err(error) => {
                     eprintln!("Managed release action failed: {error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        Some("--install-release-feed")
+            if matches!(args.len(), 6 | 7)
+                && args[2] == "--public-key"
+                && args[4] == "--to"
+                && (args.len() == 6 || args[6] == "--apply") =>
+        {
+            use std::path::Path;
+            let apply = args.len() == 7;
+            match steamdeck_toolbox::release_verify::feed::install(
+                Path::new(&args[1]),
+                &args[3],
+                Path::new(&args[5]),
+                apply,
+            ) {
+                Ok(result) => println!(
+                    "{} {} in {}. Key SHA-256: {}. No program started.",
+                    if apply {
+                        "Installed private Toolbox release"
+                    } else {
+                        "Preview only (no installation). Verified complete Toolbox release"
+                    },
+                    result.version,
+                    args[5],
+                    result.key_sha256
+                ),
+                Err(error) => {
+                    eprintln!("Offline installation refused: {error}");
                     return ExitCode::FAILURE;
                 }
             }

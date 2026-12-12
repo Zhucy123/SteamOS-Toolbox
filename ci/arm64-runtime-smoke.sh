@@ -33,6 +33,9 @@ for op in 'ge-install latest' decky-service-install krdc-install 'clover-esp-bac
   if "$app" --action "${args[@]}" >"$work/refused" 2>&1; then exit 1; fi
   grep -F 'not available on this build architecture' "$work/refused"
 done
+if "$app" --install-release-feed /unused --public-key invalid --to "$work/unused" --apply >"$work/refused" 2>&1; then exit 1; fi
+grep -F 'not available on this build architecture' "$work/refused"
+test ! -e "$work/unused"
 if "$app" --check-startup-https >"$work/refused" 2>&1; then exit 1; fi
 grep -F 'not available on this build architecture' "$work/refused"
 if "$build/steamos-toolbox-admin" zram bootstrap conservative >"$work/refused" 2>&1; then exit 1; fi

@@ -6,6 +6,24 @@ if [[ $(id -u) == 0 || $(uname -sm) != 'Linux x86_64' ]]; then
     echo 'Use an ordinary Linux x86_64 test account.' >&2
     exit 2
 fi
+handoff=
+source_tree() {
+    git diff --quiet -- && [[ -z $(git ls-files --others --exclude-standard) ]] || {
+        echo "For handoff, commit or stage all source changes first." >&2
+        return 1
+    }
+    git write-tree
+}
+if (( $# )); then
+    if [[ $# != 2 || $1 != --handoff || $2 != /* || -e $2 || -L $2 ]]; then
+        echo 'Usage: bash ci/local-batch.sh [--handoff /new/absolute/directory]' >&2
+        exit 2
+    fi
+    handoff=$2
+    tree=$(source_tree)
+    compiler=$(rustc --version)
+    command -v readelf >/dev/null
+fi
 for script in ci/*.sh; do bash -n "$script"; done
 cargo fmt --check
 cargo test --locked --no-default-features
@@ -58,13 +76,19 @@ version=${version#SteamOS Toolbox }
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
 pkg=steamos-toolbox-"$version"-linux-x86_64
 stage="$work/$pkg"
-mkdir "$stage"
+mkdir -m 755 "$stage" "$stage/licenses"
 install -m 755 "$tool" "$bin/steamos-toolbox-admin" "$stage/"
 ln -s steamos-toolbox "$stage/steamdeck-toolbox"
 ln -s steamos-toolbox "$stage/clover-settings"
-cp README.md ROADMAP.md FEATURES.md PARITY.md COMPATIBILITY.md TEST-PLAN.md LICENSE "$stage/"
-cp -r licenses "$stage/"
-tar --format=ustar -C "$work" -czf "$work/$pkg.tar.gz" "$pkg"
+install -m 644 README.md ROADMAP.md FEATURES.md PARITY.md COMPATIBILITY.md TEST-PLAN.md LICENSE "$stage/"
+install -m 644 licenses/LicenseRef-Slint-Royalty-free-2.0.md licenses/OFL-Toolbox-UI-SC.txt "$stage/licenses/"
+# Normalize metadata without claiming independently reproducible Rust builds.
+pack() {
+    LC_ALL=C tar --format=ustar --sort=name --owner=0 --group=0 --numeric-owner \
+        --mtime=@0 -C "$work" -cf - "$pkg" | gzip -n
+}
+pack >"$work/$pkg.tar.gz"
+if [[ -n $handoff ]]; then pack | cmp "$work/$pkg.tar.gz" -; fi
 (cd "$work"; sha256sum "$pkg.tar.gz" > "$pkg.tar.gz.sha256"; sha256sum -c "$pkg.tar.gz.sha256")
 mkdir "$work/out"
 tar -C "$work/out" -xzf "$work/$pkg.tar.gz"
@@ -93,5 +117,26 @@ if [[ -n ${DISPLAY:-} ]] && command -v xwininfo >/dev/null; then
     check_window clover-settings "SteamOS Toolbox - Clover Settings"
 else
     echo 'SKIP X11 windows (use a clean X11 test display and xwininfo)'
+fi
+if [[ -n $handoff ]]; then
+    [[ $(source_tree) == "$tree" ]] || { echo 'Sources changed during testing.' >&2; exit 1; }
+    "$tool" --prepare-release-manifest "$work/$pkg.tar.gz" >"$work/release.manifest"
+    {
+        printf 'UNSIGNED PRIVATE CANDIDATE\nversion=%s\ngit_tree=%s\ncompiler=%s\n' "$version" "$tree" "$compiler"
+        printf 'cargo_lock_sha256=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)"
+        printf 'command=bash ci/local-batch.sh --handoff OUTPUT\n'
+        for executable in steamos-toolbox steamos-toolbox-admin; do
+            file="$app/$executable"
+            printf '%s_sha256=%s\n' "$executable" "$(sha256sum "$file" | cut -d' ' -f1)"
+            LC_ALL=C readelf -d "$file" | awk '/NEEDED/{print $NF}'
+            LC_ALL=C readelf -V "$file" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1
+        done
+        printf 'No project key or signature. Verify origin separately. No SteamOS hardware acceptance.\n'
+    } > "$work/build-info.txt"
+    (cd "$work"; sha256sum "$pkg.tar.gz" release.manifest build-info.txt > SHA256SUMS)
+    # Publish only these four files. Never include test keys, the test feed or HOME.
+    python3 ci/publish-handoff.py "$work" "$pkg.tar.gz" "$handoff"
+    (cd "$handoff"; sha256sum --strict -c SHA256SUMS)
+    echo "Unsigned candidate saved to $handoff"
 fi
 echo 'Local batch complete. Review SKIP lines. No VM or hardware acceptance implied.'

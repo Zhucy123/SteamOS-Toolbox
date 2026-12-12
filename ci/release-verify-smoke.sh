@@ -37,6 +37,56 @@ if "$binary" --stage-release-feed "$archive" "$work/manifest" "$work/signature" 
 fi
 [[ $(find "$feed" -mindepth 1 -maxdepth 1 | wc -l) == 3 ]]
 echo 'Verified offline update directory matches the actual signed release archive and refuses overwrite.'
+# Exercise the public, full offline install separately from desktop-only management.
+full="$work/offline install"
+install_feed() {
+  "$binary" --install-release-feed "$1" --public-key "$2" --to "$3" "${@:4}"
+}
+install_feed "$feed" "$key" "$full" | grep -F 'Preview only'
+test ! -e "$full"
+reject_install() {
+  if install_feed "$1" "$2" "$3" --apply; then
+    echo 'Unsafe or incomplete offline installation unexpectedly accepted' >&2
+    exit 1
+  fi
+}
+ln -s "$feed" "$work/linked-feed"
+reject_install "$work/linked-feed" "$key" "$full"
+reject_install "$feed" "$key" "$feed/installed"
+reject_install "$feed" "$(printf '%064d' 0)" "$full"
+mkdir -m 755 "$work/shared"
+reject_install "$feed" "$key" "$work/shared/unsafe"
+test ! -e "$work/shared/unsafe"
+ln -s "$work/missing" "$full"
+reject_install "$feed" "$key" "$full"
+[[ -L "$full" && ! -e "$work/missing" ]]
+unlink "$full"
+cp -r "$feed" "$work/corrupt"
+chmod 600 "$work/corrupt/$name"
+printf 'invalid' >> "$work/corrupt/$name"
+reject_install "$work/corrupt" "$key" "$full"
+mv "$work/corrupt/$name" "$work/corrupt/changed"
+ln -s "$archive" "$work/corrupt/$name"
+reject_install "$work/corrupt" "$key" "$full"
+test ! -e "$full"
+install_feed "$feed" "$key" "$full" --apply | grep -F "Installed private Toolbox release $version"
+reject_install "$feed" "$key" "$full"
+[[ $(stat -c %a "$full") == 700 && $(stat -c %a "$full/licenses") == 700 ]]
+[[ $(find "$full" -mindepth 1 | wc -l) == 14 ]]
+for f in steamos-toolbox steamos-toolbox-admin README.md ROADMAP.md FEATURES.md PARITY.md COMPATIBILITY.md TEST-PLAN.md LICENSE licenses/LicenseRef-Slint-Royalty-free-2.0.md licenses/OFL-Toolbox-UI-SC.txt; do
+  [[ -f "$full/$f" && ! -L "$full/$f" ]]
+  mode=400
+  if [[ $f == steamos-toolbox* ]]; then mode=500; fi
+  [[ $(stat -c %a "$full/$f") == "$mode" ]]
+  tar -xOf "$archive" "${name%.tar.gz}/$f" | cmp "$full/$f" -
+done
+for f in steamdeck-toolbox clover-settings; do
+  [[ $(readlink "$full/$f") == steamos-toolbox ]]
+done
+# Launch only our own freshly built desktop CLI, never the helper.
+"$full/steamdeck-toolbox" --version | grep -Fx "SteamOS Toolbox $version"
+"$full/clover-settings" --inspect clover --en | grep -F 'Clover boot settings'
+echo 'Complete offline installation verified against the original package and both aliases.'
 staged="$work/staged"
 "$binary" --stage-release "$archive" "$work/manifest" "$work/signature" --public-key "$key" --to "$staged"
 [[ $(stat -c '%a' "$staged") == 700 ]]
@@ -85,6 +135,16 @@ if "$binary" --stage-release "$work/$name" "$work/manifest" "$work/signature" --
   exit 1
 fi
 [[ ! -e "$work/bad-stage" ]]
+# Sign intentionally invalid test bytes. Authentication alone cannot waive gzip integrity.
+trailer="$work/bad-trailer/$name"
+printf 'SteamOS Toolbox release manifest v1\ntarget=linux-x86_64\nversion=%s\narchive=%s\nsize=%s\nsha256=%s\n' \
+  "$version" "$name" "$(stat -c %s "$trailer")" "$(sha256sum "$trailer" | cut -d' ' -f1)" > "$work/bad-trailer/release.manifest"
+openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$work/bad-trailer/release.manifest" -out "$work/bad-trailer/release.sig"
+reject_install "$work/bad-trailer" "$key" "$work/bad-full"
+if "$binary" --stage-release "$trailer" "$work/bad-trailer/release.manifest" "$work/bad-trailer/release.sig" --public-key "$key" --to "$work/bad-pair"; then
+  exit 1
+fi
+[[ ! -e "$work/bad-full" && ! -e "$work/bad-pair" ]]
 echo 'Signed package binaries staged without aliases, existing destination and corrupt inputs refused.'
 
 
@@ -93,6 +153,8 @@ echo 'Signed package binaries staged without aliases, existing destination and c
 next_version=99.0.0
 next_pkg="steamos-toolbox-$next_version-linux-x86_64"
 next="$work/$next_pkg.tar.gz"
+# A correctly signed pair of binaries is enough for the old stage command
+# but must never be published as a complete installation.
 mkdir -m 700 "$work/selection" "$work/$next_pkg"
 tar -xOf "$archive" "${name%.tar.gz}/steamos-toolbox" > "$work/$next_pkg/steamos-toolbox"
 tar -xOf "$archive" "${name%.tar.gz}/steamos-toolbox-admin" > "$work/$next_pkg/steamos-toolbox-admin"
@@ -102,6 +164,9 @@ set -- $(sha256sum "$next")
 printf 'SteamOS Toolbox release manifest v1\ntarget=linux-x86_64\nversion=%s\narchive=%s\nsize=%s\nsha256=%s\n' \
   "$next_version" "$next_pkg.tar.gz" "$(stat -c %s "$next")" "$1" > "$work/manifest-next"
 openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$work/manifest-next" -out "$work/signature-next"
+"$binary" --stage-release-feed "$next" "$work/manifest-next" "$work/signature-next" --public-key "$key" --to "$work/incomplete" --apply
+reject_install "$work/incomplete" "$key" "$work/partial"
+test ! -e "$work/partial"
 wrong_pkg=steamos-toolbox-98.0.0-linux-x86_64
 wrong="$work/$wrong_pkg.tar.gz"
 mkdir -m 700 "$work/$wrong_pkg"

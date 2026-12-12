@@ -1,5 +1,5 @@
 //! Assemble the exact three files an HTTPS update directory would serve.
-//! This is an offline, private staging step, not a deployment or a signer.
+//! Also install a complete, separately versioned user copy from an offline feed.
 use super::{
     MANIFEST_LIMIT, SignedRelease, Verified, inspect_archive, invalid, network, parse, pin_path,
     private_directory, regular, small, verify_inner, verify_manifest_signature,
@@ -10,6 +10,79 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::Path,
 };
+
+/// Install only the exact layout produced by the x86_64 release packager.
+/// Never start a program, grant privileges or replace an existing installation.
+pub fn install(
+    source: &Path,
+    public_key: &str,
+    destination: &Path,
+    apply: bool,
+) -> io::Result<Verified> {
+    use std::{io::Seek, os::unix::fs::PermissionsExt};
+    if unsafe { libc::getuid() != libc::geteuid() || libc::getgid() != libc::getegid() } {
+        return Err(invalid(
+            "Use a non-elevated identity for user installation.",
+        ));
+    }
+    let source_dir = private_directory(source)?;
+    let root = pin_path(&source_dir);
+    let parent = destination
+        .parent()
+        .ok_or_else(|| invalid("Missing installation parent."))?;
+    let name = destination
+        .file_name()
+        .filter(|name| parent.join(name).as_os_str() == destination.as_os_str())
+        .ok_or_else(|| invalid("Specify a new installation directory."))?;
+    let parent_dir = private_directory(parent)?;
+    let pinned = pin_path(&parent_dir);
+    let dest = pinned.join(name);
+    if destination.starts_with(source) {
+        return Err(invalid("Keep the feed separate from the installation."));
+    }
+    match fs::symlink_metadata(&dest) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e),
+        Ok(_) => return Err(invalid("Installation destination already exists.")),
+    }
+    let manifest = small(&root.join(network::MANIFEST), MANIFEST_LIMIT)?;
+    let signature = small(&root.join(network::SIGNATURE), 64)?;
+    verify_manifest_signature(&manifest, &signature, public_key)?;
+    let archive = root.join(parse(&manifest)?.name);
+    let mut snapshot = tempfile::tempfile()?;
+    let verified = super::verify_bytes(
+        &archive,
+        &manifest,
+        &signature,
+        public_key,
+        Some(&mut snapshot),
+    )?;
+    snapshot.rewind()?;
+    let mut builder = tempfile::Builder::new();
+    builder
+        .prefix(".toolbox-install-")
+        .permissions(fs::Permissions::from_mode(0o700));
+    let scratch = if apply {
+        builder.tempdir_in(&pinned)?
+    } else {
+        builder.tempdir()?
+    };
+    inspect_archive(
+        snapshot,
+        &verified.version,
+        Some((scratch.path(), super::Contents::Full)),
+    )?;
+    if apply {
+        File::open(scratch.path())?.sync_all()?;
+        crate::safe_fs::rename_new(scratch.path(), &dest)?;
+        let _ = scratch.keep();
+        parent_dir.sync_all().map_err(|e| io::Error::other(format!(
+            "Installation published, but its parent could not be synced. Check {} before retrying: {e}",
+            destination.display()
+        )))?;
+    }
+    Ok(verified)
+}
 
 pub fn stage(
     release: SignedRelease<'_>,

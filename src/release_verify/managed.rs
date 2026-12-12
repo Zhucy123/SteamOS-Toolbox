@@ -1,7 +1,7 @@
 //! User-only offline signed releases. No administration or networking.
 use super::{
-    DESKTOP, MANIFEST_LIMIT, MAX_ARCHIVE, SignedRelease, Verified, hex, inspect_archive, invalid,
-    open_selected, parse, pin_path, private_directory, regular, require_upgrade, small,
+    Contents, DESKTOP, MANIFEST_LIMIT, MAX_ARCHIVE, SignedRelease, Verified, hex, inspect_archive,
+    invalid, open_selected, parse, pin_path, private_directory, regular, require_upgrade, small,
     verify_inner,
 };
 use crate::safe_fs::rename_new;
@@ -114,7 +114,11 @@ impl Store {
             ));
         }
         snapshot.rewind()?;
-        inspect_archive(snapshot, &result.version, Some((scratch.path(), true)))?;
+        inspect_archive(
+            snapshot,
+            &result.version,
+            Some((scratch.path(), Contents::Desktop)),
+        )?;
         let program = open_selected(&scratch.path().join(DESKTOP), &path.join(DESKTOP))?;
         Ok((result, program))
     }
@@ -214,7 +218,7 @@ fn stage(
     inspect_archive(
         regular(&archive, MAX_ARCHIVE)?,
         &result.version,
-        Some((dir.path(), true)),
+        Some((dir.path(), Contents::Desktop)),
     )?;
     File::open(dir.path())?.sync_all()?;
     Ok((dir, result))

@@ -193,12 +193,24 @@ fn verify_inner(
     manifest: &Path,
     sig: &Path,
     public_key: &str,
-    mut snapshot: Option<&mut File>,
+    snapshot: Option<&mut File>,
 ) -> io::Result<Verified> {
     let data = small(manifest, MANIFEST_LIMIT)?;
     let signature = small(sig, 64)?;
-    let key = verify_manifest_signature(&data, &signature, public_key)?;
-    let parsed = parse(&data)?;
+    verify_bytes(archive, &data, &signature, public_key, snapshot)
+}
+
+// Offline feeds use the authenticated manifest to resolve the archive. Never
+// reopen the metadata between choosing that name and verifying its bytes.
+fn verify_bytes(
+    archive: &Path,
+    data: &[u8],
+    signature: &[u8],
+    public_key: &str,
+    mut snapshot: Option<&mut File>,
+) -> io::Result<Verified> {
+    let key = verify_manifest_signature(data, signature, public_key)?;
+    let parsed = parse(data)?;
     if archive.file_name().and_then(|name| name.to_str()) != Some(parsed.name) {
         return Err(invalid("Archive name does not match the signed manifest."));
     }
@@ -569,13 +581,33 @@ fn select_inner(
 }
 
 fn extract_binaries(snapshot: impl Read, version: &str, output: &Path) -> io::Result<()> {
-    inspect_archive(snapshot, version, Some((output, false)))
+    inspect_archive(snapshot, version, Some((output, Contents::Programs)))
 }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Contents {
+    Desktop,
+    Programs,
+    Full,
+}
+
+const DOCUMENTS: [&str; 9] = [
+    "README.md",
+    "ROADMAP.md",
+    "FEATURES.md",
+    "PARITY.md",
+    "COMPATIBILITY.md",
+    "TEST-PLAN.md",
+    "LICENSE",
+    "licenses/LicenseRef-Slint-Royalty-free-2.0.md",
+    "licenses/OFL-Toolbox-UI-SC.txt",
+];
+const ALIASES: [&str; 2] = ["steamdeck-toolbox", "clover-settings"];
 
 fn inspect_archive(
     snapshot: impl Read,
     version: &str,
-    output: Option<(&Path, bool)>,
+    output: Option<(&Path, Contents)>,
 ) -> io::Result<()> {
     use std::collections::HashSet;
     const BAD: &str = "Signed archive is not in the supported Toolbox release layout.";
@@ -588,6 +620,13 @@ fn inspect_archive(
     let mut archive = tar::Archive::new(decoder);
     let mut seen = HashSet::new();
     let mut payload = 0;
+    let full = output.and_then(|(dir, mode)| (mode == Contents::Full).then_some(dir));
+    if let Some(dir) = full {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(dir.join("licenses"))?;
+    }
     for (index, item) in archive.entries()?.raw(true).enumerate() {
         if index >= 40 {
             return Err(invalid(BAD));
@@ -621,8 +660,8 @@ fn inspect_archive(
                 if &header[..7] != b"\x7fELF\x02\x01\x01" || header[18..20] != [0x3e, 0] {
                     return Err(invalid(BAD));
                 }
-                let copied = if let Some((output, desktop_only)) = output
-                    && (!desktop_only || name == DESKTOP)
+                let copied = if let Some((output, contents)) = output
+                    && (contents != Contents::Desktop || name == DESKTOP)
                 {
                     let mut file = OpenOptions::new()
                         .write(true)
@@ -640,21 +679,24 @@ fn inspect_archive(
                     return Err(invalid(BAD));
                 }
             }
-            "steamdeck-toolbox" | "clover-settings"
-                if kind.is_symlink()
-                    && size == 0
-                    && entry.link_name_bytes().as_deref() == Some(b"steamos-toolbox") => {}
+            name if ALIASES.contains(&name)
+                && kind.is_symlink()
+                && size == 0
+                && entry.link_name_bytes().as_deref() == Some(b"steamos-toolbox") => {}
             "licenses" if kind.is_dir() && size == 0 => {}
-            "README.md"
-            | "ROADMAP.md"
-            | "FEATURES.md"
-            | "PARITY.md"
-            | "COMPATIBILITY.md"
-            | "TEST-PLAN.md"
-            | "LICENSE"
-            | "licenses/LicenseRef-Slint-Royalty-free-2.0.md"
-            | "licenses/OFL-Toolbox-UI-SC.txt"
-                if kind.is_file() && size <= 1024 * 1024 => {}
+            name if DOCUMENTS.contains(&name) && kind.is_file() && size <= 1024 * 1024 => {
+                if let Some(dir) = full {
+                    let mut file = OpenOptions::new()
+                        .create_new(true)
+                        .write(true)
+                        .mode(0o400)
+                        .open(dir.join(name))?;
+                    if size == 0 || io::copy(&mut entry, &mut file)? != size {
+                        return Err(invalid(BAD));
+                    }
+                    file.sync_all()?;
+                }
+            }
             _ => return Err(invalid(BAD)),
         }
     }
@@ -665,8 +707,8 @@ fn inspect_archive(
     {
         return Err(invalid(BAD));
     }
-    if output.is_none_or(|(_, desktop_only)| desktop_only) {
-        // Sign only a complete single gzip stream and reject bytes hidden
+    {
+        // Every extraction must consume a complete gzip stream and reject bytes hidden
         // past the tar terminator. Tar already consumed the first zero block.
         let mut trailer = archive.into_inner();
         let mut buf = [0_u8; 4096];
@@ -688,6 +730,23 @@ fn inspect_archive(
         {
             return Err(invalid(BAD));
         }
+    }
+    if let Some(dir) = full {
+        if !DOCUMENTS
+            .iter()
+            .chain(&ALIASES)
+            .chain(["licenses"].iter())
+            .all(|item| seen.contains(&format!("{prefix}{item}")))
+        {
+            return Err(invalid(
+                "Full installation requires both desktop aliases, all documentation and licenses.",
+            ));
+        }
+        // Create only fixed relative links after all file writes and checks.
+        for alias in ALIASES {
+            std::os::unix::fs::symlink(DESKTOP, dir.join(alias))?;
+        }
+        File::open(dir.join("licenses"))?.sync_all()?;
     }
     Ok(())
 }

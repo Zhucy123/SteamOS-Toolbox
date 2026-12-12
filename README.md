@@ -2,7 +2,7 @@
 
 面向 **SteamOS 桌面模式**的维护工具箱，采用 Rust 和 Slint 重写。Steam Deck 是其中一种设备，不是运行条件。通用功能按系统和本机能力提供；涉及具体硬件或固件的操作单独判断，不把某一机型的路径或参数套用到其他设备。
 
-当前版本是 `0.2.0-beta.101`，用于集中验证，不是正式发布。只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
+当前版本是 `0.2.0-beta.102`，用于集中验证，不是正式发布。只读检查、备份或演练不等同于实际安装和修复。旧版仓库独立保留。
 
 标题栏可切换简体中文 / English，以及深色、浅色和 11 套扩展主题。主题和语言分别保存到当前用户的 XDG 配置目录；高对比大字主题会放大标题、说明和输出，不切换系统主题。
 
@@ -336,6 +336,21 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 同一次启动和挂载中，可用 `steamos-toolbox --action clover-install-rollback '/esp|clover-install-编号' --apply` 撤销此操作。只撤销与记录完全一致的安装；文件一旦被外部修改，不自动移除，也不会删除其他引导文件。此操作不等同于已能从实际机器启动 Clover。
 
 
+### x86_64 离线交接与完整安装
+
+维护者在 Git 工作树中提交或暂存全部源文件，运行 `bash ci/local-batch.sh --handoff /私有父目录/新的交接目录`。需要 Git、GNU tar、gzip、readelf 和本地批量测试依赖。测试通过后只保存本次验过的 Linux x86_64 压缩包、待签名的 `release.manifest`、`build-info.txt` 和 `SHA256SUMS`。打包时固定时间、属主、权限和顺序，对同一批输入打包两次并比较。脚本不承诺不同编译环境产出相同二进制。请另存测试日志中的跳过项。
+
+在交接目录运行 `sha256sum --strict -c SHA256SUMS`，对照源码提交的 `git rev-parse 'HEAD^{tree}'` 和构建记录中的 `git_tree`，核对运行库版本与目标系统。摘要只能发现文件变化。交接包尚未签名，不要将它当作可信的更新源。正式签名步骤见下节。
+
+**离线完整安装**　先从独立可信渠道取得校验程序和发布者公钥。把经签名的发布目录（`release.manifest`、`release.sig` 和清单指定的归档）复制到本人拥有的 `0700` 目录。目标父目录也要归本人所有、权限 `0700`，目标本身必须不存在。使用普通用户和绝对路径。
+
+```sh
+./steamos-toolbox --install-release-feed "$FEED" --public-key "$KEY" --to "$NEW_DIR"
+./steamos-toolbox --install-release-feed "$FEED" --public-key "$KEY" --to "$NEW_DIR" --apply
+```
+
+第一行在临时目录验证整包，第二行重新核验后原子发布独立副本。保留主程序、管理员辅助程序、旧版和 Clover 入口、文档及许可证。两份程序仅本人可读和执行，辅助程序不获额外权限。不会启动程序、创建系统服务、改动桌面快捷方式或切换托管收据。不同版本可并存，回退时重新使用原目录即可。此入口允许安装旧的已签版本，请自行核对目标版本。如需自动拒绝降级并记录上一版，请使用下方托管桌面升级。
+
 ### 离线验证发布包
 
 维护者可先在离线机器上运行 `./steamos-toolbox --prepare-release-manifest ARCHIVE > release.manifest`。命令检查发行包文件名、x86-64 二进制布局和压缩包完整性，再输出待签名的原始字节；不会读取密钥、安装或执行包内程序。签名前仍须独立核对包的构建来源。已有可信 Ed25519 私钥时，在离线环境运行 `openssl pkeyutl -sign -rawin -inkey /私钥路径 -in release.manifest -out release.sig`。只分发压缩包、原样清单和 64 字节签名，不上传私钥。正式签名密钥、公钥分发和后台自动更新尚未启用。
@@ -376,8 +391,8 @@ Lossless Scaling 本体通过 [Steam 官方商店](https://store.steampowered.co
 ```text
 SteamOS Toolbox release manifest v1
 target=linux-x86_64
-version=0.2.0-beta.101
-archive=steamos-toolbox-0.2.0-beta.101-linux-x86_64.tar.gz
+version=0.2.0-beta.102
+archive=steamos-toolbox-0.2.0-beta.102-linux-x86_64.tar.gz
 size=<压缩包的精确字节数>
 sha256=<压缩包的 SHA-256>
 ```

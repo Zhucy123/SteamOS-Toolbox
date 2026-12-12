@@ -2173,3 +2173,30 @@ fn asklink_offline_cli_checks_and_moves_only_the_exact_stage() {
     assert!(!home.join(".config").exists());
     assert!(!home.join(".local/share/applications").exists());
 }
+
+#[test]
+fn offline_install_has_no_unsigned_fallback_or_implicit_apply() {
+    let home = tempfile::tempdir().unwrap();
+    let dest = home.path().join("absent");
+    let feed = home.path().join("unsigned");
+    fs::create_dir(&feed).unwrap();
+    fs::write(feed.join("release.manifest"), b"unsigned").unwrap();
+    for tail in [
+        vec![],
+        vec!["--apply"],
+        vec!["--force"],
+        vec!["--apply", "--apply"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .env("HOME", home.path())
+            .arg("--install-release-feed")
+            .arg(&feed)
+            .args(["--public-key", &"00".repeat(32), "--to"])
+            .arg(&dest)
+            .args(tail)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(!dest.exists());
+    }
+}
