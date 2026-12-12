@@ -11,3 +11,5 @@
 | 5. 统一验收 | 集成打包、逐项核对旧版、跨设备实测 | Steam Deck 与非 Steam Deck 的 SteamOS 设备分别验收；未验证不标为已兼容 |
 
 已迁移和未完成的具体操作见 [FEATURES.md](FEATURES.md) 与 [PARITY.md](PARITY.md)。设备支持范围见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+
+本轮停点、确切测试结果与恢复顺序见 [PROGRESS.md](PROGRESS.md)。
