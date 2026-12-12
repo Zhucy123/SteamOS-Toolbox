@@ -11,6 +11,11 @@ cargo fmt --check
 cargo test --locked --no-default-features
 cargo test --locked --release
 cargo build --locked --release
+if [[ -x /usr/bin/systemctl ]]; then
+    cargo test --locked --release --lib offline_systemctl_observes_disabled_then_missing_then_disabled -- --ignored
+else
+    echo 'SKIP offline user-unit file check (need systemctl)'
+fi
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -29,6 +34,11 @@ else
     echo 'SKIP Clover vendor archive (set TOOLBOX_CLOVER_ZIP)'
 fi
 bash ci/decky-state-smoke.sh "$tool"
+if [[ -n ${TOOLBOX_ZRAM_GENERATOR:-} ]]; then
+    bash ci/zram-generator-smoke.sh "$bin/steamos-toolbox-admin" "$TOOLBOX_ZRAM_GENERATOR"
+else
+    echo 'SKIP isolated zram unit generation (set TOOLBOX_ZRAM_GENERATOR)'
+fi
 if command -v mkfs.vfat >/dev/null && command -v fsck.vfat >/dev/null; then
     bash ci/esp-image-smoke.sh "$tool"
 else

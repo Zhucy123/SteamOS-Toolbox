@@ -47,6 +47,7 @@ pub enum Action {
     Decky(decky::Request),
     DeckyStore(decky_store::Request),
     DeckyService(decky_service::Operation),
+    LegacyDeckyUser(crate::decky_retirement::user::Change),
     Launcher(launchers::Request),
 }
 
@@ -368,6 +369,17 @@ impl Action {
             "decky-store-install" | "decky-store-update" => {
                 Err("Only user-owned Decky installations are supported.")
             }
+            "decky-user-park" | "decky-user-restore" => {
+                use crate::decky_retirement::user::Change;
+                if !matches!(scope, Scope::User) || !target.is_empty() {
+                    return Err("Legacy Decky service files are user-only and accept no target.");
+                }
+                Ok(Self::LegacyDeckyUser(if op == "decky-user-park" {
+                    Change::Park
+                } else {
+                    Change::Restore
+                }))
+            }
             "decky-service-install"
             | "decky-service-install-stopped"
             | "decky-service-update"
@@ -480,6 +492,7 @@ impl Action {
             (Self::Clover(request), _) => request.describe(en),
             (Self::Decky(request), _) => request.describe(en),
             (Self::DeckyService(op), _) => op.describe(en),
+            (Self::LegacyDeckyUser(op),_)=>op.describe(en).into(),
             (Self::Launcher(op), _) => op.describe(en),
             (Self::DeckyStore(request), _) => request.describe(en),
             (Self::NtfsImage(op), _) => op.describe(en).into(),
@@ -689,6 +702,12 @@ impl Action {
                     .map(|p| Some(p.display().to_string()))
                     .map_err(|e| e.to_string());
             }
+            Self::LegacyDeckyUser(op) => {
+                return op
+                    .apply()
+                    .map(|p| Some(p.display().to_string()))
+                    .map_err(|e| e.to_string());
+            }
             Self::DeckyService(op) => {
                 return op
                     .execute()
@@ -787,6 +806,8 @@ mod architecture_tests {
             ("vendor-guide", "anydesk", true),
             ("ge-install", "latest", false),
             ("decky-service-install", "", false),
+            ("decky-user-park", "", false),
+            ("decky-user-restore", "", false),
             ("clover-esp-backup", "/esp", false),
             ("lsfg-native-install", "", false),
             ("krdc-install", "", false),

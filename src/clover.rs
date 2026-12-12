@@ -640,16 +640,53 @@ pub fn decky_state_snapshot(receipt: Option<&str>) -> io::Result<PathBuf> {
     }
 }
 
-pub fn decky_state_restore(id: &str, group: &str, park: bool) -> io::Result<PathBuf> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeckyMove {
+    Restore,
+    Park,
+    Reapply,
+}
+
+pub fn decky_state_restore(id: &str, group: &str, op: DeckyMove) -> io::Result<PathBuf> {
     let (home, uid) = input_home()?;
     if !valid_decky_state_id(id) {
         return Err(io::Error::other(
             "Use the exact decky-state-ID directory name.",
         ));
     }
-    snapshot::decky_restore(id, group, &home, uid, park, || {
+    crate::decky_service::state_migration_ready(&home, uid)?;
+    let _lock = crate::decky_service::migration_lock(&home, uid)?;
+    snapshot::decky_restore(id, group, &home, uid, op, || {
         crate::decky_service::state_migration_ready(&home, uid)
     })
+}
+
+#[cfg(test)]
+pub(crate) fn exercise_decky_data(home: &Path, uid: u32, ready: impl Fn() -> io::Result<()>) {
+    let base = home.join("homebrew");
+    let groups = ["settings", "data"];
+    for group in groups {
+        fs::create_dir(base.join(group)).unwrap();
+        fs::write(base.join(group).join("keep"), group).unwrap();
+    }
+    let backup = snapshot::decky_backup(home, uid).unwrap();
+    let id = backup.file_name().unwrap().to_str().unwrap();
+    snapshot::decky_rehearse(id, home, uid).unwrap();
+    for group in groups {
+        let original = home.join(group);
+        let live = base.join(group);
+        fs::rename(&live, &original).unwrap();
+        for op in [
+            DeckyMove::Restore,
+            DeckyMove::Park,
+            DeckyMove::Reapply,
+            DeckyMove::Park,
+        ] {
+            let moved = snapshot::decky_restore(id, group, home, uid, op, &ready).unwrap();
+            assert_eq!(fs::read_to_string(moved.join("keep")).unwrap(), group);
+        }
+        fs::rename(original, live).unwrap();
+    }
 }
 
 pub fn valid_decky_state_id(id: &str) -> bool {

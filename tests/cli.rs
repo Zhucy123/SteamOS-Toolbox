@@ -428,6 +428,10 @@ fn decky_user_service_never_installs_from_a_preview_or_via_system_scope() {
             .output()
             .unwrap()
     };
+    let state = call(&["--inspect", "decky-user-retirement", "--en"]);
+    assert!(state.status.success());
+    assert!(String::from_utf8_lossy(&state.stdout).contains("Read only."));
+    assert!(!home.path().join(".config").exists());
     let preview = call(&["--action", "decky-service-install"]);
     assert!(preview.status.success());
     let text = String::from_utf8_lossy(&preview.stdout);
@@ -436,6 +440,8 @@ fn decky_user_service_never_installs_from_a_preview_or_via_system_scope() {
         ("decky-service-install", "CEF local debugging"),
         ("decky-service-install-stopped", "without starting"),
         ("decky-service-activate", "enable and start"),
+        ("decky-user-park", "stopped and disabled"),
+        ("decky-user-restore", "without overwriting"),
     ] {
         let preview = call(&["--action", action]);
         assert!(preview.status.success());

@@ -797,6 +797,11 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
     app.set_clover_only(clover_only);
     let platform_tools = system::BuildArchitecture::current().allows_platform_tools();
     app.set_limited_architecture(!platform_tools);
+    app.set_decky_service_supported(
+        platform_tools
+            && system::inspect().host_os == system::HostOs::SteamOs
+            && unsafe { libc::geteuid() } != 0,
+    );
     app.set_calibrate_sticks(device_tools::Calibration::Thumbsticks.available());
     app.set_calibrate_triggers(device_tools::Calibration::Triggers.available());
     let prefs = steamdeck_toolbox::preferences::read();
@@ -1080,6 +1085,10 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
             112 => "asklink-park",
             113 => "asklink-restore",
             114 => "clover-upstream-migrate-display",
+            115 => "decky-user-park",
+            116 => "decky-user-restore",
+            117 => "decky-service-install-stopped",
+            118 => "decky-service-activate",
             _ => return,
         };
         let scope = if system {
@@ -1323,6 +1332,7 @@ fn main() -> ExitCode {
                     | "--stage-release-feed"
                     | "--decky-state-restore"
                     | "--decky-state-park"
+                    | "--decky-state-reapply"
                     | "--decky-state-backup"
                     | "--decky-state-rehearse"
                     | "--clover-order-plan"
@@ -1337,7 +1347,7 @@ fn main() -> ExitCode {
     }
     match command {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\nProton actions accept a -flatpak suffix to select Flatpak Steam.\n--import-legacy-preferences [--apply]\n--prepare-release-manifest ARCHIVE\n--stage-release-feed ARCHIVE MANIFEST SIGNATURE --public-key HEX --to NEW_ABSOLUTE_DIR [--apply]\n--verify-release ARCHIVE MANIFEST SIGNATURE --public-key HEX\n--stage-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to NEW_ABSOLUTE_DIR\n--check-watt-legacy-trust DER_SHA256\n--legacy-desktop park|restore [--apply]\n--check-startup-cache\n--check-startup-https\n--managed-release init|upgrade ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR [--apply]\n--managed-release status|rollback --public-key HEX --to PRIVATE_DIR [--apply only for rollback]\n--managed-release launch --public-key HEX --to PRIVATE_DIR [--version]\n--managed-release shortcut --public-key HEX --to PRIVATE_DIR [--apply]\n--managed-release fetch HTTPS_DIRECTORY --public-key HEX --to PRIVATE_DIR [--apply]\n--check-cached-update CACHE --public-key HEX --to PRIVATE_DIR --current ARCHIVE MANIFEST SIGNATURE\n--upgrade-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR --replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE [--apply]\n--select-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR [--replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE]\n--decky-state-backup [--apply]\n--decky-state-rehearse decky-state-ID [--apply]\n--decky-state-restore|--decky-state-park decky-state-ID settings|data [--apply]\n--clover-settings opens the standalone settings window.\n--clover-order-plan MOUNT previews a verified existing Clover entry first, read only.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store|decky-services|decky-retirement|watt-legacy-anchor|clover|device [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-shortcut|uninstall|update|ge-install|ge-remove|proton-offline|proton-external-park|proton-external-restore|cachy-install|cachy-remove|dw-install|dw-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|vendor-guide|zram-export|zram-pause|zram-resume|deck-calibrate-sticks|deck-calibrate-triggers|hosts-steam-draft|ntfs-image-boot-rehearse|ntfs-image-backup-boot-rehearse|ntfs-image-zeroed-primary-rehearse|ntfs-image-zeroed-backup-rehearse|ntfs-draft|ntfs-rollback|ntfs-mount-ro|ntfs-unmount|ntfs-check|ntfs-flags|ntfs-hibernation|ntfs-boot-capture|ntfs-register-ro|ntfs-unregister|clover-backup|clover-rehearse|clover-esp-backup|clover-esp-rehearse|clover-esp-verify|esp-image-capture|esp-image-import|esp-image-verify|esp-image-rehearse|clover-upstream-stage|clover-upstream-candidate|clover-upstream-migrate|clover-upstream-migrate-display|clover-release-stage|clover-release-verify|clover-release-rehearse|clover-restore-missing|clover-restore-park|clover-install-new|clover-vendor-install-new|clover-vendor-install-park|clover-install-rollback|clover-tree-replace|clover-tree-rollback|clover-tree-recover|clover-loader-update|clover-loader-rollback|clover-settings-draft|clover-settings-apply|clover-settings-rollback|clover-settings-shortcut|toolbox-desktop-shortcut|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-vendor-install|decky-vendor-update|decky-store-install|decky-store-update|decky-service-install|decky-service-install-stopped|decky-service-update|decky-service-rollback-update|decky-service-activate|decky-service-remove|decky-service-start|decky-service-stop|lsfg-flatpak-install|lsfg-flatpak-remove|lsfg-native-install|lsfg-native-remove|lsfg-native-restore|ubisoft-export-installer|epic-export-installer|battlenet-export-installer|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore|asklink-stage|asklink-verify|asklink-park|asklink-restore|anydesk-legacy-park|anydesk-legacy-restore|krdc-install|krdc-launch|krdc-remove|watt-install|watt-launch|watt-remove|watt-restore [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\nProton actions accept a -flatpak suffix to select Flatpak Steam.\n--import-legacy-preferences [--apply]\n--prepare-release-manifest ARCHIVE\n--stage-release-feed ARCHIVE MANIFEST SIGNATURE --public-key HEX --to NEW_ABSOLUTE_DIR [--apply]\n--verify-release ARCHIVE MANIFEST SIGNATURE --public-key HEX\n--stage-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to NEW_ABSOLUTE_DIR\n--check-watt-legacy-trust DER_SHA256\n--legacy-desktop park|restore [--apply]\n--check-startup-cache\n--check-startup-https\n--managed-release init|upgrade ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR [--apply]\n--managed-release status|rollback --public-key HEX --to PRIVATE_DIR [--apply only for rollback]\n--managed-release launch --public-key HEX --to PRIVATE_DIR [--version]\n--managed-release shortcut --public-key HEX --to PRIVATE_DIR [--apply]\n--managed-release fetch HTTPS_DIRECTORY --public-key HEX --to PRIVATE_DIR [--apply]\n--check-cached-update CACHE --public-key HEX --to PRIVATE_DIR --current ARCHIVE MANIFEST SIGNATURE\n--upgrade-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR --replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE [--apply]\n--select-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR [--replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE]\n--decky-state-backup [--apply]\n--decky-state-rehearse decky-state-ID [--apply]\n--decky-state-restore|--decky-state-park|--decky-state-reapply decky-state-ID settings|data [--apply]\n--clover-settings opens the standalone settings window.\n--clover-order-plan MOUNT previews a verified existing Clover entry first, read only.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store|decky-services|decky-retirement|decky-user-retirement|watt-legacy-anchor|clover|device [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-shortcut|uninstall|update|ge-install|ge-remove|proton-offline|proton-external-park|proton-external-restore|cachy-install|cachy-remove|dw-install|dw-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|vendor-guide|zram-export|zram-pause|zram-resume|deck-calibrate-sticks|deck-calibrate-triggers|hosts-steam-draft|ntfs-image-boot-rehearse|ntfs-image-backup-boot-rehearse|ntfs-image-zeroed-primary-rehearse|ntfs-image-zeroed-backup-rehearse|ntfs-draft|ntfs-rollback|ntfs-mount-ro|ntfs-unmount|ntfs-check|ntfs-flags|ntfs-hibernation|ntfs-boot-capture|ntfs-register-ro|ntfs-unregister|clover-backup|clover-rehearse|clover-esp-backup|clover-esp-rehearse|clover-esp-verify|esp-image-capture|esp-image-import|esp-image-verify|esp-image-rehearse|clover-upstream-stage|clover-upstream-candidate|clover-upstream-migrate|clover-upstream-migrate-display|clover-release-stage|clover-release-verify|clover-release-rehearse|clover-restore-missing|clover-restore-park|clover-install-new|clover-vendor-install-new|clover-vendor-install-park|clover-install-rollback|clover-tree-replace|clover-tree-rollback|clover-tree-recover|clover-loader-update|clover-loader-rollback|clover-settings-draft|clover-settings-apply|clover-settings-rollback|clover-settings-shortcut|toolbox-desktop-shortcut|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-vendor-install|decky-vendor-update|decky-store-install|decky-store-update|decky-user-park|decky-user-restore|decky-service-install|decky-service-install-stopped|decky-service-update|decky-service-rollback-update|decky-service-activate|decky-service-remove|decky-service-start|decky-service-stop|lsfg-flatpak-install|lsfg-flatpak-remove|lsfg-native-install|lsfg-native-remove|lsfg-native-restore|ubisoft-export-installer|epic-export-installer|battlenet-export-installer|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore|asklink-stage|asklink-verify|asklink-park|asklink-restore|anydesk-legacy-park|anydesk-legacy-restore|krdc-install|krdc-launch|krdc-remove|watt-install|watt-launch|watt-remove|watt-restore [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--search-flathub") if (2..=3).contains(&args.len()) => {
@@ -1732,25 +1742,33 @@ fn main() -> ExitCode {
             }
         }
         Some("--action") => return action_cli(&args[1..]),
-        Some("--decky-state-restore" | "--decky-state-park")
+        Some("--decky-state-restore" | "--decky-state-park" | "--decky-state-reapply")
             if matches!(args.len(), 3 | 4)
                 && clover::valid_decky_state_id(&args[1])
                 && matches!(args[2].as_str(), "settings" | "data")
                 && (args.len() == 3 || args[3] == "--apply") =>
         {
-            let park = args[0] == "--decky-state-park";
+            use clover::DeckyMove;
+            let op = match args[0].as_str() {
+                "--decky-state-park" => DeckyMove::Park,
+                "--decky-state-reapply" => DeckyMove::Reapply,
+                _ => DeckyMove::Restore,
+            };
             if args.len() == 3 {
                 println!(
                     "Plan: {}. Requires the exact stopped user service and absence of legacy services. No changes made.",
-                    if park {
-                        "Move only the verified restored directory back to the private backup"
-                    } else {
-                        "Restore only the selected data into a missing directory without overwriting anything"
+                    match op {
+                        DeckyMove::Park =>
+                            "Move only the verified restored directory back to the private backup",
+                        DeckyMove::Reapply =>
+                            "Move the same verified parked directory back into a missing destination, without overwriting anything",
+                        DeckyMove::Restore =>
+                            "Restore only the selected data into a missing directory without overwriting anything",
                     }
                 );
                 return ExitCode::SUCCESS;
             }
-            return match clover::decky_state_restore(&args[1], &args[2], park) {
+            return match clover::decky_state_restore(&args[1], &args[2], op) {
                 Ok(path) => {
                     println!("Verified Decky data: {}", path.display());
                     ExitCode::SUCCESS
@@ -1826,6 +1844,10 @@ fn main() -> ExitCode {
         Some("--inspect") if args.len() == 2 || (args.len() == 3 && args[2] == "--en") => {
             if args[1] == "watt-legacy-anchor" {
                 println!("{}", steamdeck_toolbox::watt_legacy_anchor::inspect());
+                return ExitCode::SUCCESS;
+            }
+            if args[1] == "decky-user-retirement" {
+                println!("{}", decky_retirement::user::inspect(args.len() == 3));
                 return ExitCode::SUCCESS;
             }
             if args[1] == "decky-retirement" {
@@ -1909,6 +1931,25 @@ mod render_tests {
         fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
             Ok(self.0.clone())
         }
+    }
+
+    #[test]
+    fn user_service_menu_requires_supported_host_and_keeps_migration_actions_separate() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        assert!(set_platform(Box::new(Headless(window))).is_ok());
+        let gui = Toolbox::new().unwrap();
+        gui.set_page(5);
+        assert_eq!(gui.invoke_decky_service_action(6), -1);
+        gui.set_decky_service_supported(true);
+        for (idx, op) in [23, 24, 25, 26, 94, 95, 115, 116, 117, 118]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(gui.invoke_decky_service_action(idx as i32), op);
+        }
+        assert_eq!(gui.invoke_decky_service_action(10), -1);
+        gui.set_limited_architecture(true);
+        assert_eq!(gui.invoke_decky_service_action(8), -1);
     }
 
     #[test]

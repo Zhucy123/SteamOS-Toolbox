@@ -39,6 +39,11 @@ export component Toolbox inherits Window {
              (index == 14 && root.asklink-state == "staged") ||
              (index == 15 && root.asklink-state == "parked"));
     }
+    in property <bool> decky-service-supported;
+    public pure function decky-service-action(index:int)->int {
+        if !root.decky-service-supported || root.limited-architecture || index < 0 || index > 9 { return -1; }
+        return index < 4 ? 23 + index : index < 6 ? 90 + index : 109 + index;
+    }
     in property <bool> clover-only;
     in property <bool> limited-architecture;
     in property <[string]> clover-mounts;
@@ -483,18 +488,18 @@ export component Toolbox inherits Window {
                 clicked => { root.preview(launcher-op.current-index == 4 ? 105 + launcher-vendor.current-index : 27 + 4 * launcher-vendor.current-index + launcher-op.current-index, false, ""); }
             }
         }
-        if !root.about && root.page == 5 : HorizontalLayout {
+        if !root.about && root.page == 5 && root.decky-service-supported && !root.limited-architecture : HorizontalLayout {
             spacing: 8px;
             loader-op := ComboBox {
                 horizontal-stretch: 1;
                 enabled: !root.busy && !root.confirming;
-                model: root.english ? ["Install Decky user service", "Uninstall user service", "Start user service", "Stop user service", "Update stopped Decky Loader", "Roll back stopped Decky Loader"]
-                                     : ["安装 Decky 用户服务", "卸载用户服务", "启动用户服务", "停止用户服务", "更新已停止的 Decky", "回退已停止的 Decky"];
+                model: root.english ? ["Install Decky user service", "Uninstall user service", "Start user service", "Stop user service", "Update stopped Decky Loader", "Roll back stopped Decky Loader", "Park old disabled user unit", "Restore old disabled user unit", "Install without starting", "Enable and start after migration"]
+                                     : ["安装 Decky 用户服务", "卸载用户服务", "启动用户服务", "停止用户服务", "更新已停止的 Decky", "回退已停止的 Decky", "移出旧版已禁用的用户服务", "恢复旧版已禁用的用户服务", "安装但不启动", "迁移后启用并启动"];
             }
             Button {
                 text: root.english ? "Preview service action" : "预览服务操作";
                 enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(loader-op.current-index < 4 ? 23 + loader-op.current-index : 90 + loader-op.current-index, false, ""); }
+                clicked => { root.preview(root.decky-service-action(loader-op.current-index), false, ""); }
             }
         }
         if !root.about && root.page == 5 : HorizontalLayout {

@@ -133,17 +133,7 @@ impl Operation {
             exchange::lock(&paths, matches!(self, Self::Install | Self::InstallStopped))?;
         match self {
             Self::Update | Self::RollbackUpdate => {
-                let guard = || {
-                    check_migration_unit(&paths, false)?;
-                    let (ok, queue) =
-                        systemctl(true, &["list-jobs", "--no-legend", "--no-pager", "--plain"])?;
-                    if !ok || queue.split_ascii_whitespace().any(|s| s == UNIT) {
-                        return Err(io::Error::other(
-                            "The Decky unit is queued or the user manager could not be checked.",
-                        ));
-                    }
-                    Ok(())
-                };
+                let guard = || check_migration_unit(&paths, false);
                 guard()?;
                 if self == Self::RollbackUpdate {
                     return exchange::rollback(&paths, &service_lock, guard);
@@ -231,6 +221,13 @@ impl Operation {
             }
         }
     }
+}
+
+/// Serialize legacy moves and state restores with service install/update/removal.
+pub(crate) fn migration_lock(home: &Path, uid: u32) -> io::Result<fs::File> {
+    owned(home, uid, 0o022)?;
+    let paths = Paths::new(home, &home.join(".config"), uid)?;
+    exchange::lock(&paths, true)
 }
 
 struct Paths {
@@ -686,17 +683,24 @@ pub(crate) fn state_migration_ready(home: &Path, uid: u32) -> io::Result<()> {
 }
 
 fn check_migration_unit(paths: &Paths, require_disabled: bool) -> io::Result<()> {
+    migration_guard(paths, require_disabled, systemctl)
+}
+
+fn migration_guard(
+    paths: &Paths,
+    require_disabled: bool,
+    read: impl Fn(bool, &[&str]) -> io::Result<(bool, String)>,
+) -> io::Result<()> {
     paths.receipt()?;
     let show = |user, name| {
-        systemctl_at(
-            "/usr/bin/systemctl",
+        read(
             user,
             &[
                 "--no-ask-password",
                 "--no-pager",
                 "show",
                 "--all",
-                "--property=LoadState,ActiveState,FragmentPath,DropInPaths,NeedDaemonReload,UnitFileState",
+                "--property=LoadState,ActiveState,SubState,MainPID,ControlPID,FragmentPath,DropInPaths,NeedDaemonReload,UnitFileState",
                 name,
             ],
         )
@@ -710,7 +714,13 @@ fn check_migration_unit(paths: &Paths, require_disabled: bool) -> io::Result<()>
     };
     for user in [false, true] {
         let (_, legacy) = show(user, "plugin_loader.service")?;
-        if !field(&legacy, "LoadState", "not-found") || !field(&legacy, "ActiveState", "inactive") {
+        if !field(&legacy, "LoadState", "not-found")
+            || !field(&legacy, "ActiveState", "inactive")
+            || !field(&legacy, "FragmentPath", "")
+            || !field(&legacy, "DropInPaths", "")
+            || !field(&legacy, "UnitFileState", "")
+            || !field(&legacy, "NeedDaemonReload", "no")
+        {
             return Err(io::Error::other(
                 "Retire the legacy Decky system and user units first; no service was changed.",
             ));
@@ -720,6 +730,9 @@ fn check_migration_unit(paths: &Paths, require_disabled: bool) -> io::Result<()>
     if !ok
         || !field(&managed, "LoadState", "loaded")
         || !field(&managed, "ActiveState", "inactive")
+        || !field(&managed, "SubState", "dead")
+        || !field(&managed, "MainPID", "0")
+        || !field(&managed, "ControlPID", "0")
         || !field(
             &managed,
             "FragmentPath",
@@ -735,6 +748,26 @@ fn check_migration_unit(paths: &Paths, require_disabled: bool) -> io::Result<()>
         return Err(io::Error::other(
             "An exact stopped Toolbox-managed Decky unit is required.",
         ));
+    }
+    for user in [false, true] {
+        let (ok, queue) = read(
+            user,
+            &[
+                "--no-ask-password",
+                "list-jobs",
+                "--no-legend",
+                "--no-pager",
+                "--plain",
+                "--full",
+            ],
+        )?;
+        if !ok
+            || queue
+                .split_ascii_whitespace()
+                .any(|s| s == UNIT || s == "plugin_loader.service")
+        {
+            return Err(io::Error::other("Cannot rule out queued Decky jobs."));
+        }
     }
     Ok(())
 }
@@ -849,6 +882,74 @@ mod tests {
         bytes[18] = 0x3e;
         let digest = sha(&bytes);
         (temp, paths, marker, bytes, digest)
+    }
+
+    #[test]
+    fn stopped_migration_and_backout_use_no_executable_or_real_service_manager() {
+        use crate::decky_retirement::user::{Change, tests::move_fixture};
+        let (_dir, paths, marker, bytes, digest) = fixture();
+        let home = &paths.home;
+        let old = home.join(".config/systemd/user/plugin_loader.service");
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        let text = "[Unit]\nDescription=Decky Loader\n[Service]\nType=simple\nExecStart=%h/homebrew/services/PluginLoader\n[Install]\nWantedBy=default.target\n";
+        fs::write(&old, text).unwrap();
+        let saved = move_fixture(home, Change::Park).unwrap();
+        let read = |user: bool, args: &[&str]| -> io::Result<(bool, String)> {
+            if args.contains(&"list-jobs") {
+                return Ok((true, String::new()));
+            }
+            assert!(args.contains(&"show"));
+            let common = "ActiveState=inactive\nNeedDaemonReload=no\nDropInPaths=\n";
+            if !user || args.last() == Some(&"plugin_loader.service") {
+                return Ok((
+                    false,
+                    format!("{common}LoadState=not-found\nUnitFileState=\nFragmentPath=\n"),
+                ));
+            }
+            Ok((
+                true,
+                format!(
+                    "{common}LoadState=loaded\nSubState=dead\nMainPID=0\nControlPID=0\nUnitFileState=disabled\nFragmentPath={}\n",
+                    paths.unit.display()
+                ),
+            ))
+        };
+        let ready = || migration_guard(&paths, true, read);
+        install(
+            &paths,
+            &marker,
+            "v1.2.3",
+            &digest,
+            bytes.as_slice(),
+            InstallMode::Stopped,
+            |act| match act {
+                "daemon-reload" => Ok(()),
+                "verify-staged" => ready(),
+                _ => panic!("Unexpected service action {act}"),
+            },
+        )
+        .unwrap();
+        assert!(move_fixture(home, Change::Restore).is_err());
+        assert!(
+            migration_guard(&paths, true, |user, args| {
+                if args.contains(&"list-jobs") {
+                    Ok((true, format!("1 {UNIT} start waiting")))
+                } else {
+                    read(user, args)
+                }
+            })
+            .is_err()
+        );
+        crate::clover::exercise_decky_data(home, paths.uid, ready);
+        uninstall(&paths, |action| {
+            assert!(matches!(action, "disable-stop" | "daemon-reload"));
+            Ok(())
+        })
+        .unwrap();
+        assert!(!marker.exists());
+        assert_eq!(move_fixture(home, Change::Restore).unwrap(), old);
+        assert!(!saved.exists());
+        assert_eq!(fs::read_to_string(old).unwrap(), text);
     }
 
     #[test]

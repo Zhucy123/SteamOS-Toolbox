@@ -37,6 +37,9 @@
 ./steamos-toolbox --inspect advanced
 ./steamos-toolbox --inspect gaming
 ./steamos-toolbox --inspect decky-store
+./steamos-toolbox --inspect decky-user-retirement
+./steamos-toolbox --action decky-user-park
+./steamos-toolbox --action decky-user-restore
 
 # 默认只预览；确认目标后加 --apply 才执行。
 ./steamos-toolbox --search-flathub Firefox --user
@@ -240,7 +243,7 @@ Clover 备份从已挂载的标准 VFAT 路径只读复制整个 Clover 目录�
 
 本候选分支的 `.github/workflows/check.yml` 仅声明 `workflow_dispatch`，保留原有七项作业和此前仅在推送时运行的测试。合入默认分支前，默认分支的自动触发规则仍然有效，手动入口也可能尚不可用。运行托管作业会消耗额度。日常开发在普通 Linux x86_64 测试账号使用 `bash ci/local-batch.sh`，它不调用 GitHub，不需要管理员权限。
 
-本地批量脚本检查格式、命令行和 Slint 发布测试、临时打包、Decky 用户数据夹具和签名更新（临时密钥与本机 HTTPS）。需要 Rust、Python 3、OpenSSL、可用的系统 TrueType 字体和本机回环网络。已缓存依赖时可设 `CARGO_NET_OFFLINE=true`。安装 dosfstools、ntfs-3g 和 blkid 可追加普通镜像测试。提供干净的 X11 测试显示和 xwininfo 可检查两种窗口。可设 `TOOLBOX_ASKLINK_PACKAGE` 和 `TOOLBOX_CLOVER_ZIP` 指向上述官方原包，增加离线验证。检查日志中的 `SKIP` 行。该脚本不挂载镜像，不运行厂商程序，不覆盖容器、虚拟机、ARM64 或 SteamOS 实机验收。
+本地批量脚本检查格式、命令行和 Slint 发布测试、临时打包、Decky 用户数据夹具和签名更新（临时密钥与本机 HTTPS）。需要 Rust、Python 3、OpenSSL、可用的系统 TrueType 字体和本机回环网络。已缓存依赖时可设 `CARGO_NET_OFFLINE=true`。安装 dosfstools、ntfs-3g 和 blkid 可追加普通镜像测试。提供干净的 X11 测试显示和 xwininfo 可检查两种窗口。可设 `TOOLBOX_ASKLINK_PACKAGE` 和 `TOOLBOX_CLOVER_ZIP` 指向上述官方原包，增加离线验证。可设 `TOOLBOX_ZRAM_GENERATOR` 指向可信发行版的生成器可执行文件，以临时根目录检查首配和撤回。检查日志中的 `SKIP` 行。该脚本不挂载镜像，不运行厂商程序，不覆盖容器、虚拟机、ARM64 或 SteamOS 实机验收。
 
 Ubuntu 22.04 CI 构建 Linux x86_64 包，执行 Rust 测试，并在核验 SHA-256 后解包启动主界面和独立 Clover 界面。另设干净 Ubuntu 运行容器以普通用户、断网验证 X11 与原生 Wayland，保存中英文 X11 截图及协议日志；只有对应 CI 成功才算通过，截图仍需目视核验。它不能代表所有 SteamOS 设备均已实测。新增模块按[兼容性规则](COMPATIBILITY.md)和[跨设备验收清单](TEST-PLAN.md)验证。
 
@@ -262,6 +265,8 @@ cargo build --locked --release
 ### 初次配置 ZRAM
 
 系统已有发行版提供的 zram-generator、且没有其他 ZRAM 配置或已初始化设备时（内核预建但初始化状态和容量均为零的单个 zram0 不算已使用），可用 `steamos-toolbox-admin zram bootstrap conservative|balanced` 查看计划。只在手动以管理员身份传入 `--apply` 时写入用于未来启动的配置：分别以 2 GiB 或 4 GiB 为上限，且不超过总内存的一半。不安装系统包、不加载模块、不改变当前交换空间。已有 ZRAM 的系统仍用 `zram set`；如遇其他生成器配置、服务、掩码或内核参数则拒绝。
+
+没有生成器时仍可导出用户草稿。真正首配还需要发行版提供的 [zram-generator](https://github.com/systemd/zram-generator) 和配套的 `systemd-zram-setup@.service`。单独复制配置不会生成交换单元。工具箱不会关闭 SteamOS 的系统保护、注入早期启动程序或代装其他发行版的软件包。缺少任一组件时，请等待当前系统映像提供匹配组件，再检查是否能首配。
 
 ### 检查 NTFS 卷状态
 
@@ -292,7 +297,11 @@ cargo build --locked --release
 
 如果旧系统单元已由管理员停止并禁用，先预览 `./steamos-toolbox-admin decky-legacy park 账户名`，然后用已核验的管理员程序加 `--apply`。只接受自动核验通过的旧式单元，不接管仍运行、有覆盖配置或改过内容的服务。工具箱把原配置字节移到 `/etc/systemd/system/.steamos-toolbox-decky-retired/plugin_loader.service`，不同版本不覆盖，且不会读入这个配置来运行旧加载器。不会修改启用链接、用户单元、加载器、插件或设置，也不会重载或重启系统。请在合适的时候重启，确认旧系统单元已经消失再继续。归档保留用于人工恢复；工具箱不重新注册旧 root 单元。
 
-退役旧系统和用户服务后，用 `--action decky-service-install-stopped --apply` 安装未启动、未启用的工具箱 Decky 用户服务。若已安装并停止该服务，可用 `--decky-state-restore decky-state-ID settings --apply`（或 `data`）把一类备份恢复到当前用户不存在的同名目录。不会合并或覆盖已有数据。需要撤销时用 `--decky-state-park decky-state-ID settings --apply`，只移回同一收据恢复且未改变的数据，放到私有备份中，不删除。恢复和撤回命令不改变服务状态。恢复完成后，用 `--action decky-service-activate --apply` 验证此单元、启用并启动；若旧目录仍在，保留现有目录或用恢复演练查看，不要强行覆盖。两种安装都会为原生 Steam 创建本地调试标记，但迁移模式不会提前启动加载器。
+**旧用户单元**　[旧工具箱的卸载逻辑](https://github.com/Zhucy123/steamdeck_toolbox/blob/2bc3e2d20f17ad4603fdf8f309124cd237a64639/steamdeck_gui.py) 也处理 `~/.config/systemd/user/plugin_loader.service`。这一路径不能证明是官方安装。当前用户可先运行 `--inspect decky-user-retirement`。只接受 x86_64 SteamOS 上使用默认配置目录的普通本地账号，且单元必须已停止、已禁用、没有覆盖、关联启动或等候作业，当前系统旧服务和工具箱用户服务均不存在。只识别直接执行本人 `homebrew/services/PluginLoader` 的受限配置。自定义命令、额外参数、钩子和复杂启用关系会被拒绝。
+
+在「游戏平台」选择「移出旧版已禁用的用户服务」，或预览 `--action decky-user-park`，确认后加 `--apply`。服务文件原样移至同目录下私有的 `.steamos-toolbox-decky-user/`，文件名记录 inode、权限和 SHA-256。程序不会重载服务、删除加载器或更改插件。待用户服务管理器刷新后，再用 `--inspect decky-services` 确认旧单元已消失。若要回退，请先移除冲突的新服务，使用 `--action decky-user-restore` 预览并确认。只恢复未改动的单元到缺失位置，不启用或启动它。旧加载器内容和来源未在此步骤核验。
+
+退役旧系统和用户服务后，用 `--action decky-service-install-stopped --apply` 安装未启动、未启用的工具箱 Decky 用户服务。若已安装并停止该服务，可用 `--decky-state-restore decky-state-ID settings --apply`（或 `data`）把一类备份恢复到当前用户不存在的同名目录。不会合并或覆盖已有数据。需要撤销时用 `--decky-state-park decky-state-ID settings --apply`，只移回同一收据恢复且未改变的数据，放到私有备份中，不删除。若要重新放回已撤回的目录，使用 `--decky-state-reapply decky-state-ID settings` 或将最后一项换成 `data`。预览后加 `--apply`，只在目标缺失、备份和撤回目录仍与记录匹配时移动。首次恢复过程中若有其他程序创建了目标目录，请先检查保留的副本，不要强行覆盖。恢复、撤回和重新放回均不改变服务状态。恢复完成后，用 `--action decky-service-activate --apply` 验证此单元、启用并启动；若旧目录仍在，保留现有目录或用恢复演练查看，不要强行覆盖。两种安装都会为原生 Steam 创建本地调试标记，但迁移模式不会提前启动加载器。
 
 更新时先停止工具箱 Decky 用户服务，再预览 `--action decky-service-update`，确认后加 `--apply`。它核验官方较新的稳定 Linux x86_64 加载器，只原子切换程序和收据，保留原启用状态；不启动服务、不改插件、设置和 Steam 调试标记。如果需要回退，保持服务停止，使用 `--action decky-service-rollback-update` 预览后明确确认。它不接管旧 root 或旧用户服务。卸载保留可核对的历史加载器备份；不处理官方 root 安装。
 

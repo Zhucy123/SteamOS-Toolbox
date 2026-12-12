@@ -1,5 +1,5 @@
 //! Bounded, read-only snapshots of EFI or explicitly selected user data.
-use super::{KEY_FILES, child, drafts, file, private};
+use super::{DeckyMove, KEY_FILES, child, drafts, file, private};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
 use std::{
@@ -518,7 +518,7 @@ pub(super) fn decky_restore(
     group: &str,
     home: &Path,
     uid: u32,
-    park: bool,
+    op: DeckyMove,
     ready: impl Fn() -> io::Result<()>,
 ) -> io::Result<PathBuf> {
     if !matches!(group, "settings" | "data") {
@@ -586,10 +586,28 @@ pub(super) fn decky_restore(
         }
         Ok(())
     };
-    if park {
+    let parked = format!("parked-{group}");
+    if op != DeckyMove::Restore {
+        let (parent, leaf, source, dest, result) = if op == DeckyMove::Park {
+            (
+                &homebrew,
+                group,
+                target,
+                note_path.join(&parked),
+                path.join(&parked),
+            )
+        } else {
+            (
+                &note,
+                parked.as_str(),
+                note_path.join(&parked),
+                target,
+                home.join("homebrew").join(group),
+            )
+        };
         let record: DeckyRestore = serde_json::from_slice(&bounded(&note, marker.as_ref(), 512)?)
             .map_err(io::Error::other)?;
-        let live = open_child(&homebrew, group.as_ref())?;
+        let live = open_child(parent, leaf.as_ref())?;
         let meta = live.metadata()?;
         if record
             != (DeckyRestore {
@@ -602,18 +620,23 @@ pub(super) fn decky_restore(
                 "Restored data changed; nothing was moved.",
             ));
         }
-        let parked = format!("parked-{group}");
         check_mount()?;
-        let confirmed = open_child(&homebrew, group.as_ref())?.metadata()?;
+        let confirmed = open_child(parent, leaf.as_ref())?.metadata()?;
         if (confirmed.dev(), confirmed.ino()) != (meta.dev(), meta.ino())
             || scan(&live, None)? != selected
         {
             return Err(invalid());
         }
-        crate::safe_fs::rename_new(&target, &note_path.join(&parked))?;
+        crate::safe_fs::rename_new(&source, &dest)?;
         note.sync_all()?;
         homebrew.sync_all()?;
-        return Ok(path.join(parked));
+        let moved = fs::symlink_metadata(&dest)?;
+        if !moved.is_dir() || (moved.dev(), moved.ino()) != (meta.dev(), meta.ino()) {
+            return Err(io::Error::other(
+                "Decky data moved, but the destination changed. Check both locations.",
+            ));
+        }
+        return Ok(result);
     }
     match fs::symlink_metadata(&target) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => (),
@@ -622,6 +645,18 @@ pub(super) fn decky_restore(
             return Err(io::Error::other(
                 "That Decky directory already exists; it was not replaced.",
             ));
+        }
+    }
+    // A retry must not adopt an unrelated directory or replace an earlier receipt.
+    for entry in [&parked, &marker] {
+        match fs::symlink_metadata(note_path.join(entry)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+            Ok(_) => {
+                return Err(io::Error::other(
+                    "A previous Decky restore exists. Check the parked data before reapplying.",
+                ));
+            }
         }
     }
     let staged = tempfile::Builder::new()
@@ -648,8 +683,23 @@ pub(super) fn decky_restore(
         &marker,
         &serde_json::to_vec(&record).map_err(io::Error::other)?,
     )?;
+    // A racing destination after validation must leave a complete recovery
+    // copy that --decky-state-reapply can verify, not an orphaned receipt.
+    let retained = note_path.join(&parked);
+    crate::safe_fs::rename_new(staged.path(), &retained)?;
     note.sync_all()?;
-    crate::safe_fs::rename_new(staged.path(), &target)?;
+    check_mount()?;
+    let retained_dir = open_child(&note, parked.as_ref())?;
+    let m = retained_dir.metadata()?;
+    if (m.dev(), m.ino()) != (meta.dev(), meta.ino()) || scan(&retained_dir, None)? != selected {
+        return Err(invalid());
+    }
+    crate::safe_fs::rename_new(&retained, &target).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!("Restore not published. Verified data retained for --decky-state-reapply. {e}"),
+        )
+    })?;
     homebrew.sync_all()?;
     note.sync_all()?;
     Ok(home.join("homebrew").join(group))
@@ -902,6 +952,32 @@ mod tests {
     }
 
     #[test]
+    fn late_decky_destination_conflict_retains_the_verified_directory_for_reapply() {
+        let home = tempfile::tempdir().unwrap();
+        let uid = unsafe { libc::geteuid() };
+        let live = home.path().join("homebrew/data");
+        fs::create_dir_all(&live).unwrap();
+        fs::write(live.join("file"), b"saved").unwrap();
+        let backup = decky_backup(home.path(), uid).unwrap();
+        let id = backup.file_name().unwrap().to_str().unwrap();
+        fs::rename(&live, home.path().join("original")).unwrap();
+        let collision = || {
+            if backup.join("parked-data").exists() && !live.exists() {
+                fs::write(&live, b"concurrent")?;
+            }
+            Ok(())
+        };
+        assert!(
+            decky_restore(id, "data", home.path(), uid, DeckyMove::Restore, collision).is_err()
+        );
+        assert_eq!(fs::read(&live).unwrap(), b"concurrent");
+        assert_eq!(fs::read(backup.join("parked-data/file")).unwrap(), b"saved");
+        fs::remove_file(&live).unwrap();
+        decky_restore(id, "data", home.path(), uid, DeckyMove::Reapply, || Ok(())).unwrap();
+        assert_eq!(fs::read(live.join("file")).unwrap(), b"saved");
+    }
+
+    #[test]
     fn decky_restore_never_overwrites_and_parks_only_unchanged_own_restore() {
         let home = tempfile::tempdir().unwrap();
         let uid = unsafe { libc::geteuid() };
@@ -911,14 +987,32 @@ mod tests {
         let backup = decky_backup(home.path(), uid).unwrap();
         let id = backup.file_name().unwrap().to_str().unwrap();
         let verify = || Ok(());
-        let run = |park| decky_restore(id, "settings", home.path(), uid, park, verify);
+        let run = |park| {
+            decky_restore(
+                id,
+                "settings",
+                home.path(),
+                uid,
+                if park {
+                    DeckyMove::Park
+                } else {
+                    DeckyMove::Restore
+                },
+                verify,
+            )
+        };
         assert!(run(false).is_err());
         assert!(run(true).is_err());
         fs::rename(&live, home.path().join("outside-fixture")).unwrap();
         assert!(
-            decky_restore(id, "settings", home.path(), uid, false, || Err(
-                io::Error::other("running")
-            ))
+            decky_restore(
+                id,
+                "settings",
+                home.path(),
+                uid,
+                DeckyMove::Restore,
+                || Err(io::Error::other("running"))
+            )
             .is_err()
         );
         assert!(!live.exists());
@@ -931,6 +1025,18 @@ mod tests {
         assert!(!live.exists());
         assert_eq!(fs::read(parked.join("fixture.json")).unwrap(), b"before");
         assert!(run(false).is_err());
+        let redo = || decky_restore(id, "settings", home.path(), uid, DeckyMove::Reapply, verify);
+        let inode = fs::metadata(&parked).unwrap().ino();
+        fs::write(parked.join("fixture.json"), b"changed").unwrap();
+        assert!(redo().is_err());
+        fs::write(parked.join("fixture.json"), b"before").unwrap();
+        fs::create_dir(&live).unwrap();
+        assert!(redo().is_err());
+        fs::remove_dir(&live).unwrap();
+        assert_eq!(redo().unwrap(), live);
+        assert_eq!(fs::metadata(&live).unwrap().ino(), inode);
+        assert!(redo().is_err());
+        assert_eq!(run(true).unwrap(), parked);
     }
 
     #[test]
