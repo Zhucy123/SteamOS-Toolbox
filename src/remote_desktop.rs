@@ -4,6 +4,7 @@ pub const KRDC_ID: &str = "org.kde.krdc";
 use std::{
     env,
     process::{Command, Stdio},
+    sync::atomic::AtomicBool,
     thread,
     time::{Duration, Instant},
 };
@@ -95,23 +96,23 @@ impl Request {
         format!("{name} ({id})\n{action}\n{note}")
     }
 
-    pub fn execute(self) -> Result<String, String> {
+    pub fn execute(self, cancel: &AtomicBool) -> Result<String, String> {
         if unsafe { libc::geteuid() } == 0 || !cfg!(target_arch = "x86_64") {
             return Err("Use the desktop client as a regular user on x86-64 Linux.".into());
         }
         let (name, id) = self.client();
         let reference = format!("app/{id}/x86_64/stable");
         if !matches!(self.1, Operation::Remove) {
-            flatpak::require_official_flathub(Scope::User)?;
+            flatpak::check_official_flathub(Scope::User, cancel)?;
         }
         if !matches!(self.1, Operation::Install) {
-            require_installed(id)?;
+            require_installed(id, cancel)?;
         }
         match self.1 {
             Operation::Install | Operation::Update => {
                 let mut cmd = Command::new("flatpak");
                 cmd.args(["--user", "remote-info", "--show-ref", "flathub", &reference]);
-                let answer = flatpak::read_columns(cmd, Duration::from_secs(25))
+                let answer = flatpak::read_cancellable(cmd, Duration::from_secs(25), cancel)
                     .map_err(|e| format!("Could not read the Flathub ref for {name}: {e}"))?;
                 if answer.trim() != reference {
                     return Err(format!(
@@ -123,8 +124,11 @@ impl Request {
                 } else {
                     &["update", "--noninteractive", &reference]
                 };
-                flatpak::run(Scope::User, action)?;
-                require_installed(id)?;
+                flatpak::run_cancellable(Scope::User, action, cancel)?;
+                // Once Flatpak succeeds, report the actual state even if cancellation raced with exit.
+                require_installed(id, &AtomicBool::new(false)).map_err(|e| {
+                    format!("Flatpak completed, but installation verification failed: {e}")
+                })?;
                 Ok(format!("Verified user installation: {reference}"))
             }
             Operation::Launch => {
@@ -146,7 +150,7 @@ impl Request {
     }
 }
 
-fn require_installed(id: &str) -> Result<(), String> {
+fn require_installed(id: &str, cancel: &AtomicBool) -> Result<(), String> {
     let mut cmd = Command::new("flatpak");
     cmd.args([
         "--user",
@@ -156,8 +160,8 @@ fn require_installed(id: &str) -> Result<(), String> {
         id,
         "stable",
     ]);
-    let origin = flatpak::read_columns(cmd, Duration::from_secs(8))
-        .map_err(|_| format!("No stable x86-64 {id} is installed for this user."))?;
+    let origin = flatpak::read_cancellable(cmd, Duration::from_secs(8), cancel)
+        .map_err(|e| format!("Could not verify user installation of stable x86-64 {id}: {e}"))?;
     if origin.trim() != "flathub" {
         return Err(format!(
             "The selected {id} installation did not come from Flathub."
@@ -189,4 +193,27 @@ fn launch(name: &str, reference: &str) -> Result<String, String> {
         }
     }
     Ok(format!("{name} launch requested. No host was specified."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_cancellable_client_action_honors_the_flag_before_lookup() {
+        if unsafe { libc::geteuid() } == 0 || !cfg!(target_arch = "x86_64") {
+            return;
+        }
+        for op in [
+            "anydesk-install",
+            "anydesk-update",
+            "krdc-install",
+            "krdc-update",
+        ] {
+            let action = crate::actions::Action::parse(op, Scope::User, "").unwrap();
+            assert!(action.can_cancel());
+            let err = action.execute(&AtomicBool::new(true)).unwrap_err();
+            assert!(err.contains("cancelled"), "{op}: {err}");
+        }
+    }
 }

@@ -27,7 +27,26 @@ fn v(tag: &str) -> io::Result<[u32; 3]> {
     Ok(version)
 }
 
-pub(super) fn lock(paths: &Paths, create: bool) -> io::Result<fs::File> {
+pub(crate) struct ServiceLock(fs::File);
+
+impl std::ops::Deref for ServiceLock {
+    type Target = fs::File;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for ServiceLock {
+    fn drop(&mut self) {
+        // A concurrent fork can retain the open file description until exec.
+        // End the transaction here, even if a duplicate is still open.
+        unsafe {
+            libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
+        }
+    }
+}
+
+pub(super) fn lock(paths: &Paths, create: bool) -> io::Result<ServiceLock> {
     let parent = paths
         .data
         .parent()
@@ -42,7 +61,7 @@ pub(super) fn lock(paths: &Paths, create: bool) -> io::Result<fs::File> {
             "Another Toolbox Decky service operation is active.",
         ));
     }
-    Ok(file)
+    Ok(ServiceLock(file))
 }
 
 fn verified(files: &Path, uid: u32) -> io::Result<Receipt> {
@@ -239,6 +258,20 @@ mod tests {
         x[18] = 0x3e;
         x[63] = last;
         x
+    }
+
+    #[test]
+    fn transaction_releases_lock_even_with_a_duplicate_descriptor() {
+        let tmp = tempfile::tempdir().unwrap();
+        let uid = unsafe { libc::geteuid() };
+        let paths = Paths::new(tmp.path(), &tmp.path().join(".config"), uid).unwrap();
+        let guard = lock(&paths, true).unwrap();
+        let duplicate = guard.try_clone().unwrap();
+        assert!(lock(&paths, false).is_err());
+        drop(guard);
+        let _next = lock(&paths, false).unwrap();
+        drop(duplicate);
+        assert!(lock(&paths, false).is_err());
     }
 
     #[test]

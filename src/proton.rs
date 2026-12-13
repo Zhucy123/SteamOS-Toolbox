@@ -206,6 +206,11 @@ impl SteamTarget {
         }
     }
 
+    /// Same read-only checks as the installer. Installation still rechecks its target.
+    pub fn available(self) -> bool {
+        self.root().is_ok()
+    }
+
     fn root(self) -> Result<PathBuf> {
         let home = PathBuf::from(env::var_os("HOME").ok_or("HOME is missing.")?).canonicalize()?;
         let flatpak_installed = self == Self::Flatpak
@@ -481,8 +486,11 @@ fn external_tree(path: &Path) -> io::Result<fs::Metadata> {
 }
 
 pub fn parked_external(target: SteamTarget) -> Result<Vec<String>> {
-    let root = target.root()?;
-    match hold_dir(&root, false) {
+    parked_at(&target.root()?)
+}
+
+fn parked_at(root: &Path) -> Result<Vec<String>> {
+    match hold_dir(root, false) {
         Ok(_) => (),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e.into()),
@@ -502,8 +510,11 @@ pub fn parked_external(target: SteamTarget) -> Result<Vec<String>> {
 }
 
 pub fn installed(target: SteamTarget) -> Result<Vec<(String, bool)>> {
-    let root = target.root()?;
-    let dir = match directory(&root, false) {
+    installed_at(&target.root()?)
+}
+
+fn installed_at(root: &Path) -> Result<Vec<(String, bool)>> {
+    let dir = match directory(root, false) {
         Ok(path) => path,
         Err(e)
             if e.downcast_ref::<io::Error>()
@@ -523,6 +534,50 @@ pub fn installed(target: SteamTarget) -> Result<Vec<(String, bool)>> {
         }
     }
     versions.sort_unstable();
+    Ok(versions)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalState {
+    Managed,
+    External,
+    Parked,
+    Unavailable,
+}
+
+/// Resolve each client once. A missing client and a failed inventory are distinct.
+pub fn local_versions(client: SteamTarget) -> Option<Result<Vec<(String, LocalState)>>> {
+    let root = client.root().ok()?;
+    Some(versions_at(&root))
+}
+
+fn versions_at(root: &Path) -> Result<Vec<(String, LocalState)>> {
+    let active = installed_at(root)?;
+    let parked = parked_at(root)?;
+    let mut versions = Vec::new();
+    let vacant = |path: PathBuf| {
+        fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+    };
+    for (name, owned) in active {
+        let state = if owned {
+            LocalState::Managed
+        } else if vacant(root.join(EXTERNAL_HOLD).join(&name))
+            && external_tree(&root.join("compatibilitytools.d").join(&name)).is_ok()
+        {
+            LocalState::External
+        } else {
+            LocalState::Unavailable
+        };
+        versions.push((name, state));
+    }
+    for name in parked {
+        let state = if vacant(root.join("compatibilitytools.d").join(&name)) {
+            LocalState::Parked
+        } else {
+            LocalState::Unavailable
+        };
+        versions.push((name, state));
+    }
     Ok(versions)
 }
 
@@ -822,8 +877,12 @@ fn extract_tar(
 }
 
 fn github_agent() -> ureq::Agent {
+    github_agent_with_timeout(Duration::from_secs(1800))
+}
+
+fn github_agent_with_timeout(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(1800)))
+        .timeout_global(Some(timeout))
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_body(Some(Duration::from_secs(1500)))
         .https_only(true)
@@ -836,6 +895,98 @@ fn github_agent() -> ureq::Agent {
         .user_agent("SteamOS-Toolbox")
         .build()
         .into()
+}
+
+#[derive(Clone, Copy)]
+pub enum ReleaseFamily {
+    Ge,
+    Xz(XzFamily),
+}
+
+pub enum ReleaseList {
+    Available(Vec<String>),
+    Limited { retry_minutes: Option<u32> },
+}
+
+fn retry_minutes(retry_after: Option<&str>, reset: Option<&str>, now: u64) -> Option<u32> {
+    let seconds = retry_after
+        .and_then(|value| value.parse::<u64>().ok())
+        .or_else(|| reset?.parse::<u64>().ok()?.checked_sub(now))?;
+    (1..=86400)
+        .contains(&seconds)
+        .then(|| seconds.div_ceil(60) as u32)
+}
+
+/// Read metadata only. The installer fetches and verifies the selected tag again.
+pub fn available_releases(target: SteamTarget, family: ReleaseFamily) -> Result<ReleaseList> {
+    if !cfg!(target_arch = "x86_64") {
+        return Err("Only x86_64 builds are supported.".into());
+    }
+    let installed = installed(target)?;
+    let api = match family {
+        ReleaseFamily::Ge => API.trim_end_matches('/'),
+        ReleaseFamily::Xz(xz) => xz.source().0,
+    };
+    let mut response = github_agent_with_timeout(Duration::from_secs(20))
+        .get(format!("{api}?per_page=30"))
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .call()?;
+    let header = |name: &str| response.headers().get(name)?.to_str().ok();
+    if response.status().as_u16() == 429
+        || (response.status().as_u16() == 403
+            && (header("x-ratelimit-remaining") == Some("0") || header("retry-after").is_some()))
+    {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs();
+        return Ok(ReleaseList::Limited {
+            retry_minutes: retry_minutes(header("retry-after"), header("x-ratelimit-reset"), now),
+        });
+    }
+    if response.status() != ureq::http::StatusCode::OK {
+        return Err("Expected a complete list of releases.".into());
+    }
+    let data = bounded(response.body_mut().as_reader(), 4 * 1024 * 1024)?;
+    Ok(ReleaseList::Available(available_tags(
+        family,
+        serde_json::from_slice(&data)?,
+        &installed,
+    )))
+}
+
+fn available_tags(
+    family: ReleaseFamily,
+    releases: Vec<Release>,
+    installed: &[(String, bool)],
+) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut tags = Vec::new();
+    for release in releases {
+        if release.draft || release.prerelease {
+            continue;
+        }
+        let stem = match family {
+            ReleaseFamily::Ge if select(&release).is_ok() => {
+                format!("{}-x86_64", release.tag_name)
+            }
+            ReleaseFamily::Xz(xz) if select_xz(&release, xz).is_ok() => xz
+                .filename(&release.tag_name)
+                .trim_end_matches(".tar.xz")
+                .to_owned(),
+            _ => continue,
+        };
+        let tag = release.tag_name;
+        if seen.insert(tag.clone())
+            && !installed
+                .iter()
+                .any(|(name, _)| *name == tag || *name == stem)
+        {
+            tags.push(tag);
+        }
+    }
+    tags
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1165,6 +1316,34 @@ mod tests {
     use flate2::{Compression, write::GzEncoder};
 
     #[test]
+    fn inventory_checks_managed_external_and_parked_destinations() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        assert!(versions_at(root).unwrap().is_empty());
+        let name = "GE-Proton11-17";
+        let active = directory(root, true).unwrap().join(name);
+        fs::create_dir(&active).unwrap();
+        let state = || versions_at(root).unwrap()[0].1;
+        assert_eq!(state(), LocalState::Unavailable);
+        fs::write(active.join(MARKER), format!("{name}\n")).unwrap();
+        assert_eq!(state(), LocalState::Managed);
+        fs::remove_file(active.join(MARKER)).unwrap();
+        for file in ["proton", "compatibilitytool.vdf"] {
+            fs::write(active.join(file), file).unwrap();
+        }
+        assert_eq!(state(), LocalState::External);
+        hold_dir(root, true).unwrap();
+        let held = root.join(EXTERNAL_HOLD).join(name);
+        symlink("missing", &held).unwrap();
+        assert_eq!(state(), LocalState::Unavailable);
+        fs::remove_file(&held).unwrap();
+        fs::rename(&active, &held).unwrap();
+        assert_eq!(state(), LocalState::Parked);
+        symlink("missing", &active).unwrap();
+        assert_eq!(state(), LocalState::Unavailable);
+    }
+
+    #[test]
     fn external_proton_move_preserves_tree_and_refuses_conflicts_and_steam() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
@@ -1284,13 +1463,71 @@ mod tests {
     }
 
     #[test]
+    fn rate_limit_hints_are_bounded_and_round_up() {
+        assert_eq!(retry_minutes(Some("61"), Some("200"), 150), Some(2));
+        assert_eq!(retry_minutes(None, Some("200"), 150), Some(1));
+        assert_eq!(retry_minutes(None, Some("200"), 201), None);
+        assert_eq!(retry_minutes(Some("999999999"), None, 0), None);
+        assert_eq!(retry_minutes(Some("bad"), None, 0), None);
+    }
+
+    #[test]
+    fn release_picker_preserves_order_and_ignores_installed_duplicates_and_unverified_tags() {
+        let ge = |number: u32| {
+            let tag = format!("GE-Proton11-{number}");
+            let assets = ["tar.gz", "sha512sum"]
+                .map(|suffix| Asset {
+                    name: format!("{tag}-x86_64.{suffix}"),
+                    size: 200,
+                    browser_download_url: format!("{REPO}{tag}/{tag}-x86_64.{suffix}"),
+                    digest: None,
+                })
+                .into();
+            Release {
+                tag_name: tag,
+                draft: false,
+                prerelease: false,
+                assets,
+            }
+        };
+        let mut draft = ge(10);
+        draft.draft = true;
+        let mut pre = ge(9);
+        pre.prerelease = true;
+        let mut missing = ge(8);
+        missing.assets.pop();
+        let mut wrong_url = ge(7);
+        wrong_url.assets[0].browser_download_url = "https://example.invalid/asset".into();
+        let installed = [
+            ("GE-Proton11-5".to_owned(), true),
+            ("GE-Proton11-4-x86_64".to_owned(), false),
+        ];
+        let releases = vec![
+            draft,
+            pre,
+            missing,
+            wrong_url,
+            ge(6),
+            ge(5),
+            ge(6),
+            ge(4),
+            ge(3),
+        ];
+        assert_eq!(
+            available_tags(ReleaseFamily::Ge, releases, &installed),
+            ["GE-Proton11-6", "GE-Proton11-3"]
+        );
+        assert!(available_tags(ReleaseFamily::Xz(XzFamily::Dw), vec![ge(6)], &[]).is_empty());
+    }
+
+    #[test]
     fn xz_metadata_pins_publisher_and_generic_architecture_and_requires_hash() {
         for (family, tag) in [
             (XzFamily::Cachy, "cachyos-11.0-20261015-slr"),
             (XzFamily::Dw, "dwproton-11.0-18"),
         ] {
             let asset = family.filename(tag);
-            let mut release = Release {
+            let release = || Release {
                 tag_name: tag.into(),
                 draft: false,
                 prerelease: false,
@@ -1301,6 +1538,13 @@ mod tests {
                     browser_download_url: format!("{}{tag}/{asset}", family.source().1),
                 }],
             };
+            let installed = [(asset.trim_end_matches(".tar.xz").to_owned(), false)];
+            let tags = |installed: &[(String, bool)]| {
+                available_tags(ReleaseFamily::Xz(family), vec![release()], installed)
+            };
+            assert_eq!(tags(&[]), [tag]);
+            assert!(tags(&installed).is_empty());
+            let mut release = release();
             assert!(select_xz(&release, family).is_ok());
             release.assets[0].digest = None;
             assert!(select_xz(&release, family).is_err());

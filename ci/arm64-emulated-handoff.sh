@@ -54,7 +54,8 @@ pkg=steamos-toolbox-"$version"-linux-aarch64-preview
 stage="$work/$pkg"
 mkdir -m 755 "$stage" "$stage/licenses"
 install -m 755 "$binary" "$stage/steamos-toolbox"
-install -m 644 LICENSE COMPATIBILITY.md README.md FEATURES.md PARITY.md TEST-PLAN.md "$stage/"
+install -m 644 LICENSE COMPATIBILITY.md FEATURES.md PARITY.md TEST-PLAN.md "$stage/"
+bash ci/package-readme.sh >"$stage/README.md"
 install -m 644 licenses/LicenseRef-Slint-Royalty-free-2.0.md licenses/OFL-Toolbox-UI-SC.txt "$stage/licenses/"
 LC_ALL=C tar --format=ustar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
     -C "$work" -cf - "$pkg" | gzip -n > "$work/$pkg.tar.gz"

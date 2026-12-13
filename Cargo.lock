@@ -4094,6 +4094,7 @@ checksum = "f467a64a49620e41807016dc1d519ba0ebb9d1322f734853059f93b8c3f3d2bd"
 dependencies = [
  "const-field-offset",
  "i-slint-backend-selector",
+ "i-slint-backend-winit",
  "i-slint-core",
  "i-slint-core-macros",
  "num-traits",
@@ -4273,7 +4274,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "steamdeck-toolbox"
-version = "0.2.0-beta.104"
+version = "0.2.0-beta.119"
 dependencies = [
  "base64 0.22.1",
  "flate2",

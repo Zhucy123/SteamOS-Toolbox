@@ -91,7 +91,7 @@ fn desktop_directory(home: &Path, config_home: &Path) -> io::Result<PathBuf> {
     parse_desktop(&settings, home)
 }
 
-fn pin_desktop(home: &Path, desktop: &Path) -> io::Result<fs::File> {
+fn pin_directory(home: &Path, desktop: &Path, create: bool) -> io::Result<fs::File> {
     let relative = desktop.strip_prefix(home).map_err(io::Error::other)?;
     let mut current = home.to_path_buf();
     owned_directory(&current)?;
@@ -100,6 +100,12 @@ fn pin_desktop(home: &Path, desktop: &Path) -> io::Result<fs::File> {
             return Err(io::Error::other("Invalid Desktop directory."));
         };
         current.push(dir);
+        if create
+            && let Err(e) = fs::create_dir(&current)
+            && e.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(e);
+        }
         owned_directory(&current)?;
     }
     if current == home || current.canonicalize()? != current {
@@ -119,19 +125,24 @@ fn pin_desktop(home: &Path, desktop: &Path) -> io::Result<fs::File> {
 }
 
 fn write_entry(home: &Path, desktop: &Path, filename: &str, entry: &str) -> io::Result<PathBuf> {
+    let dir = pin_directory(home, desktop, false)?;
+    write_pinned(&dir, filename, entry, 0o700)?;
+    Ok(desktop.join(filename))
+}
+
+fn write_pinned(dir: &fs::File, filename: &str, entry: &str, mode: u32) -> io::Result<()> {
     use std::os::fd::AsRawFd;
-    let dir = pin_desktop(home, desktop)?;
     let pinned = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
     let mut temporary = tempfile::NamedTempFile::new_in(&pinned)?;
     temporary.write_all(entry.as_bytes())?;
     temporary
         .as_file()
-        .set_permissions(fs::Permissions::from_mode(0o700))?;
+        .set_permissions(fs::Permissions::from_mode(mode))?;
     temporary.as_file().sync_all()?;
     temporary
         .persist_noclobber(pinned.join(filename))
         .map_err(|e| e.error)?;
-    Ok(desktop.join(filename))
+    Ok(())
 }
 
 fn write_shortcut(
@@ -205,17 +216,91 @@ pub(crate) fn safe_exec_path(program: &Path) -> io::Result<&str> {
         })
 }
 
+const TOOLBOX_ID: &str = "org.steamos_toolbox.Toolbox";
+const CLOVER_ID: &str = "org.steamos_toolbox.CloverSettings";
+
+pub fn app_id(clover: bool) -> &'static str {
+    if clover { CLOVER_ID } else { TOOLBOX_ID }
+}
+
+fn data_home(home: &Path) -> PathBuf {
+    env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join(".local/share"))
+}
+
+// Keep registration repeatable without replacing the user's own launchers.
+fn register_file(home: &Path, folder: &Path, name: &str, contents: &str) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let dir = pin_directory(home, folder, true)?;
+    match write_pinned(&dir, name, contents, 0o644) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(format!("/proc/self/fd/{}/{name}", dir.as_raw_fd()))?;
+            let mut current = Vec::new();
+            if file.metadata()?.is_file() {
+                file.take(contents.len() as u64 + 1)
+                    .read_to_end(&mut current)?;
+                if current == contents.as_bytes() {
+                    return Ok(());
+                }
+            }
+            Err(io::Error::new(
+                e.kind(),
+                format!("Keeping existing {}", folder.join(name).display()),
+            ))
+        }
+        result => result,
+    }
+}
+
+fn install_icon(home: &Path, data: &Path) -> io::Result<()> {
+    register_file(
+        home,
+        &data.join("icons/hicolor/scalable/apps"),
+        &format!("{TOOLBOX_ID}.svg"),
+        include_str!("../ui/icons/toolbox.svg"),
+    )
+}
+
+pub fn register_desktop_icons() -> io::Result<()> {
+    let home = user_home()?;
+    let program = env::current_exe()?;
+    canonical_program(&program)?;
+    register_at(&home, &data_home(&home), &program)
+}
+
+fn register_at(home: &Path, data: &Path, program: &Path) -> io::Result<()> {
+    let entries = [
+        (TOOLBOX_ID, toolbox_entry(program)?),
+        (CLOVER_ID, clover_entry(program)?),
+    ];
+    install_icon(home, data)?;
+    for (id, entry) in entries {
+        register_file(
+            home,
+            &data.join("applications"),
+            &format!("{id}.desktop"),
+            &format!("{entry}NoDisplay=true\n"),
+        )?;
+    }
+    Ok(())
+}
+
 fn clover_entry(program: &Path) -> io::Result<String> {
     let text = safe_exec_path(program)?;
     Ok(format!(
-        "[Desktop Entry]\nType=Application\nName=Clover Settings\nName[zh_CN]=Clover 引导设置\nExec=\"{text}\" --clover-settings\nIcon=preferences-system\nTerminal=false\n"
+        "[Desktop Entry]\nType=Application\nName=Clover Settings\nName[zh_CN]=Clover 引导设置\nExec=\"{text}\" --clover-settings\nIcon={TOOLBOX_ID}\nStartupWMClass={CLOVER_ID}\nTerminal=false\n"
     ))
 }
 
 fn toolbox_entry(program: &Path) -> io::Result<String> {
     let text = safe_exec_path(program)?;
     Ok(format!(
-        "[Desktop Entry]\nType=Application\nName=SteamOS Toolbox\nName[zh_CN]=SteamOS 工具箱\nExec=\"{text}\"\nIcon=input-gamepad-symbolic\nTerminal=false\n"
+        "[Desktop Entry]\nType=Application\nName=SteamOS Toolbox\nName[zh_CN]=SteamOS 工具箱\nExec=\"{text}\"\nIcon={TOOLBOX_ID}\nStartupWMClass={TOOLBOX_ID}\nTerminal=false\n"
     ))
 }
 
@@ -238,6 +323,7 @@ pub fn create_toolbox_shortcut(clover: bool) -> io::Result<PathBuf> {
             "The running Toolbox executable could not be verified at a stable path.",
         ));
     }
+    install_icon(&home, &data_home(&home))?;
     write_entry(&home, &desktop, name, &entry)
 }
 
@@ -262,12 +348,14 @@ pub fn managed_shortcut(store: &Path, key: &str, apply: bool) -> io::Result<Path
             "[Desktop Entry]\nType=Application\n",
             "Name=SteamOS Toolbox (managed)\nName[zh_CN]=SteamOS 工具箱（托管版）\n",
             "Exec=\"{program}\" --managed-release launch --public-key {key} --to \"{path}\"\n",
-            "Icon=input-gamepad-symbolic\nTerminal=false\n"
+            "Icon={icon}\nStartupWMClass={icon}\nTerminal=false\n"
         ),
+        icon = TOOLBOX_ID,
         program = program,
         key = key,
         path = path,
     );
+    install_icon(&home, &data_home(&home))?;
     write_entry(&home, &desktop, NAME, &entry)
 }
 
@@ -342,7 +430,7 @@ pub fn legacy_desktop(restore: bool, apply: bool) -> io::Result<String> {
 fn legacy_in(home: &Path, restore: bool, apply: bool) -> io::Result<String> {
     use std::os::fd::AsRawFd;
     let desktop = home.join("Desktop");
-    let dir = pin_desktop(home, &desktop)?;
+    let dir = pin_directory(home, &desktop, false)?;
     let pinned = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
     if apply && unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err(io::Error::other(
@@ -443,6 +531,33 @@ mod tests {
         assert_eq!(fs::read_to_string(active).unwrap(), data);
         assert!(!hidden.exists());
         assert!(!home.join("steamdeck_gui.py").exists());
+    }
+
+    #[test]
+    fn registration_matches_window_ids_and_preserves_custom_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let data = home.join("data");
+        let program = home.join("Toolbox App");
+        register_at(home, &data, &program).unwrap();
+        register_at(home, &data, &program).unwrap();
+        let icon = data.join(format!("icons/hicolor/scalable/apps/{TOOLBOX_ID}.svg"));
+        assert_eq!(
+            fs::read_to_string(icon).unwrap(),
+            include_str!("../ui/icons/toolbox.svg")
+        );
+        for id in [app_id(false), app_id(true)] {
+            let file = data.join(format!("applications/{id}.desktop"));
+            let entry = fs::read_to_string(file).unwrap();
+            assert!(entry.contains(&format!("Icon={TOOLBOX_ID}\nStartupWMClass={id}\n")));
+            assert!(entry.contains("NoDisplay=true"));
+        }
+        let file = data.join(format!("applications/{TOOLBOX_ID}.desktop"));
+        fs::write(&file, "custom").unwrap();
+        assert!(register_at(home, &data, &program).is_err());
+        assert_eq!(fs::read_to_string(file).unwrap(), "custom");
+        std::os::unix::fs::symlink(&data, home.join("other")).unwrap();
+        assert!(register_at(home, &home.join("other"), &program).is_err());
     }
 
     #[test]

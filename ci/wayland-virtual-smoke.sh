@@ -24,20 +24,21 @@ check_window() (
     trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
     for _ in {1..100}; do
         kill -0 "$pid"
-        if awk -v title="$2" '
+        if awk -v title="$2" -v app_id="$3" '
+            index($0, ".set_app_id(\"" app_id "\")") { identified=1 }
             index($0, ".set_title(\"" title "\")") { titled=1 }
             titled && /wl_surface[#@][0-9]+\.attach\(wl_buffer/ { attached=1 }
             attached && /wl_surface[#@][0-9]+\.commit\(/ { committed=1 }
             committed && /wl_callback[#@][0-9]+\.done\(/ { rendered=1 }
-            END { exit !rendered }
+            END { exit !(rendered && identified) }
         ' "$log"; then
-            echo "Wayland buffer submitted and callback received: $2"
+            echo "Wayland buffer submitted and callback received: $2 ($3)"
             return 0
         fi
         sleep .1
     done
-    echo "No Wayland frame observed for $1" >&2
+    echo "Missing Wayland frame or expected application ID for $1" >&2
     return 1
 )
-check_window steamos-toolbox "SteamOS Toolbox"
-check_window clover-settings "SteamOS Toolbox - Clover Settings"
+check_window steamos-toolbox "SteamOS Toolbox" org.steamos_toolbox.Toolbox
+check_window clover-settings "SteamOS Toolbox - Clover Settings" org.steamos_toolbox.CloverSettings

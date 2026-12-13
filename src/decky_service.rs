@@ -224,7 +224,7 @@ impl Operation {
 }
 
 /// Serialize legacy moves and state restores with service install/update/removal.
-pub(crate) fn migration_lock(home: &Path, uid: u32) -> io::Result<fs::File> {
+pub(crate) fn migration_lock(home: &Path, uid: u32) -> io::Result<exchange::ServiceLock> {
     owned(home, uid, 0o022)?;
     let paths = Paths::new(home, &home.join(".config"), uid)?;
     exchange::lock(&paths, true)

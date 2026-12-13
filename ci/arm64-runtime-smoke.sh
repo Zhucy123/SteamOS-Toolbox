@@ -15,12 +15,13 @@ version=$("$build/steamos-toolbox" --version)
 version=${version#SteamOS Toolbox }
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
 pkg=steamos-toolbox-"$version"-linux-aarch64-preview
-mkdir -p "dist/$pkg"
-stage=$(realpath "dist/$pkg")
+stage="$work/package/$pkg"
+mkdir -p dist "$stage"
 install -m 755 "$build/steamos-toolbox" "$stage/"
-cp LICENSE COMPATIBILITY.md README.md FEATURES.md PARITY.md TEST-PLAN.md "$stage/"
+cp LICENSE COMPATIBILITY.md FEATURES.md PARITY.md TEST-PLAN.md "$stage/"
+bash ci/package-readme.sh >"$stage/README.md"
 cp -r licenses "$stage/"
-tar --format=ustar -C dist -czf "dist/$pkg.tar.gz" "$pkg"
+tar --format=ustar -C "$work/package" -czf "dist/$pkg.tar.gz" "$pkg"
 (cd dist; sha256sum "$pkg.tar.gz" > "$pkg.tar.gz.sha256"; sha256sum -c "$pkg.tar.gz.sha256")
 tar -xzf "dist/$pkg.tar.gz" -C "$work"
 app="$work/$pkg/steamos-toolbox"

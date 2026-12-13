@@ -34,15 +34,6 @@ fn ntfs(s: &str) -> bool {
     matches!(s, "ntfs" | "ntfs3" | "ntfs-3g" | "fuse.ntfs-3g")
 }
 
-fn mounted_ntfs(mountinfo: &str) -> usize {
-    mountinfo
-        .lines()
-        .filter_map(|line| line.split_once(" - ").map(|(_, fs)| fs))
-        .filter_map(|f| f.split_ascii_whitespace().next())
-        .filter(|s| ntfs(s))
-        .count()
-}
-
 fn fstab_ntfs(fstab: &str) -> usize {
     fstab
         .lines()
@@ -55,6 +46,11 @@ fn fstab_ntfs(fstab: &str) -> usize {
 }
 
 pub fn inspect() -> Status {
+    let volumes = crate::ntfs::discover();
+    inspect_with_volumes(volumes.as_deref().ok())
+}
+
+pub fn inspect_with_volumes(volumes: Option<&[crate::ntfs::Volume]>) -> Status {
     let swaps = fs::read_to_string("/proc/swaps")
         .ok()
         .and_then(|text| swap_counts(&text));
@@ -66,9 +62,9 @@ pub fn inspect() -> Status {
         swap_files: swaps.map(|p| p.0),
         swap_partitions: swaps.map(|p| p.1),
         zram: Path::new("/sys/block/zram0").is_dir(),
-        mounted_ntfs: fs::read_to_string("/proc/self/mountinfo")
-            .ok()
-            .map(|text| mounted_ntfs(&text)),
+        // Count the same NTFS partitions as the picker, including ntfs-3g
+        // mounts reported by the kernel under the generic fuseblk type.
+        mounted_ntfs: volumes.map(|list| list.iter().filter(|v| v.mounted()).count()),
         configured_ntfs: fs::read_to_string("/etc/fstab")
             .ok()
             .map(|text| fstab_ntfs(&text)),
@@ -88,12 +84,8 @@ mod tests {
             Some((1, 1))
         );
         assert_eq!(swap_counts("denied"), None);
-        assert_eq!(
-            mounted_ntfs(
-                "1 2 0:1 / / rw - ext4 /dev/root rw\n3 2 8:1 / /media/a rw - ntfs3 /dev/sda1 rw"
-            ),
-            1
-        );
+        assert_eq!(inspect_with_volumes(None).mounted_ntfs, None);
+        assert_eq!(inspect_with_volumes(Some(&[])).mounted_ntfs, Some(0));
         assert_eq!(
             fstab_ntfs("# /dev/sda1 /media/a ntfs3 defaults\nUUID=x /media/b ntfs-3g defaults 0 0"),
             1

@@ -28,6 +28,7 @@ pub struct Volume {
     fstype: Option<String>,
     uuid: Option<String>,
     mountpoint: Option<String>,
+    pub fsavail: Option<u64>,
     label: Option<String>,
     partuuid: Option<String>,
 }
@@ -56,6 +57,82 @@ impl Volume {
     pub fn partuuid(&self) -> Option<&str> {
         self.partuuid.as_deref()
     }
+    pub fn display_name(&self) -> String {
+        let label = self.label.as_deref().unwrap_or_default().trim();
+        if label.is_empty() || label.chars().any(char::is_control) {
+            return self.name.clone();
+        }
+        format!("{label} ({})", self.name)
+    }
+
+    fn matches_source(&self, source: &str) -> bool {
+        let id = source.trim_matches('"');
+        let by_uuid = id
+            .strip_prefix("UUID=")
+            .or_else(|| id.strip_prefix("/dev/disk/by-uuid/"))
+            .is_some_and(|x| x.trim_matches('"').eq_ignore_ascii_case(self.uuid()));
+        let by_label = self.label.as_ref().is_some_and(|label| {
+            [
+                format!("LABEL={}", fstab_escape(label)),
+                format!("/dev/disk/by-label/{}", fstab_escape(label)),
+            ]
+            .contains(&id.to_owned())
+        });
+        let by_part = self.partuuid.as_ref().is_some_and(|part| {
+            [
+                format!("PARTUUID={part}"),
+                format!("/dev/disk/by-partuuid/{part}"),
+            ]
+            .iter()
+            .any(|alias| alias.eq_ignore_ascii_case(id))
+        });
+        id == format!("/dev/{}", self.name) || by_uuid || by_label || by_part
+    }
+
+    pub fn configured(&self, fstab: &str) -> bool {
+        fstab.lines().any(|line| {
+            let mut fields = line
+                .split('#')
+                .next()
+                .unwrap_or_default()
+                .split_ascii_whitespace();
+            fields
+                .next()
+                .is_some_and(|source| self.matches_source(source))
+                && fields.count() >= 3
+        })
+    }
+
+    // A fuseblk mount alone does not identify NTFS. Match the device already
+    // identified by lsblk and the exact mount point, including escaped spaces.
+    pub fn mount_mode(&self, mountinfo: &str) -> Option<&'static str> {
+        let point = fstab_escape(self.mountpoint.as_deref()?);
+        let device = format!("/dev/{}", self.name);
+        let mut matches = mountinfo.lines().filter_map(|line| {
+            let (left, right) = line.split_once(" - ")?;
+            let mut fields = left.split_ascii_whitespace();
+            if fields.nth(4)? != point {
+                return None;
+            }
+            let options = fields.next()?;
+            let mut fs = right.split_ascii_whitespace();
+            if fs.nth(1)? != device {
+                return None;
+            }
+            let super_options = fs.next()?;
+            let has = |field: &str, mode: &str| field.split(',').any(|o| o == mode);
+            if has(options, "ro") || has(super_options, "ro") {
+                Some("ro")
+            } else if has(options, "rw") && has(super_options, "rw") {
+                Some("rw")
+            } else {
+                None
+            }
+        });
+        let mode = matches.next()?;
+        matches.next().is_none().then_some(mode)
+    }
+
     pub fn mounted(&self) -> bool {
         self.mountpoint.as_ref().is_some_and(|m| !m.is_empty())
     }
@@ -107,8 +184,9 @@ pub fn discover() -> io::Result<Vec<Volume>> {
         .args([
             "--json",
             "--list",
+            "--bytes",
             "--output",
-            "NAME,TYPE,FSTYPE,UUID,MOUNTPOINT,LABEL,PARTUUID",
+            "NAME,TYPE,FSTYPE,UUID,MOUNTPOINT,LABEL,PARTUUID,FSAVAIL",
         ])
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
@@ -222,7 +300,6 @@ fn proposed(
     }
     let text = std::str::from_utf8(current).map_err(io::Error::other)?;
     let point = mount_point(tag);
-    let device = format!("/dev/{}", v.name);
     for record in text.lines() {
         let line = record.trim_start();
         if line.is_empty() || line.starts_with('#') {
@@ -235,27 +312,7 @@ fn proposed(
             ));
         }
         let source = fields[0];
-        let id = source.trim_matches('"');
-        let by_uuid = id
-            .strip_prefix("UUID=")
-            .or_else(|| id.strip_prefix("/dev/disk/by-uuid/"))
-            .is_some_and(|x| x.trim_matches('"').eq_ignore_ascii_case(tag));
-        let by_label = v.label.as_ref().is_some_and(|label| {
-            [
-                format!("LABEL={}", fstab_escape(label)),
-                format!("/dev/disk/by-label/{}", fstab_escape(label)),
-            ]
-            .contains(&id.to_owned())
-        });
-        let by_part = v.partuuid.as_ref().is_some_and(|part| {
-            [
-                format!("PARTUUID={part}"),
-                format!("/dev/disk/by-partuuid/{part}"),
-            ]
-            .iter()
-            .any(|alias| alias.eq_ignore_ascii_case(id))
-        });
-        if fields[1] == point || id == device || by_uuid || by_label || by_part {
+        if fields[1] == point || v.matches_source(source) {
             return Err(io::Error::other(
                 "fstab already contains the selected volume or mount point.",
             ));
@@ -414,6 +471,23 @@ mod tests {
     fn fixture() -> Vec<Volume> {
         serde_json::from_str::<Devices>(r#"{"blockdevices":[{"name":"mmcblk0p1","type":"part","fstype":"ntfs","uuid":"A001000000000C02","label":"Game Card","partuuid":"7654-1234","mountpoint":null}]}"#)
             .unwrap().blockdevices
+    }
+
+    #[test]
+    fn mounted_fuseblk_requires_the_matching_volume_and_mountpoint() {
+        let v: Volume = serde_json::from_str(r#"{"name":"sda1","type":"part","fstype":"ntfs","uuid":"0123456789ABCDEF","label":"Game Disk","mountpoint":"/media/Game Disk","fsavail":1300}"#).unwrap();
+        let row = r"37 0 8:1 / /media/Game\040Disk rw,nosuid - fuseblk /dev/sda1 rw";
+        assert_eq!(v.mount_mode(row), Some("rw"));
+        assert_eq!(
+            v.mount_mode(&row.replace("rw,nosuid", "ro,nosuid")),
+            Some("ro")
+        );
+        assert_eq!(v.mount_mode(&row.replace("sda1 rw", "sda1 ro")), Some("ro"));
+        assert_eq!(v.mount_mode(&row.replace("sda1 ", "sda10 ")), None);
+        assert_eq!(v.mount_mode(&row.replace("Game", "Other")), None);
+        assert!(v.configured("UUID=0123456789abcdef /media/a ntfs-3g defaults 0 0"));
+        assert!(v.configured(r"LABEL=Game\040Disk /media/a ntfs3 defaults 0 0"));
+        assert!(!v.configured("# /dev/sda1 /disk ntfs rw\n/dev/sda10 /media/a ntfs rw"));
     }
 
     #[test]

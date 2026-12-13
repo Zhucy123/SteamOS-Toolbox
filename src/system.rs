@@ -56,6 +56,37 @@ pub struct System {
     pub root_readonly: Option<bool>,
 }
 
+impl System {
+    /// Firmware placeholders are common on custom PCs. They are useful in
+    /// diagnostics but shouldn't be presented as the name of the computer.
+    pub fn display_name(&self) -> &str {
+        if self.family == DeviceFamily::SteamDeck {
+            return "Steam Deck";
+        }
+        [
+            self.device.as_deref(),
+            self.vendor.as_deref(),
+            self.os.as_deref(),
+            self.os_id.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| {
+            !matches!(
+                s.to_ascii_lowercase().as_str(),
+                "" | "unknown"
+                    | "none"
+                    | "default string"
+                    | "system product name"
+                    | "system manufacturer"
+                    | "to be filled by o.e.m."
+            )
+        })
+        .unwrap_or("Linux")
+    }
+}
+
 fn read_trimmed(path: &str) -> Option<String> {
     let data = fs::read_to_string(path).ok()?;
     let data = data.trim();
@@ -183,6 +214,32 @@ PRETTY_NAME="SteamOS""#;
         let fork = property("ID=bazzite\nID_LIKE=steamos", "ID");
         assert_eq!(classify_os(fork.as_deref()), HostOs::OtherLinux);
         assert_eq!(classify_os(None), HostOs::Unknown);
+    }
+
+    #[test]
+    fn desktop_labels_use_available_hardware_then_os() {
+        let mut pc = System {
+            os: Some("SteamOS".into()),
+            os_id: Some("steamos".into()),
+            version: None,
+            host_os: HostOs::SteamOs,
+            build_architecture: BuildArchitecture::X86_64,
+            vendor: Some("LENOVO".into()),
+            device: Some("Legion Go S".into()),
+            family: DeviceFamily::Other,
+            kernel: None,
+            memory: None,
+            root_readonly: None,
+        };
+        assert_eq!(pc.display_name(), "Legion Go S");
+        pc.device = Some("System Product Name".into());
+        assert_eq!(pc.display_name(), "LENOVO");
+        pc.vendor = Some("To Be Filled By O.E.M.".into());
+        assert_eq!(pc.display_name(), "SteamOS");
+        pc.device = None;
+        pc.vendor = None;
+        pc.family = DeviceFamily::Unknown;
+        assert_eq!(pc.display_name(), "SteamOS");
     }
 
     #[test]

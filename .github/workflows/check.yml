@@ -127,15 +127,19 @@ jobs:
           [[ "$(target/release/steamos-toolbox-admin --version)" == *" $version" ]]
           pkg="steamos-toolbox-$version-linux-x86_64"
           echo "name=$pkg" >> "$GITHUB_OUTPUT"
-          mkdir -p "dist/$pkg"
-          install -m 755 target/release/steamos-toolbox "dist/$pkg/"
-          install -m 755 target/release/steamos-toolbox-admin "dist/$pkg/"
-          ln -s steamos-toolbox "dist/$pkg/steamdeck-toolbox"
-          ln -s steamos-toolbox "dist/$pkg/clover-settings"
-          "dist/$pkg/steamdeck-toolbox" --version
-          cp README.md ROADMAP.md FEATURES.md PARITY.md COMPATIBILITY.md TEST-PLAN.md LICENSE "dist/$pkg/"
-          cp -r licenses "dist/$pkg/"
-          tar --format=ustar -C dist -czf "dist/$pkg.tar.gz" "$pkg"
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          stage="$work/$pkg"
+          mkdir -p dist "$stage"
+          install -m 755 target/release/steamos-toolbox "$stage/"
+          install -m 755 target/release/steamos-toolbox-admin "$stage/"
+          ln -s steamos-toolbox "$stage/steamdeck-toolbox"
+          ln -s steamos-toolbox "$stage/clover-settings"
+          "$stage/steamdeck-toolbox" --version
+          cp ROADMAP.md FEATURES.md PARITY.md COMPATIBILITY.md TEST-PLAN.md LICENSE "$stage/"
+          bash ci/package-readme.sh >"$stage/README.md"
+          cp -r licenses "$stage/"
+          tar --format=ustar -C "$work" -czf "dist/$pkg.tar.gz" "$pkg"
           (cd dist && sha256sum "$pkg.tar.gz" > "$pkg.tar.gz.sha256")
       - name: Verify the actual release archive against an ephemeral Ed25519 signature
         run: bash ci/release-verify-smoke.sh target/release/steamos-toolbox dist/${{ steps.package.outputs.name }}.tar.gz

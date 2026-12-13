@@ -107,7 +107,7 @@ impl Request {
                 ));
             }
             let (available, total) = api.memory()?;
-            if total == 0 || available < MIN_MEM_KIB.max(total / 10) {
+            if !enough_memory(available, total) {
                 return Err(io::Error::other(
                     "Not enough available memory to pause ZRAM safely.",
                 ));
@@ -130,7 +130,7 @@ impl Request {
                 return Err(io::Error::other("ZRAM state changed before pause."));
             }
             let (available, total) = api.memory()?;
-            if total == 0 || available < MIN_MEM_KIB.max(total / 10) {
+            if !enough_memory(available, total) {
                 return Err(io::Error::other("Memory pressure changed before pause."));
             }
             api.transition(false, &fingerprint)?;
@@ -214,15 +214,57 @@ trait Control {
     fn transition(&self, start: bool, fingerprint: &str) -> io::Result<()>;
 }
 
-pub fn report_devices() -> io::Result<Vec<(String, Option<u64>)>> {
-    let swaps = fs::read_to_string("/proc/swaps")?;
-    let base = Path::new("/sys/devices/virtual/block");
+#[derive(Debug)]
+pub struct SwapDevice {
+    pub name: String,
+    pub used_kib: Option<u64>,
+    paused: bool,
+}
+
+impl SwapDevice {
+    /// Only a hint for the preview. The service and its fingerprint are
+    /// checked again by Request::apply at execution time.
+    pub fn preview(&self, memory: Option<&MemoryReport>) -> Option<&'static str> {
+        match self.used_kib {
+            Some(0) if memory.is_some_and(|m| enough_memory(m.available_kib, m.total_kib)) => {
+                Some("zram-pause")
+            }
+            None if self.paused => Some("zram-resume"),
+            _ => None,
+        }
+    }
+}
+
+pub fn report_devices() -> io::Result<Vec<SwapDevice>> {
+    let uid = unsafe { libc::geteuid() };
+    let runtime = PathBuf::from(format!("/run/user/{uid}"));
+    let session = runtime.join("steamos-toolbox-zram");
+    let trusted = private_dir(&runtime, uid).is_ok() && private_dir(&session, uid).is_ok();
+    scan_devices(
+        &fs::read_to_string("/proc/swaps")?,
+        Path::new("/sys/devices/virtual/block"),
+        trusted.then_some(session.as_path()),
+    )
+}
+
+fn scan_devices(swaps: &str, base: &Path, session: Option<&Path>) -> io::Result<Vec<SwapDevice>> {
     let mut devices = Vec::new();
     for n in 0..32 {
         let name = format!("zram{n}");
-        if base.join(&name).join("comp_algorithm").is_file() {
-            let used = used_swap(&swaps, &format!("/dev/{name}"))?;
-            devices.push((name, used));
+        let used_kib = used_swap(swaps, &format!("/dev/{name}"))?;
+        // A paused swap may disappear from both /proc/swaps and sysfs.
+        let paused = used_kib.is_none()
+            && session.is_some_and(|dir| {
+                matches!(read_record(&dir.join(format!("{name}.json"))),Ok(Some(record))
+                if record.unit == format!("dev-{name}.swap") && record.fingerprint.len()==64
+                    && record.fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            });
+        if paused || base.join(&name).join("comp_algorithm").is_file() {
+            devices.push(SwapDevice {
+                name,
+                used_kib,
+                paused,
+            });
         }
     }
     Ok(devices)
@@ -247,18 +289,57 @@ fn used_swap(text: &str, expected: &str) -> io::Result<Option<u64>> {
     Ok(found)
 }
 
-fn meminfo(text: &str) -> io::Result<(u64, u64)> {
-    let field = |key: &str| {
-        let Some(raw) = text.lines().find_map(|s| s.strip_prefix(key)) else {
-            return Err(io::Error::other("Missing available-memory measurement."));
-        };
-        let words = raw.split_ascii_whitespace().collect::<Vec<_>>();
-        match words.as_slice() {
-            [size, "kB"] => size.parse::<u64>().map_err(io::Error::other),
-            _ => Err(io::Error::other("Unexpected memory measurement.")),
-        }
+fn measurement(text: &str, key: &str) -> io::Result<u64> {
+    let mut fields = text.lines().filter_map(|s| s.strip_prefix(key));
+    let Some(raw) = fields.next() else {
+        return Err(io::Error::other("Missing memory measurement."));
     };
-    Ok((field("MemAvailable:")?, field("MemTotal:")?))
+    let words = raw.split_ascii_whitespace().collect::<Vec<_>>();
+    match words.as_slice() {
+        [size, "kB"] if fields.next().is_none() => size.parse::<u64>().map_err(io::Error::other),
+        _ => Err(io::Error::other("Unexpected memory measurement.")),
+    }
+}
+
+fn meminfo(text: &str) -> io::Result<(u64, u64)> {
+    let available = measurement(text, "MemAvailable:")?;
+    let total = measurement(text, "MemTotal:")?;
+    if total == 0 || available > total {
+        return Err(io::Error::other("Inconsistent memory measurements."));
+    }
+    Ok((available, total))
+}
+
+fn enough_memory(available: u64, total: u64) -> bool {
+    total > 0 && available <= total && available >= MIN_MEM_KIB.max(total / 10)
+}
+
+#[derive(Debug)]
+pub struct MemoryReport {
+    pub available_kib: u64,
+    pub total_kib: u64,
+    pub swap_used_kib: u64,
+    pub swap_total_kib: u64,
+}
+
+impl MemoryReport {
+    pub fn read() -> io::Result<Self> {
+        Self::parse(&fs::read_to_string("/proc/meminfo")?)
+    }
+
+    fn parse(text: &str) -> io::Result<Self> {
+        let (available_kib, total_kib) = meminfo(text)?;
+        let swap_total_kib = measurement(text, "SwapTotal:")?;
+        let swap_used_kib = swap_total_kib
+            .checked_sub(measurement(text, "SwapFree:")?)
+            .ok_or_else(|| io::Error::other("Inconsistent swap measurements."))?;
+        Ok(Self {
+            available_kib,
+            total_kib,
+            swap_used_kib,
+            swap_total_kib,
+        })
+    }
 }
 
 struct Systemd {
@@ -426,8 +507,7 @@ impl Control for Systemd {
             .map_err(io::Error::other)?;
         if !start {
             let (available, total) = self.memory()?;
-            if total == 0 || available < MIN_MEM_KIB.max(total / 10) || self.swap_use()? != Some(0)
-            {
+            if !enough_memory(available, total) || self.swap_use()? != Some(0) {
                 return Err(io::Error::other(
                     "ZRAM is now in use or memory pressure changed. Pause refused.",
                 ));
@@ -507,6 +587,64 @@ mod tests {
             self.active.set(start);
             Ok(())
         }
+    }
+
+    #[test]
+    fn reports_available_memory_and_used_swap_without_guessing() {
+        let text = "MemTotal: 8388608 kB\nMemFree: 8 kB\nMemAvailable: 1024000 kB\nSwapTotal: 8192 kB\nSwapFree: 4096 kB\n";
+        let m = MemoryReport::parse(text).unwrap();
+        assert_eq!((m.available_kib, m.total_kib), (1024000, 8388608));
+        assert_eq!((m.swap_used_kib, m.swap_total_kib), (4096, 8192));
+        assert_eq!(
+            MemoryReport::parse(&text.replace("8192", "0").replace("4096", "0"))
+                .unwrap()
+                .swap_used_kib,
+            0
+        );
+        for invalid in [
+            text.replace("8192", "10"),
+            text.replace("8388608", "0"),
+            text.replace("1024000", "9000000"),
+            text.replace("MemAvailable:", "Unavailable:"),
+            text.replace("4096 kB", "4096 MB"),
+            format!("{text}SwapFree: 12 kB\n"),
+        ] {
+            assert!(MemoryReport::parse(&invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn preview_respects_pressure_usage_and_session_receipts_even_when_device_disappears() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().join("block");
+        let session = temp.path().join("session");
+        fs::create_dir(&session).unwrap();
+        for n in 0..3 {
+            let path = base.join(format!("zram{n}"));
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("comp_algorithm"), "").unwrap();
+        }
+        let swaps = "Filename Type Size Used Priority\n/dev/zram0 partition 8192 0 100\n/dev/zram1 partition 8192 4 100\n";
+        let mut m=MemoryReport::parse("MemTotal: 8388608 kB\nMemAvailable: 1024000 kB\nSwapTotal: 16384 kB\nSwapFree: 16380 kB\n").unwrap();
+        for n in [1, 3, 4] {
+            let record = PauseRecord {
+                unit: format!("dev-zram{}.swap", if n == 4 { 5 } else { n }),
+                fingerprint: "0".repeat(64),
+            };
+            write_record(&session.join(format!("zram{n}.json")), &record).unwrap();
+        }
+        let devices = scan_devices(swaps, &base, Some(&session)).unwrap();
+        assert_eq!(devices.len(), 4);
+        assert_eq!(devices[0].preview(Some(&m)), Some("zram-pause"));
+        assert_eq!(devices[0].preview(None), None);
+        m.available_kib = MIN_MEM_KIB;
+        assert_eq!(devices[0].preview(Some(&m)), None);
+        assert_eq!(devices[1].preview(Some(&m)), None);
+        assert_eq!(devices[2].preview(Some(&m)), None);
+        assert_eq!(devices[3].name, "zram3");
+        assert_eq!(devices[3].preview(None), Some("zram-resume"));
+        assert_eq!(scan_devices(swaps, &base, None).unwrap().len(), 3);
+        assert!(scan_devices("unreadable", &base, Some(&session)).is_err());
     }
 
     #[test]

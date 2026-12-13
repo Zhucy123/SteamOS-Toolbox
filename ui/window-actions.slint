@@ -1,0 +1,70 @@
+// Window controls remain reachable above previews and running tasks.
+export component WindowActions inherits Rectangle {
+    in property <bool> english;
+    in property <bool> compact;
+    in property <bool> maximized;
+    in property <bool> can-close;
+    in property <color> ink;
+    in property <color> accent;
+    callback minimize();
+    callback maximize();
+    callback close-window();
+    private property <length> step: root.compact ? 38px : 43px;
+    width: 10px + 3 * root.step;
+    height: root.compact ? 32px : 36px;
+    Rectangle {
+        x: 0px;
+        width: 1px;
+        height: 20px;
+        background: root.ink.with-alpha(0.25);
+    }
+    for i in [0, 1, 2] : Rectangle {
+        x: 10px + i * root.step;
+        width: root.step - 2px;
+        height: root.height;
+        border-radius: 7px;
+        property <bool> available: i != 2 || root.can-close;
+        property <color> hover: i == 2 ? #ce344b : root.accent.with-alpha(0.16);
+        background: hit.pressed ? self.hover.darker(15%) : hit.has-hover && self.available ? self.hover : transparent;
+        animate background { duration: 90ms; }
+        border-width: focus.has-focus ? 2px : 0px;
+        border-color: root.accent;
+        accessible-role: button;
+        accessible-label: i == 0 ? (root.english ? "Minimize" : "最小化")
+            : i == 2 ? (root.english ? "Close" : "关闭")
+            : root.maximized ? (root.english ? "Restore window" : "还原窗口")
+            : (root.english ? "Maximize" : "最大化");
+        accessible-enabled: self.available;
+        accessible-action-default => { self.activate(); }
+        function activate() {
+            if !self.available { return; }
+            if i == 0 { root.minimize(); }
+            else if i == 1 { root.maximize(); }
+            else { root.close-window(); }
+        }
+        Image {
+            width: 18px;
+            height: 18px;
+            source: i == 0 ? @image-url("icons/minimize.svg")
+                : i == 2 ? @image-url("icons/close.svg")
+                : root.maximized ? @image-url("icons/unmaximize.svg") : @image-url("icons/maximize.svg");
+            colorize: !parent.available ? root.ink.with-alpha(0.32)
+                : hit.has-hover ? (i == 2 ? white : root.accent) : root.ink;
+        }
+        forward-focus: focus;
+        focus := FocusScope {
+            enabled: parent.available;
+            key-pressed(event) => {
+                if event.text == Key.Return || event.text == " " {
+                    if !event.repeat { parent.activate(); }
+                    return accept;
+                }
+                return reject;
+            }
+        }
+        hit := TouchArea {
+            enabled: parent.available;
+            clicked => { parent.activate(); }
+        }
+    }
+}

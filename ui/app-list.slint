@@ -1,0 +1,299 @@
+import { TranslatedChoice } from "./translated-choice.slint";
+import { Button, LineEdit, ListView } from "std-widgets.slint";
+
+export struct CatalogRow {
+    category: int, version: string, id: string, name-zh: string, name-en: string,
+    user: bool, system: bool,
+}
+
+export component AppList inherits VerticalLayout {
+    in property <bool> english;
+    in property <bool> narrow;
+    in property <bool> touch;
+    in property <bool> ready;
+    in property <bool> reading;
+    in property <bool> installed;
+    in property <bool> user-known;
+    in property <bool> system-known;
+    in property <color> title;
+    in property <color> muted;
+    in property <color> accent;
+    in property <[CatalogRow]> items;
+    in property <[CatalogRow]> online-items;
+    in property <string> online-query;
+    in property <bool> online-system;
+    in property <int> online-state;
+    in-out property <int> install-location;
+    private property <bool> system: root.install-location == 1;
+    callback search(bool, string);
+    callback preview(string, bool, string);
+    callback dismiss();
+    pure callback filter([CatalogRow], string, int, int) -> [CatalogRow];
+    pure callback contains(string, string) -> bool;
+    pure callback count(string) -> int;
+    callback toggle(string, string, bool) -> string;
+
+    private property <int> location;
+    private property <int> category;
+    private property <string> query;
+    private property <bool> batch;
+    private property <string> selection;
+    private property <bool> batch-system;
+    private property <string> expanded;
+    private property <bool> updates;
+    private property <bool> online;
+    private property <int> selected: root.count(root.selection);
+    private property <bool> known: root.user-known && root.system-known;
+    private property <bool> enabled: root.ready && !root.reading;
+    private property <bool> web: !root.installed && root.online && root.query == root.online-query && root.system == root.online-system && root.online-state > 0;
+    private property <[CatalogRow]> results: root.web ? root.online-items : root.filter(root.items, root.query, root.installed ? root.location : 0, root.category);
+    private property <[string]> categories-en: ["All", "Chat", "Web", "Media", "Office", "Games", "Tools", "Other"];
+    private property <[string]> categories-zh: ["全部分类", "通讯", "浏览器", "影音创作", "办公", "游戏", "工具", "其他"];
+
+    private property <[string]> categories: root.english ? root.categories-en : root.categories-zh;
+
+    function reset() {
+        root.selection = "";
+        root.batch = false;
+        root.updates = false;
+        root.online = false;
+        root.expanded = "";
+    }
+    changed installed => { root.reset(); root.query = ""; root.category = 0; root.location = 0; }
+    changed reading => { if root.reading { root.reset(); } }
+    changed query => { root.online = false; root.expanded = ""; }
+    changed system => { root.reset(); }
+    spacing: 6px;
+    HorizontalLayout {
+        height: root.touch ? 44px : 34px;
+        spacing: 6px;
+        TranslatedChoice {
+            width: root.narrow ? 97px : 130px;
+            english: root.english;
+            en: root.categories-en;
+            zh: root.categories-zh;
+            enabled: root.ready && !root.web;
+            index <=> root.category;
+        }
+        LineEdit {
+            text <=> root.query;
+            enabled: root.ready;
+            horizontal-stretch: 1;
+            min-width: 80px;
+            placeholder-text: root.narrow ? (root.english ? "Search" : "搜索") : (root.english ? "Search by name or ID" : "搜索应用名称或 ID");
+        }
+        if !root.installed && !root.narrow : TranslatedChoice {
+            width: 178px;
+            english: root.english;
+            en: ["Install for me", "Install for everyone"];
+            zh: ["安装到当前用户", "安装到系统范围"];
+            index <=> root.install-location;
+            enabled: root.enabled && !root.batch;
+        }
+        if !root.installed && root.narrow : TranslatedChoice {
+            width: 124px;
+            english: root.english;
+            en: ["For me", "System"];
+            zh: ["当前用户", "系统范围"];
+            index <=> root.install-location;
+            enabled: root.enabled && !root.batch;
+        }
+        if root.installed : TranslatedChoice {
+            width: root.narrow ? 106px : 140px;
+            english: root.english;
+            en: ["All locations", "User", "System"];
+            zh: ["全部范围", "当前用户", "系统范围"];
+            index <=> root.location;
+            enabled: root.enabled && !root.batch;
+        }
+        if root.installed && !root.batch : Button {
+            text: root.updates ? (root.english ? "Back" : "返回") : (root.english ? "Update" : "更新");
+            enabled: root.enabled;
+            clicked => { root.updates = !root.updates; root.dismiss(); }
+        }
+        if !root.web && !root.updates : Button {
+            text: root.batch ? (root.english ? "Cancel" : "取消选择") : root.narrow ? (root.english ? "Select" : "多选") : (root.english ? "Select apps" : "批量选择");
+            enabled: root.enabled && (root.installed || root.known);
+            clicked => { root.batch = !root.batch; root.selection = ""; root.expanded = ""; root.dismiss(); }
+        }
+    }
+    if root.updates : HorizontalLayout {
+        spacing: 8px;
+        height: root.touch ? 42px : 34px;
+        Button {
+            text: root.english ? "Update all user apps" : "更新全部用户应用";
+            enabled: root.enabled && root.user-known;
+            clicked => { root.preview("update", false, ""); }
+        }
+        Button {
+            text: root.english ? "Update all system apps" : "更新全部系统应用";
+            enabled: root.enabled && root.system-known;
+            clicked => { root.preview("update", true, ""); }
+        }
+    }
+    if !root.installed && !root.batch && root.query != "" : HorizontalLayout {
+        height: root.touch ? 40px : 32px;
+        spacing: 8px;
+        Text {
+            text: !root.web ? (root.english ? "Built-in catalog" : "内置软件库")
+                : root.online-state == 1 ? (root.english ? "Searching Flathub…" : "正在搜索 Flathub……")
+                : root.online-state == 4 ? (root.english ? "Check the source and search term." : "搜索失败，请检查软件源和关键词。")
+                : root.online-state == 3 ? (root.english ? "No stable matches" : "未找到稳定版")
+                : (root.english ? "Flathub results" : "Flathub 搜索结果");
+            color: root.muted;
+            overflow: elide;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Button {
+            enabled: root.enabled;
+            text: root.web ? (root.english ? "Back to catalog" : "返回软件库") : (root.english ? "Search Flathub" : "联网搜索 Flathub");
+            clicked => {
+                if root.web { root.online = false; }
+                else { root.search(root.system, root.query); root.online = true; }
+            }
+        }
+    }
+    if root.reading || !root.known || (!root.web && root.results.length == 0) : Text {
+        text: root.reading ? (root.english ? "Reading…" : "正在读取……")
+            : !root.user-known && !root.system-known ? (root.english ? "Flatpak inventory unavailable. Refresh to retry." : "无法读取 Flatpak 清单，请刷新。")
+            : !root.system-known ? (root.english ? "System inventory unavailable. Refresh to retry." : "无法读取系统范围清单，请刷新。")
+            : !root.user-known ? (root.english ? "User inventory unavailable. Refresh to retry." : "无法读取用户范围清单，请刷新。")
+            : root.query != "" || root.category != 0 ? (root.english ? "No matches" : "没有匹配的应用") : (root.english ? "No apps installed in this scope." : "当前范围没有已安装应用。");
+        color: root.muted;
+        wrap: word-wrap;
+    }
+    list := ListView {
+        vertical-stretch: 1;
+        property <string> key: root.query + ":" + root.category + ":" + root.location + (root.installed ? "i" : root.web ? "w" : "c");
+        changed key => { self.viewport-y = 0px; }
+        mouse-drag-pan-enabled: true;
+        for item in root.results : Rectangle {
+            height: card.height + 5px;
+            width: parent.width - 16px;
+            card := Rectangle {
+                width: parent.width;
+                property <bool> present: item.user || item.system;
+                property <string> key: item.id + (item.system ? ":s" : ":u");
+                property <bool> details: root.expanded == self.key && !root.batch;
+                property <bool> same-scope: !root.installed || root.selected == 0 || item.system == root.batch-system;
+                property <bool> chosen: root.batch && self.same-scope && root.contains(root.selection, item.id);
+                property <bool> allowed: self.same-scope && (root.installed || (!self.present && root.known)) && (root.selected < 40 || self.chosen);
+                height: (root.touch ? 66px : 56px) + (self.details ? 44px : 0px);
+                background: self.chosen ? root.accent.with-alpha(0.16) : root.muted.with-alpha(0.085);
+                border-radius: 8px;
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        if !root.narrow : Image {
+                            width: 28px;
+                            image-fit: contain;
+                            colorize: root.accent;
+                            source: item.category == 1 ? @image-url("icons/chat.svg")
+                                : item.category == 2 ? @image-url("icons/web.svg")
+                                : item.category == 3 ? @image-url("icons/media.svg")
+                                : item.category == 4 ? @image-url("icons/work.svg")
+                                : item.category == 5 ? @image-url("icons/game.svg")
+                                : item.category == 6 ? @image-url("icons/tools.svg") : @image-url("icons/library.svg");
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            Text {
+                                text: root.english ? item.name-en : item.name-zh;
+                                color: root.title;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: (root.web ? "Flathub" : root.categories[item.category])
+                                    + (item.version == "" ? "" : "   ·   " + item.version)
+                                    + (!card.present ? "" : item.user && item.system ? (root.english ? "   ·   User + system" : "   ·   用户和系统") : item.system ? (root.english ? "   ·   System" : "   ·   系统范围") : (root.english ? "   ·   User" : "   ·   当前用户"));
+                                color: root.muted;
+                                overflow: elide;
+                                font-size: 13px;
+                            }
+                        }
+                        if !root.batch : Button {
+                            text: card.details ? (root.english ? "Less" : "收起") : (root.english ? "Details" : "详情");
+                            enabled: root.enabled;
+                            clicked => { root.expanded = card.details ? "" : card.key; }
+                        }
+                        if root.installed && !root.batch : Button {
+                            text: root.english ? "Launch" : "启动";
+                            enabled: root.enabled;
+                            clicked => { root.preview("flatpak-launch", item.system, item.id); }
+                        }
+                        if root.installed && !root.batch : Button {
+                            text: root.english ? "Uninstall" : "卸载";
+                            enabled: root.enabled;
+                            clicked => { root.preview("uninstall", item.system, item.id); }
+                        }
+                        if !root.installed && (card.present || !root.known) : Text {
+                            text: card.present ? (root.english ? "Installed" : "已安装") : (root.english ? "Unknown" : "状态未知");
+                            color: card.present ? root.accent : root.muted;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                            min-width: 58px;
+                        }
+                        if !root.installed && !card.present && root.known && !root.batch : Button {
+                            text: root.english ? "Install" : "安装";
+                            primary: true;
+                            enabled: root.enabled;
+                            clicked => { root.preview(root.web ? "online-install" : "catalog-install", root.system, item.id); }
+                        }
+                        if root.batch && (root.installed || (!card.present && root.known)) : Button {
+                            enabled: root.enabled && card.allowed;
+                            primary: card.chosen;
+                            text: !card.same-scope ? (root.english ? "Other location" : "不同范围") : card.chosen ? (root.english ? "Selected" : "已选择") : (root.english ? "Select" : "选择");
+                            clicked => {
+                                if root.selected == 0 { root.batch-system = item.system; }
+                                root.selection = root.toggle(root.selection, item.id, !card.chosen);
+                            }
+                        }
+                    }
+                    if card.details : HorizontalLayout {
+                        height: 40px;
+                        spacing: 8px;
+                        LineEdit { text: item.id; read-only: true; min-width: 80px; horizontal-stretch: 1; }
+                        if root.installed && item.id == "org.fcitx.Fcitx5" : Button {
+                            text: root.english ? "Add Chinese input" : "补齐中文输入法";
+                            enabled: root.enabled;
+                            clicked => { root.preview("catalog-install", item.system, item.id); }
+                        }
+                        if root.installed : Button {
+                            text: root.english ? "Create shortcut" : "创建桌面快捷方式";
+                            enabled: root.enabled;
+                            clicked => { root.preview("flatpak-shortcut", item.system, item.id); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if root.batch : HorizontalLayout {
+        height: root.touch ? 48px : 36px;
+        spacing: 8px;
+        Text {
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            color: root.accent;
+            overflow: elide;
+            text: (root.english ? "Selected " : "已选 ") + root.selected + " / 40"
+                + (root.installed && root.selected == 0 ? (root.english ? "   ·   One location per batch" : "   ·   每次选择同一范围的应用")
+                : (root.installed ? root.batch-system : root.system) ? (root.english ? "   ·   System" : "   ·   系统范围") : (root.english ? "   ·   User" : "   ·   当前用户"));
+        }
+        Button {
+            text: root.english ? "Clear" : "清空";
+            enabled: root.enabled && root.selected > 0;
+            clicked => { root.selection = ""; }
+        }
+        Button {
+            primary: true;
+            text: root.installed ? (root.english ? "Review uninstall" : "预览卸载") : (root.english ? "Review install" : "预览安装");
+            enabled: root.enabled && root.selected > 0;
+            clicked => { root.preview(root.installed ? "uninstall" : "catalog-install", root.installed ? root.batch-system : root.system, root.selection); }
+        }
+    }
+}

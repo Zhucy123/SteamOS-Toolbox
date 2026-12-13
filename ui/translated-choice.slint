@@ -1,0 +1,24 @@
+import { ComboBox } from "std-widgets.slint";
+
+// ComboBox resets to the first item when its model is replaced. Recreate
+// only the translated widget and keep the choice on its owning page.
+export component TranslatedChoice inherits HorizontalLayout {
+    in property <bool> english;
+    in property <bool> enabled: true;
+    in property <[string]> en;
+    in property <[string]> zh;
+    in-out property <int> index;
+
+    if root.english : ComboBox {
+        width: root.width;
+        model: root.en;
+        current-index <=> root.index;
+        enabled: root.enabled;
+    }
+    if !root.english : ComboBox {
+        width: root.width;
+        model: root.zh;
+        current-index <=> root.index;
+        enabled: root.enabled;
+    }
+}

@@ -1,0 +1,101 @@
+// A single focusable target for navigation tabs and dashboard shortcuts.
+export component ActionTile inherits Rectangle {
+    in property <image> glyph;
+    in property <string> label;
+    in property <string> description;
+    in property <color> accent;
+    in property <color> title;
+    in property <color> muted;
+    in property <bool> enabled: true;
+    in property <bool> tab;
+    in property <bool> side;
+    in property <bool> active;
+    callback activated();
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.activated(); } }
+    forward-focus: focus;
+    horizontal-stretch: 1;
+    min-width: 0px;
+    border-radius: root.tab ? 7px : 12px;
+    background: hit.pressed ? root.accent.with-alpha(0.25)
+        : root.active || hit.has-hover ? root.accent.with-alpha(0.13)
+        : root.tab ? transparent : root.muted.with-alpha(0.07);
+    border-width: focus.has-focus ? 2px : root.tab ? 0px : 1px;
+    border-color: focus.has-focus || hit.has-hover ? root.accent : root.muted.with-alpha(0.17);
+    if root.tab && !root.side && root.active : Rectangle {
+        width: min(36px, root.width * 0.5);
+        height: 3px;
+        border-radius: 1.5px;
+        background: root.accent;
+        y: root.height - self.height;
+    }
+    if root.side : HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 6px;
+        spacing: 10px;
+        Image {
+            width: 21px;
+            source: root.glyph;
+            colorize: root.active ? root.accent : root.muted;
+            image-fit: contain;
+        }
+        Text {
+            text: root.label;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            color: root.active ? root.accent : root.title;
+            font-weight: root.active ? 700 : 500;
+            font-size: 15px;
+            overflow: elide;
+        }
+    }
+    if root.tab && !root.side : Text {
+        text: root.label;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: root.active ? root.accent : root.title;
+        font-weight: root.active ? 700 : 500;
+        overflow: elide;
+    }
+    if !root.tab : VerticalLayout {
+        padding: root.height < 100px ? 7px : 14px;
+        spacing: 6px;
+        alignment: center;
+        if root.height >= 80px : Image {
+            source: root.glyph;
+            colorize: root.accent;
+            width: 28px;
+            height: 28px;
+        }
+        Text {
+            text: root.label;
+            color: root.title;
+            font-weight: 700;
+            font-size: 16px;
+            overflow: elide;
+        }
+        if root.height >= 120px : Text {
+            text: root.description;
+            color: root.muted;
+            overflow: elide;
+            font-size: 14px;
+        }
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                if !event.repeat { root.activated(); }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.activated(); }
+    }
+}

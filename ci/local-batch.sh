@@ -139,7 +139,8 @@ mkdir -m 755 "$stage" "$stage/licenses"
 install -m 755 "$tool" "$bin/steamos-toolbox-admin" "$stage/"
 ln -s steamos-toolbox "$stage/steamdeck-toolbox"
 ln -s steamos-toolbox "$stage/clover-settings"
-install -m 644 README.md ROADMAP.md FEATURES.md PARITY.md COMPATIBILITY.md TEST-PLAN.md LICENSE "$stage/"
+install -m 644 ROADMAP.md FEATURES.md PARITY.md COMPATIBILITY.md TEST-PLAN.md LICENSE "$stage/"
+bash ci/package-readme.sh >"$stage/README.md"
 install -m 644 licenses/LicenseRef-Slint-Royalty-free-2.0.md licenses/OFL-Toolbox-UI-SC.txt "$stage/licenses/"
 # Normalize metadata without claiming independently reproducible Rust builds.
 pack() {
@@ -201,6 +202,12 @@ if [[ -n ${DISPLAY:-} ]] && command -v xwininfo >/dev/null; then
 else
     record x11-windows SKIPPED 'No test display or xwininfo'
     echo 'SKIP X11 windows (use a clean X11 test display and xwininfo)'
+fi
+if [[ ${TOOLBOX_X11_RESOLUTIONS:-0} == 1 ]]; then
+    bash ci/responsive-x11-smoke.sh "$app"
+    record x11-resolutions PASS 'Both entry points, virtual 800p/1080p/1440p/2160p screens, scale and manual resize'
+else
+    record x11-resolutions SKIPPED 'Virtual X11 size checks not requested'
 fi
 if [[ ${TOOLBOX_VIRTUAL_KWIN:-0} == 1 ]]; then
     timeout 45 dbus-run-session -- bash ci/wayland-virtual-smoke.sh "$app"

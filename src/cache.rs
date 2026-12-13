@@ -106,7 +106,12 @@ pub struct Size {
     pub skipped: usize,
 }
 
-fn tree_size(root: &Path) -> Size {
+pub(crate) fn tree_size(root: &Path) -> Size {
+    tree_size_until(root, || false)
+}
+
+/// A stopped scan returns a lower bound, never a falsely complete size.
+pub(crate) fn tree_size_until(root: &Path, stopped: impl Fn() -> bool) -> Size {
     let mut result = Size::default();
     match fs::symlink_metadata(root) {
         Ok(meta) if meta.is_dir() => {}
@@ -117,7 +122,11 @@ fn tree_size(root: &Path) -> Size {
         }
     }
     let mut dirs = vec![root.to_owned()];
-    while let Some(dir) = dirs.pop() {
+    'walk: while let Some(dir) = dirs.pop() {
+        if stopped() {
+            result.skipped += 1;
+            break;
+        }
         // Refuse to follow symlinks, including cache roots and nested entries.
         if !fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir()) {
             result.skipped += 1;
@@ -128,6 +137,10 @@ fn tree_size(root: &Path) -> Size {
             continue;
         };
         for entry in entries {
+            if stopped() {
+                result.skipped += 1;
+                break 'walk;
+            }
             let Ok(entry) = entry else {
                 result.skipped += 1;
                 continue;
@@ -226,13 +239,21 @@ pub struct Lossless {
     pub dll_present: usize,
 }
 
-fn app_state(text: &str) -> Option<(u32, String)> {
+#[derive(Default)]
+struct Manifest {
+    id: Option<String>,
+    flags: Option<String>,
+    directory: Option<String>,
+    name: Option<String>,
+}
+
+fn parse_manifest(text: &str) -> Option<Manifest> {
     let tokens = tokenize(text)?;
     let mut iter = tokens.into_iter();
     if iter.next()? != Token::Word("AppState".into()) || iter.next()? != Token::Open {
         return None;
     }
-    let (mut app, mut flags, mut directory) = (None, None, None);
+    let mut record = Manifest::default();
     loop {
         let key = match iter.next()? {
             Token::Close if iter.next().is_none() => break,
@@ -242,9 +263,10 @@ fn app_state(text: &str) -> Option<(u32, String)> {
         match iter.next()? {
             Token::Word(value) => {
                 let slot = match key.to_ascii_lowercase().as_str() {
-                    "appid" => &mut app,
-                    "stateflags" => &mut flags,
-                    "installdir" => &mut directory,
+                    "appid" => &mut record.id,
+                    "stateflags" => &mut record.flags,
+                    "installdir" => &mut record.directory,
+                    "name" => &mut record.name,
                     _ => continue,
                 };
                 if slot.replace(value).is_some() {
@@ -252,7 +274,7 @@ fn app_state(text: &str) -> Option<(u32, String)> {
                 }
             }
             Token::Open
-                if !["appid", "stateflags", "installdir"]
+                if !["appid", "stateflags", "installdir", "name"]
                     .iter()
                     .any(|k| key.eq_ignore_ascii_case(k)) =>
             {
@@ -268,6 +290,47 @@ fn app_state(text: &str) -> Option<(u32, String)> {
             _ => return None,
         }
     }
+    Some(record)
+}
+
+/// Display only. The operation target always comes from the library and numeric ID.
+pub fn game_title(library: &Path, id: u32) -> Option<String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(library.join(format!("appmanifest_{id}.acf")))
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > 65536 {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(65537).read_to_string(&mut text).ok()?;
+    if text.len() > 65536 {
+        return None;
+    }
+    let record = parse_manifest(&text)?;
+    if record.id? != id.to_string() {
+        return None;
+    }
+    let name = record.name?;
+    let name = name.trim();
+    (!name.is_empty()
+        && name.len() <= 256
+        && !name.chars().any(|c| {
+            c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        }))
+    .then(|| name.to_owned())
+}
+
+fn app_state(text: &str) -> Option<(u32, String)> {
+    let Manifest {
+        id: app,
+        flags,
+        directory,
+        ..
+    } = parse_manifest(text)?;
     if app.as_deref()? != "993090" {
         return None;
     }
@@ -353,6 +416,35 @@ pub fn scan() -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_size_walk_stops_inside_a_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        for i in 0..5 {
+            fs::write(tmp.path().join(i.to_string()), b"123").unwrap();
+        }
+        let polls = std::cell::Cell::new(0);
+        let result = tree_size_until(tmp.path(), || {
+            polls.set(polls.get() + 1);
+            polls.get() > 2
+        });
+        assert_eq!((result.bytes, result.skipped), (3, 1));
+        assert_eq!(tree_size(tmp.path()).bytes, 15);
+    }
+
+    #[test]
+    fn titles_are_display_only_and_must_match_the_library_record() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("appmanifest_7.acf");
+        let data =
+            r#""AppState" { "appid" "7" "name" "七号 Game" "UserConfig" { "name" "Ignored" } }"#;
+        fs::write(&file, data).unwrap();
+        assert_eq!(game_title(temp.path(), 7).as_deref(), Some("七号 Game"));
+        fs::write(&file, data.replace("7", "8")).unwrap();
+        assert_eq!(game_title(temp.path(), 7), None);
+        std::os::unix::fs::symlink(file, temp.path().join("appmanifest_8.acf")).unwrap();
+        assert_eq!(game_title(temp.path(), 8), None);
+    }
 
     #[test]
     fn lossless_inventory_uses_the_exact_steam_record_and_no_symlinks() {

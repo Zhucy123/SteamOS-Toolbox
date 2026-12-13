@@ -1,5 +1,15 @@
+import { WindowActions } from "./window-actions.slint";
+import { PluginSetup } from "./plugin-setup.slint";
+import { TranslatedChoice } from "./translated-choice.slint";
+import { AppList, CatalogRow } from "./app-list.slint";
+export { CatalogRow }
+import { ToolGroups } from "./tool-groups.slint";
+import { ListView } from "std-widgets.slint";
+import { Navigation } from "./navigation.slint";
+import { Dashboard } from "./dashboard.slint";
+import { ProtonSetup } from "./proton-setup.slint";
 import "./fonts/ToolboxUISc-Regular.ttf";
-import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, Palette, ScrollView, TextEdit } from "std-widgets.slint";
+import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, Palette, ProgressIndicator, ScrollView, TextEdit } from "std-widgets.slint";
 
 export struct ThemeColors {
     background: color,
@@ -7,46 +17,95 @@ export struct ThemeColors {
     muted: color,
     accent: color,
     dark-controls: bool,
-    large-type: bool,
 }
 
-export struct CatalogRow {
-    id: string,
-    name-zh: string,
-    name-en: string,
-    installed: bool,
+export struct CommandChoice {
+    op: string,
+    target: string,
+    zh: string,
+    en: string,
+}
+
+export struct TaskRow {
+    stamp: string, zh: string, en: string,
+    status-zh: string, status-en: string, hint-zh: string, hint-en: string,
+    success: bool, requested: bool, page: int, group: int,
+}
+
+export struct ProtonRow {
+    name: string, op: string, zh: string, en: string, park: bool, restore: bool,
+}
+
+export struct LibraryRow {
+    usage-key: string,
+    location: string,
+    usage: string,
+    measurable: bool,
+    name: string,
+    target: string,
+    op: string,
+    zh: string,
+    en: string,
 }
 
 export component Toolbox inherits Window {
     default-font-family: "Toolbox UI SC";
     title: root.clover-only ? "SteamOS Toolbox - Clover Settings" : "SteamOS Toolbox";
-    preferred-width: 930px;
-    preferred-height: 610px;
-    min-width: 630px;
-    min-height: 470px;
+    icon: @image-url("icons/toolbox.svg");
+    no-frame: true;
+    resize-border-width: root.resize-available ? 6px : 0px;
+    callback minimize-window();
+    callback toggle-maximize();
+    callback close-window();
+    in property <bool> maximized;
+    private property <bool> modal: root.confirming || root.operation-running;
+    // Only the title and the blank strip above the controls start a native drag.
+    out property <length> drag-end: root.modal ? window-buttons.x : heading.absolute-position.x + heading.width;
+    out property <length> drag-height: header.y + header.height;
+    out property <length> drag-strip: root.inset;
+    // KWin decides whether to maximize before the first monitor event.
+    // Start at the minimum until display::adapt applies the monitor scale.
+    preferred-width: root.client-min-width;
+    preferred-height: root.client-min-height;
+    out property <length> client-min-width: 560px;
+    out property <length> client-min-height: 320px;
+    min-width: root.client-min-width;
+    min-height: root.client-min-height;
+
+    // All breakpoints are logical window dimensions, independent of panel DPI.
+    out property <bool> sidebar: !root.clover-only && !root.about && root.width >= 960px && root.height >= 520px;
+    property <length> rail: root.sidebar ? (root.width >= 1260px ? 196px : 164px) : 0px;
+    property <bool> narrow: root.width < 760px;
+    property <bool> compact: root.narrow || root.height < 590px;
+    property <length> inset: root.compact ? 12px : root.width >= 1200px ? 28px : 20px;
+    property <length> gap: root.height < 450px ? 5px : root.compact ? 8px : 12px;
+    property <bool> reviewing: root.confirming || root.cancellable;
     background: root.theme-colors.background;
-    default-font-size: root.theme-colors.large-type ? 16px : 13px;
+    default-font-size: 13px;
     changed theme-colors => {
         Palette.color-scheme = root.theme-colors.dark-controls ? ColorScheme.dark : ColorScheme.light;
     }
 
     in property <string> asklink-state: "unavailable";
     public pure function remote-available(index: int) -> bool {
-        return !root.limited-architecture && index >= 0 &&
-            (index < 12 || (index >= 16 && index <= 20) ||
-             (index == 12 && root.asklink-state == "empty") ||
-             (index == 13 && (root.asklink-state == "staged" || root.asklink-state == "parked" || root.asklink-state == "installed")) ||
-             (index == 14 && root.asklink-state == "staged") ||
-             (index == 15 && root.asklink-state == "parked") ||
-             (index == 21 && root.asklink-state == "staged") ||
-             ((index == 22 || index == 23) && root.asklink-state == "installed") ||
-             (index == 24 && (root.asklink-state == "staged" || root.asklink-state == "parked")));
+        if root.limited-architecture || index < 0 || index >= root.remote-choices.length { return false; }
+        if root.remote-choices[index].op == "asklink-stage" { return root.asklink-state == "empty"; }
+        if root.remote-choices[index].op == "asklink-verify" { return root.asklink-state == "staged" || root.asklink-state == "parked" || root.asklink-state == "installed"; }
+        if root.remote-choices[index].op == "asklink-park" || root.remote-choices[index].op == "asklink-install" { return root.asklink-state == "staged"; }
+        if root.remote-choices[index].op == "asklink-restore" { return root.asklink-state == "parked"; }
+        if root.remote-choices[index].op == "asklink-launch" || root.remote-choices[index].op == "asklink-remove" { return root.asklink-state == "installed"; }
+        if root.remote-choices[index].op == "asklink-purge" { return root.asklink-state == "staged" || root.asklink-state == "parked"; }
+        return true;
     }
     in property <bool> decky-service-supported;
-    public pure function decky-service-action(index:int)->int {
-        if !root.decky-service-supported || root.limited-architecture || index < 0 || index > 9 { return -1; }
-        return index < 4 ? 23 + index : index < 6 ? 90 + index : 109 + index;
+    in property <[CommandChoice]> decky-releases;
+    pure callback filter-decky([CommandChoice], string) -> [CommandChoice];
+    public pure function decky-service-action(index:int)->string {
+        if !root.decky-service-supported || root.limited-architecture || index < 0 || index >= root.service-choices.length { return ""; }
+        return root.service-choices[index].op;
     }
+    in property <string> product-version;
+    in property <string> host-description;
     in property <bool> clover-only;
     in property <bool> limited-architecture;
     in property <[string]> clover-mounts;
@@ -56,7 +115,6 @@ export component Toolbox inherits Window {
     out property <bool> clover-live-available: !root.about && root.page == 7 && root.clover-mounts.length > 1;
     in property <bool> calibrate-sticks;
     in property <bool> calibrate-triggers;
-    in-out property <bool> windows-detected;
     in-out property <bool> english: false;
     in property <ThemeColors> theme-colors;
     in property <[string]> themes-zh;
@@ -64,746 +122,1582 @@ export component Toolbox inherits Window {
     in-out property <int> theme-index;
     in-out property <int> language-index: 0;
     callback save-preferences(int, int);
+    in-out property <int> gaming-group: 0;
+    in-out property <int> system-group: 0;
+    out property <bool> disk-tools: !root.limited-architecture && root.page == 4 && (root.system-group == 1 || root.system-group == 3);
+    in property <[CommandChoice]> repair-choices;
+    out property <[CommandChoice]> disk-choices: root.system-group == 3 ? root.repair-choices : root.ntfs-choices;
+    property <bool> grouped: root.page == 5 || (root.page == 4 && !root.limited-architecture);
     property <bool> about: false;
     in-out property <int> page: 0;
+    property <bool> can-navigate: !root.operation-running && !root.confirming;
+    property <bool> ready: !root.busy && root.can-navigate;
+    property <string> library-query;
+    property <int> library-kind;
+    property <LibraryRow> purge-row;
+    property <bool> purge-open;
+    in property <bool> purge-preview;
+    callback preview-purge(LibraryRow, string);
+    in-out property <bool> manage-proton;
+    in property <[ProtonRow]> proton-rows;
+    in property <bool> versions-failed;
+    property <bool> hide-list: root.height < 450px && root.cancellable;
+    in property <[LibraryRow]> library-rows;
+    in-out property <bool> measuring;
+    in-out property <bool> largest-first;
+    in property <string> usage-progress;
+    callback measure([LibraryRow], bool);
+    callback stop-measure();
+    pure callback library-count([LibraryRow]) -> int;
+    pure callback filter-library([LibraryRow], string, int, bool) -> [LibraryRow];
+    changed library-query => { root.stop-measure(); }
+    changed library-kind => { root.stop-measure(); }
+    pure callback filter-apps([CatalogRow], string, int, int) -> [CatalogRow];
+    in property <bool> steam-deck;
+    in property <string> device-label;
+    in property <string> specs;
+    in property <bool> native-available;
+    in property <bool> flatpak-available;
+    property <bool> details: false;
+    property <bool> touch: root.height >= 520px;
+    in-out property <string> steam-client;
+    property <string> selected-family: "ge";
+    property <bool> exact-version;
+    in-out property <string> release-tag;
+    callback fetch-proton();
+    in property <[string]> proton-releases;
+    in property <int> proton-retry-minutes;
+    in-out property <string> proton-fetch-state;
+    out property <int> proton-epoch;
+    out property <string> proton-query: root.page == 13 && root.ready && !root.about
+        && !root.limited-architecture && !root.manage-proton && !root.inventory-pending
+        && (root.steam-client == "native" ? root.native-available : root.steam-client == "flatpak" && root.flatpak-available)
+        ? root.selected-family + "/" + root.steam-client : "";
+    changed proton-query => {
+        root.proton-fetch-state = "";
+        root.proton-epoch += 1;
+    }
+    changed page => {
+        root.details = false;
+        root.stop-measure();
+        root.library-query = "";
+        root.library-kind = 0;
+        root.purge-open = false;
+        root.task-filter = 0;
+        if root.page != 13 { root.manage-proton = false; }
+        if root.page != 12 { root.software-tab = 0; }
+        root.steam-client = "";
+        root.selected-family = "ge";
+        root.exact-version = false;
+        root.release-tag = "";
+    }
+    in property <string> storage;
+    in property <float> usage;
+    in property <[TaskRow]> task-rows;
+    in property <bool> history-failed;
+    property <int> task-filter;
+    pure callback filter-tasks([TaskRow], int) -> [TaskRow];
+    in property <string> task-title-zh;
+    in property <string> task-title-en;
+    in property <bool> stopping;
+    in property <bool> offer-restore;
+    in-out property <bool> task-result;
+    property <int> elapsed;
+    callback task-seconds() -> int;
+    changed operation-running => { root.elapsed = 0; }
+    in property <string> recent-zh;
+    in property <string> recent-en;
     in-out property <bool> busy: false;
     in-out property <string> summary-zh;
     in-out property <string> summary-en;
+    in-out property <bool> blocked;
     in-out property <bool> confirming: false;
     in-out property <bool> cancellable: false;
     in-out property <bool> operation-running: false;
+    in-out property <bool> short-notice;
     in-out property <string> notice-en;
     in-out property <string> notice-zh;
     in property <string> startup-update-en;
     in property <string> startup-update-zh;
-    in property <[CatalogRow]> catalog-user-rows;
-    in property <[CatalogRow]> catalog-system-rows;
-    in property <[CatalogRow]> installed-user-rows;
-    in property <[CatalogRow]> installed-system-rows;
+    in property <[CatalogRow]> catalog-rows;
+    in property <[CatalogRow]> installed-rows;
+    in-out property <int> software-tab;
+    property <int> install-location;
+    property <bool> install-system: root.install-location == 1;
+    function dismiss-notice() {
+        root.task-result = false;
+        root.notice-en = "";
+        root.notice-zh = "";
+    }
+    in property <bool> inventory-pending;
     in property <bool> catalog-user-known;
     in property <bool> catalog-system-known;
     pure callback catalog-contains(string, string) -> bool;
     callback catalog-toggle(string, string, bool) -> string;
-    pure callback catalog-match(string, string, string) -> bool;
+    pure callback catalog-count(string) -> int;
     in-out property <string> online-query;
     in-out property <bool> online-system;
     in-out property <int> online-state;
     in property <[CatalogRow]> online-rows;
     callback online-search(bool, string);
+    pure callback menu-labels([CommandChoice], bool) -> [string];
+    in property <[CommandChoice]> watt-choices;
+    in property <[CommandChoice]> remote-choices;
+    in property <[CommandChoice]> graphics-choices;
+    in property <[CommandChoice]> service-choices;
+    in property <[CommandChoice]> plugins-choices;
+    in property <[CommandChoice]> tab-reports;
+    in property <[CommandChoice]> plugin-active;
+    in property <[CommandChoice]> plugin-saved;
+    pure callback valid-plugin-folder(string) -> bool;
+    in property <[CommandChoice]> ntfs-choices;
+    in property <[CommandChoice]> swap-devices;
+    in property <[CommandChoice]> ntfs-volumes;
+    in property <[CommandChoice]> ntfs-partitions;
+    in property <[CommandChoice]> esp-choices;
+    in property <[CommandChoice]> vendor-choices;
+    in property <bool> resize-available;
+    out property <length> grip-size: root.resize-available ? root.inset + 5px : 0px;
     callback load(int);
-    callback preview(int, bool, string);
+    callback preview(string, bool, string);
     callback confirm();
     callback reject();
     callback cancel-operation();
 
+    if !root.about && !root.clover-only : Navigation {
+        x: root.inset;
+        y: root.sidebar ? root.inset : header.y + header.height + root.gap;
+        width: root.sidebar ? root.rail - root.gap : root.width - 2 * root.inset;
+        height: root.sidebar ? root.height - 2 * root.inset : root.touch ? 44px : 32px;
+        side: root.sidebar;
+        narrow: root.narrow;
+        page: root.page;
+        limited: root.limited-architecture;
+        english: root.english;
+        enabled: root.can-navigate;
+        refreshing: root.busy;
+        title: root.theme-colors.title;
+        accent: root.theme-colors.accent;
+        muted: root.theme-colors.muted;
+        navigate(index) => {
+            root.details = false;
+            if root.page != index { root.load(index); }
+        }
+        refresh => { root.load(root.page); }
+    }
     VerticalLayout {
-        padding: 24px;
-        spacing: 14px;
-        HorizontalLayout {
-            spacing: 12px;
-            VerticalLayout {
+        // Anchor to the available client area so content does not set the window size.
+        x: root.rail;
+        y: 0px;
+        width: root.width - root.rail;
+        height: root.height;
+        padding: root.inset;
+        spacing: root.gap;
+        header := HorizontalLayout {
+            // Sparse pages must not stretch the drag area or push dialogs down.
+            height: window-buttons.height;
+            spacing: root.compact ? 6px : 12px;
+            heading := Rectangle {
                 horizontal-stretch: 1;
-                spacing: 3px;
-                Text { text: "SteamOS Toolbox"; color: root.theme-colors.title; font-size: root.theme-colors.large-type ? 32px : 28px; font-weight: 700; }
+                min-width: 0px;
+                if !root.sidebar : Image {
+                    source: root.icon;
+                    x: 0px;
+                    width: root.narrow ? 26px : 31px;
+                    height: self.width;
+                }
                 Text {
-                    text: root.english ? "Desktop mode • Changes require confirmation" : "桌面模式 · 改动前会确认";
-                    color: root.theme-colors.muted; font-size: root.theme-colors.large-type ? 18px : 14px;
+                    x: root.sidebar ? 0px : root.narrow ? 32px : 41px;
+                    width: parent.width - self.x;
+                    vertical-alignment: center;
+                    text: root.sidebar ? (root.page == 0 ? (root.english ? "Home" : "首页") : root.page == 12 ? (root.english ? "Software" : "软件中心")
+                        : root.page == 9 ? (root.english ? "Game data" : "游戏管理") : root.page == 13 ? "Proton"
+                        : root.page == 10 ? (root.english ? "Restore" : "恢复备份") : root.page == 11 ? (root.english ? "Tasks" : "任务中心")
+                        : root.page == 5 || root.page == 6 ? (root.english ? "Platforms" : "游戏平台") : root.page == 1 ? (root.english ? "Software" : "软件中心")
+                        : root.page == 2 ? (root.english ? "Storage" : "占用详情") : (root.english ? "Tools" : "高级工具"))
+                        : root.clover-only && !root.about ? (root.narrow ? "Clover" : root.english ? "Clover Settings" : "Clover 引导设置")
+                        : root.narrow ? "Toolbox" : "SteamOS Toolbox";
+                    overflow: elide;
+                    color: root.theme-colors.title;
+                    font-size: root.compact ? 20px : 26px;
+                    font-weight: 700;
                 }
             }
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: root.compact ? 6px : 10px;
+                    Button {
+                        enabled: !root.confirming;
+                        text: root.about ? (root.english ? "Back" : "返回") : (root.english ? "About" : "关于");
+                        clicked => { root.about = !root.about; }
+                    }
+                    if root.english : ComboBox {
+                        enabled: !root.confirming;
+                        width: root.narrow ? 86px : 108px;
+                        horizontal-stretch: 0;
+                        accessible-label: "Appearance";
+                        model: root.themes-en;
+                        current-index: root.theme-index;
+                        selected(_) => { root.theme-index = self.current-index; root.save-preferences(root.language-index, root.theme-index); }
+                    }
+                    if !root.english : ComboBox {
+                        enabled: !root.confirming;
+                        width: root.narrow ? 86px : 108px;
+                        horizontal-stretch: 0;
+                        accessible-label: "主题";
+                        model: root.themes-zh;
+                        current-index: root.theme-index;
+                        selected(_) => { root.theme-index = self.current-index; root.save-preferences(root.language-index, root.theme-index); }
+                    }
+                    if root.narrow : ComboBox {
+                        enabled: !root.confirming;
+                        width: 99px;
+                        horizontal-stretch: 0;
+                        accessible-label: root.english ? "Language" : "语言";
+                        model: ["中文", "EN", "自动"];
+                        current-index: root.language-index;
+                        selected(_) => {
+                            root.language-index = self.current-index;
+                            root.save-preferences(root.language-index, root.theme-index);
+                        }
+                    }
+                    if !root.narrow : ComboBox {
+                        enabled: !root.confirming;
+                        width: 166px;
+                        horizontal-stretch: 0;
+                        accessible-label: root.english ? "Language" : "语言";
+                        // Keep the language options stable when the interface is
+                        // translated, so the widget does not reset its selection.
+                        model: ["简体中文", "English", "System / 跟随系统"];
+                        current-index: root.language-index;
+                        selected(_) => {
+                            root.language-index = self.current-index;
+                            root.save-preferences(root.language-index, root.theme-index);
+                        }
+                    }
+                }
+            }
+            Rectangle { width: window-buttons.width; }
+        }
+        if !root.sidebar && !root.about && !root.clover-only : Rectangle {
+            height: root.touch ? 44px : 32px;
+        }
+        if !root.about && root.page == 0 && !root.details : Dashboard {
+            panel-height: root.height - (root.sidebar ? 98px : root.compact ? 118px : 152px) - (root.startup-update-en != "" ? 40px : 0px);
+            vertical-stretch: 1;
+            english: root.english;
+            limited: root.limited-architecture;
+            ready: root.ready;
+            title: root.theme-colors.title;
+            muted: root.theme-colors.muted;
+            accent: root.theme-colors.accent;
+            steam-deck: root.steam-deck;
+            device: root.device-label;
+            specs: root.specs;
+            storage: root.storage;
+            usage: root.usage;
+            recent: root.english ? root.recent-en : root.recent-zh;
+            navigate(index) => { root.load(index); }
+            details => { root.details = true; }
+        }
+        if !root.about && root.page == 0 && root.details : Button {
+            height: root.touch ? 44px : 32px;
+            text: root.english ? "Back to home" : "返回首页";
+            clicked => { root.details = false; }
+        }
+        if !root.about && root.page == 13 && !root.limited-architecture && !root.confirming : HorizontalLayout {
+            spacing: 8px;
+            height: root.touch ? 44px : 34px;
             Button {
-                text: root.about ? (root.english ? "Back" : "返回") : (root.english ? "About" : "关于");
-                clicked => { root.about = !root.about; }
+                text: root.english ? "Install" : "安装版本";
+                primary: !root.manage-proton;
+                enabled: root.ready;
+                clicked => { root.manage-proton = false; }
             }
-            if root.english : ComboBox {
-                width: 195px;
-                horizontal-stretch: 0;
-                accessible-label: "Appearance";
-                model: root.themes-en;
-                current-index: root.theme-index;
-                selected(_) => { root.theme-index = self.current-index; root.save-preferences(root.language-index, root.theme-index); }
+            Button {
+                text: (root.english ? "Local versions" : "本机版本") + (root.busy || root.versions-failed ? "" : " (" + root.proton-rows.length + ")");
+                primary: root.manage-proton;
+                enabled: root.ready;
+                clicked => { root.manage-proton = true; }
             }
-            if !root.english : ComboBox {
-                width: 195px;
-                horizontal-stretch: 0;
-                accessible-label: "主题";
-                model: root.themes-zh;
-                current-index: root.theme-index;
-                selected(_) => { root.theme-index = self.current-index; root.save-preferences(root.language-index, root.theme-index); }
-            }
-            ComboBox {
-                width: 158px;
-                horizontal-stretch: 0;
-                accessible-label: root.english ? "Language" : "语言";
-                // Keep the language options stable when the interface is
-                // translated, so the widget does not reset its selection.
-                model: ["简体中文", "English", "System / 跟随系统"];
-                current-index: root.language-index;
-                selected(_) => {
-                    root.language-index = self.current-index;
-                    root.save-preferences(root.language-index, root.theme-index);
+        }
+        if !root.about && root.page == 13 && !root.limited-architecture && !root.confirming && root.manage-proton : ScrollView {
+            vertical-stretch: 1;
+            viewport-width: self.width;
+            mouse-drag-pan-enabled: true;
+            VerticalLayout {
+                width: parent.viewport-width;
+                padding-right: 16px;
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: root.busy ? "…" : root.versions-failed ? (root.english ? "Some directories could not be read. Refresh to retry." : "部分目录读取失败，请刷新重试。")
+                        : !root.native-available && !root.flatpak-available ? (root.english ? "Start Steam once, then refresh." : "未核实 Steam 数据目录。请先启动一次 Steam，再刷新。")
+                        : root.proton-rows.length == 0 ? (root.english ? "No local GE-Proton, CachyOS SLR or DW Proton found." : "未找到本机的 GE-Proton、CachyOS SLR 或 DW Proton。")
+                        : (root.english ? "Quit Steam first. Parking moves external versions aside for later restore." : "请先退出 Steam。外部版本移出后可在这里恢复。");
+                    color: root.theme-colors.muted;
+                    wrap: word-wrap;
+                }
+                for item in root.proton-rows : Rectangle {
+                    height: 70px;
+                    background: root.theme-colors.muted.with-alpha(0.09);
+                    border-radius: 8px;
+                    HorizontalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            Text { text: item.name; color: root.theme-colors.title; font-weight: 600; overflow: elide; }
+                            Text { text: root.english ? item.en : item.zh; color: root.theme-colors.muted; overflow: elide; }
+                        }
+                        Button {
+                            text: item.op == "" ? (root.english ? "Unavailable" : "不可操作")
+                                : item.park ? (root.english ? "Preview park" : "预览移出")
+                                : item.restore ? (root.english ? "Preview restore" : "预览恢复")
+                                : (root.english ? "Preview removal" : "预览卸载");
+                            enabled: root.ready && !root.inventory-pending && item.op != "";
+                            clicked => { root.preview(item.op, false, item.name); }
+                        }
+                    }
                 }
             }
         }
-        if !root.about && !root.clover-only : HorizontalLayout {
+        if !root.about && root.page == 13 && !root.limited-architecture && !root.confirming && !root.manage-proton : ProtonSetup {
+            client <=> root.steam-client;
+            family <=> root.selected-family;
+            custom <=> root.exact-version;
+            tag <=> root.release-tag;
+            releases: root.proton-releases;
+            retry-minutes: root.proton-retry-minutes;
+            fetch-state <=> root.proton-fetch-state;
+            fetch => {
+                root.proton-epoch += 1;
+                root.fetch-proton();
+            }
+            vertical-stretch: 1;
+            english: root.english;
+            native-available: root.native-available;
+            flatpak-available: root.flatpak-available;
+            enabled: root.ready && !root.inventory-pending;
+            loading: (root.busy || root.inventory-pending) && !root.operation-running;
+            title: root.theme-colors.title;
+            muted: root.theme-colors.muted;
+            accent: root.theme-colors.accent;
+            preview(op, version) => { root.preview(op, false, version); }
+        }
+        if !root.about && root.page == 11 : VerticalLayout {
+            vertical-stretch: 1;
             spacing: 8px;
-            Button {
-                text: root.english ? "System" : "系统信息";
-                enabled: !root.busy && !root.confirming;
-                primary: root.page == 0;
-                clicked => { root.load(0); }
+            property <[TaskRow]> rows: root.filter-tasks(root.task-rows, root.task-filter);
+            HorizontalLayout {
+                height: root.touch ? 44px : 32px;
+                spacing: 6px;
+                for caption[i] in (root.english ? ["All", "Not completed", "Done", "Cancel requested"] : ["全部", "未完成", "已完成", "已请求取消"]) : Button {
+                    text: caption;
+                    enabled: root.ready;
+                    primary: root.task-filter == i;
+                    clicked => { root.task-filter = i; }
+                }
             }
-            Button {
-                text: "Flatpak";
-                enabled: !root.busy && !root.confirming;
-                primary: root.page == 1;
-                clicked => { root.load(1); }
+            if !root.compact : Text {
+                text: root.english ? "Last 50 tasks on this device. Opening a page never repeats an action." : "仅在本机保留最近 50 条任务。打开相关页面不会重复执行操作。";
+                color: root.theme-colors.muted;
+                wrap: word-wrap;
             }
-            Button {
-                text: root.english ? "Steam caches" : "Steam 缓存";
-                enabled: !root.busy && !root.confirming;
-                primary: root.page == 2;
-                clicked => { root.load(2); }
+            tasks := ScrollView {
+                vertical-stretch: 1;
+                viewport-width: self.width;
+                mouse-drag-pan-enabled: true;
+                property <int> selected: root.task-filter;
+                changed selected => { self.viewport-y = 0px; }
+                VerticalLayout {
+                    width: tasks.viewport-width;
+                    padding-right: 15px;
+                    alignment: start;
+                    spacing: 6px;
+                    if root.busy || root.history-failed || rows.length == 0 : Text {
+                        text: root.busy ? (root.english ? "Reading…" : "正在读取……")
+                            : root.history-failed ? (root.english ? "Cannot read local history. Check file permissions and refresh." : "无法读取本机任务记录，请检查文件权限后刷新。")
+                            : root.task-rows.length == 0 ? (root.english ? "No tasks yet." : "暂无任务记录。")
+                            : (root.english ? "No matching tasks." : "没有符合条件的任务。");
+                        color: root.theme-colors.muted;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                        min-height: 60px;
+                    }
+                    for task in rows : Rectangle {
+                        height: max(76px, task-info.preferred-height + 22px);
+                        background: root.theme-colors.muted.with-alpha(0.085);
+                        border-radius: 8px;
+                        HorizontalLayout {
+                            padding: 10px;
+                            spacing: 10px;
+                            Rectangle {
+                                width: 4px;
+                                border-radius: 2px;
+                                background: task.success ? root.theme-colors.muted.with-alpha(0.38) : root.theme-colors.accent;
+                            }
+                            task-info := VerticalLayout {
+                                spacing: 4px;
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: root.english ? task.en : task.zh;
+                                    color: root.theme-colors.title;
+                                    font-weight: 700;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: task.stamp + "   ·   " + (root.english ? task.status-en : task.status-zh);
+                                    color: task.success ? root.theme-colors.muted : root.theme-colors.accent;
+                                    wrap: word-wrap;
+                                }
+                                if !task.success : Text {
+                                    text: root.english ? task.hint-en : task.hint-zh;
+                                    color: root.theme-colors.title;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            if task.page > 0 && (!root.limited-architecture || task.page == 12) : Button {
+                                width: root.narrow ? 110px : 154px;
+                                height: root.touch ? 44px : 34px;
+                                text: task.page == 10 ? (root.english ? "Backups" : "查看备份")
+                                    : task.page == 12 ? (root.english ? "Software" : "软件中心")
+                                    : task.page == 9 ? (root.english ? "Game data" : "游戏管理")
+                                    : task.page == 13 ? "Proton"
+                                    : task.page == 7 ? "Clover"
+                                    : task.page == 5 ? (root.english ? "Platforms" : "游戏平台")
+                                    : (root.english ? "Tools" : "查看工具");
+                                enabled: root.ready;
+                                clicked => {
+                                    if task.page == 4 { root.system-group = task.group; }
+                                    if task.page == 5 { root.gaming-group = task.group; }
+                                    if task.page == 12 { root.software-tab = task.group; }
+                                    root.load(task.page);
+                                    if task.page == 13 { root.manage-proton = true; }
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            Button {
-                text: root.english ? "Manage" : "软件管理";
-                enabled: !root.busy && !root.confirming;
-                primary: root.page == 3;
-                clicked => { root.load(3); }
+        }
+        if !root.about && root.page == 10 && root.purge-open : VerticalLayout {
+            property <bool> saves: root.purge-row.op == "compat-restore";
+            property <bool> refreshing: root.inventory-pending;
+            changed refreshing => { if self.refreshing { root.purge-open = false; } }
+            vertical-stretch: 1;
+            spacing: root.gap;
+            Text {
+                text: saves ? (root.english ? "Delete Proton prefix backup" : "删除 Proton 前缀备份")
+                    : (root.english ? "Delete shader backup" : "删除着色器备份");
+                font-size: root.compact ? 16px : 20px;
+                font-weight: 700;
+                color: root.theme-colors.title;
             }
-            Button {
-                text: root.english ? "Advanced" : "高级检查";
-                enabled: !root.busy && !root.confirming;
-                primary: root.page == 4;
-                clicked => { root.load(4); }
+            TextEdit {
+                read-only: true;
+                vertical-stretch: 1;
+                wrap: word-wrap;
+                text: root.purge-row.name + "\n" + root.purge-row.location + "\n\n"
+                    + (saves ? (root.english ? "This can permanently erase local saves, settings and mods. Check your other copies before continuing." : "此操作可能永久删除本地存档、设置和模组。继续前请核对其他副本。")
+                        : (root.english ? "Only this backup will be deleted. The active shader cache is unaffected. Deletion cannot be undone." : "只删除这份备份，不影响正在使用的着色器缓存。删除后无法恢复。"));
             }
-            if !root.limited-architecture : Button {
-                text: root.english ? "Gaming" : "游戏平台";
-                enabled: !root.busy && !root.confirming;
-                primary: root.page == 5;
-                clicked => { root.load(5); }
+            if saves : Text {
+                text: root.english ? "To acknowledge save loss, type #DELETE-SAVES" : "确认接受存档丢失风险，请输入 #DELETE-SAVES";
+                wrap: word-wrap;
+                color: root.theme-colors.accent;
+                font-weight: 600;
+            }
+            HorizontalLayout {
+                height: root.touch ? 44px : 34px;
+                spacing: 8px;
+                ack := LineEdit {
+                    visible: saves;
+                    min-width: saves ? 170px : 0px;
+                    horizontal-stretch: 1;
+                    enabled: root.ready && saves;
+                }
+                Button {
+                    text: root.english ? "Back" : "返回列表";
+                    enabled: root.ready;
+                    clicked => { root.purge-open = false; }
+                }
+                Button {
+                    text: root.english ? "Review deletion" : "预览永久删除";
+                    enabled: root.ready && !refreshing && (!saves || ack.text == "#DELETE-SAVES");
+                    clicked => {
+                        root.preview-purge(root.purge-row, ack.text);
+                        root.purge-open = false;
+                    }
+                }
+            }
+        }
+        if !root.about && (root.page == 9 || root.page == 10) && !root.hide-list && !root.purge-open : VerticalLayout {
+            property <[LibraryRow]> matches: root.filter-library(root.library-rows, library-search.text, root.library-kind, root.largest-first);
+            property <int> count: root.library-count(matches);
+            property <bool> restoring: root.page == 10;
+            spacing: 6px;
+            vertical-stretch: 1;
+            HorizontalLayout {
+                spacing: 6px;
+                library-search := LineEdit {
+                    text <=> root.library-query;
+                    min-height: root.touch ? 44px : 32px;
+                    placeholder-text: root.narrow ? (root.english ? "Search" : "搜索游戏") : root.english ? "Game, AppID or path" : "搜索名称、游戏 ID 或路径";
+                    horizontal-stretch: 1;
+                    min-width: 100px;
+                    enabled: root.ready;
+                }
+                TranslatedChoice {
+                    english: root.english;
+                    en: restoring ? ["All", "Shaders", "Prefixes", "Other"] : ["All", "Shaders", "Prefixes"];
+                    zh: restoring ? ["全部类型", "着色器", "前缀", "其他"] : ["全部类型", "着色器", "前缀"];
+                    width: root.narrow ? 102px : 145px;
+                    index <=> root.library-kind;
+                    enabled: root.ready;
+                }
+                if !restoring : Button {
+                    text: root.narrow ? (root.english ? "Size" : "占用") : root.english ? "Storage" : "占用详情";
+                    enabled: root.ready;
+                    clicked => { root.load(2); }
+                }
+                if !restoring && !root.sidebar : Button {
+                    text: "Proton";
+                    enabled: root.ready;
+                    clicked => { root.load(13); }
+                }
+                if !restoring && !root.sidebar : Button {
+                    text: root.narrow ? "Decky" : root.english ? "Platforms & Decky" : "平台与 Decky";
+                    enabled: root.ready;
+                    clicked => { if root.narrow { root.gaming-group = 3; } root.load(5); }
+                }
+                Button {
+                    text: restoring ? (root.english ? "Game data" : "游戏管理") : (root.english ? "Backups" : "查看备份");
+                    enabled: root.ready;
+                    clicked => { root.load(restoring ? 9 : 10); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                height: root.touch ? 40px : 32px;
+                Text {
+                    text: root.measuring ? (root.english ? "Scanning  " : "正在计算  ") + root.usage-progress
+                        : root.largest-first ? (root.english ? "Measured  " : "已测  ") + root.usage-progress
+                        : root.compact ? (root.english ? matches.length + " entries" : "共 " + matches.length + " 项")
+                        : restoring ? (root.english ? "Restore without overwriting. Deleted backups cannot be recovered." : "恢复不会覆盖新目录。删除备份无法撤销。")
+                        : (root.english ? "Quit Steam first. Backups move files and do not free space." : "请先退出 Steam。备份会移出原目录，不释放空间。");
+                    vertical-alignment: center;
+                    color: root.measuring || root.largest-first ? root.theme-colors.accent : root.theme-colors.muted;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if count > 0 : Button {
+                    text: root.measuring ? (root.english ? "Stop" : "停止")
+                        : root.largest-first ? (root.english ? "Sort by name" : "按名称排序")
+                        : (root.english ? "Scan by size" : "计算并按占用排序");
+                    enabled: root.ready && !root.inventory-pending;
+                    clicked => {
+                        if root.measuring || root.largest-first { root.stop-measure(); }
+                        else { root.measure(matches, true); }
+                    }
+                }
+            }
+            if root.busy || matches.length == 0 : Text {
+                text: root.busy ? (root.english ? "Reading…" : "正在读取……") : library-search.text != "" || root.library-kind != 0 ? (root.english ? "No matches" : "没有匹配的条目")
+                    : restoring ? (root.english ? "No accessible backups. Create a backup in Game data." : "未找到可访问的备份。可在游戏管理中创建备份。")
+                    : (root.english ? "No accessible shader caches or Proton prefixes." : "未找到可访问的着色器缓存或 Proton 前缀。");
+                color: root.theme-colors.muted;
+                vertical-stretch: 1;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if !root.busy && matches.length > 0 : ListView {
+                vertical-stretch: 1;
+                property <string> filter: (root.largest-first ? "size" : "name") + root.library-kind + "/" + library-search.text;
+                changed filter => { self.viewport-y = 0px; }
+                mouse-drag-pan-enabled: true;
+                for row in matches : Rectangle {
+                    width: parent.width - 16px;
+                    height: 70px;
+                    Rectangle {
+                        width: parent.width;
+                        height: parent.height - 4px;
+                        background: root.theme-colors.muted.with-alpha(0.09);
+                        border-radius: 7px;
+                        HorizontalLayout {
+                            padding: 9px;
+                            spacing: 9px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: row.name + "   ·   " + (root.english ? row.en : row.zh);
+                                    overflow: elide;
+                                    color: root.theme-colors.title;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: row.measurable ? row.location : (root.english ? "Available to restore" : "可以恢复");
+                                    overflow: elide;
+                                    color: root.theme-colors.muted;
+                                    font-size: 13px;
+                                }
+                            }
+                            if row.measurable : Button {
+                                text: row.usage == "" ? (root.english ? "Size" : "计算占用") : row.usage;
+                                enabled: root.ready && !root.inventory-pending && !root.measuring;
+                                clicked => { root.measure([row], false); }
+                            }
+                            if restoring && row.measurable : Button {
+                                text: root.english ? "Delete…" : "删除…";
+                                enabled: root.ready && !root.inventory-pending && !root.measuring;
+                                clicked => { root.purge-row = row; root.purge-open = true; }
+                            }
+                            Button {
+                                text: restoring ? (root.english ? "Preview restore" : "预览恢复") : (root.english ? "Preview backup" : "预览备份");
+                                enabled: root.ready && !root.inventory-pending && !root.measuring;
+                                clicked => { root.preview(row.op, false, row.target); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !root.about && root.page == 12 : VerticalLayout {
+            spacing: 8px;
+            vertical-stretch: 1;
+            HorizontalLayout {
+                spacing: 6px;
+                height: root.touch ? 44px : 34px;
+                for label[i] in (root.english ? ["Discover", "Installed", "Sources", "Tools"] : ["软件库", "已安装", "软件源", "专用工具"]) : Button {
+                    text: label + (i == 1 && !root.busy && !root.inventory-pending && root.catalog-user-known && root.catalog-system-known ? " (" + root.installed-rows.length + ")" : "");
+                    enabled: root.can-navigate;
+                    primary: root.software-tab == i;
+                    clicked => {
+                        if root.software-tab != i {
+                            root.dismiss-notice();
+                            root.software-tab = i;
+                        }
+                    }
+                }
+            }
+            if root.software-tab < 2 : AppList {
+                vertical-stretch: 1;
+                installed: root.software-tab == 1;
+                items: self.installed ? root.installed-rows : root.catalog-rows;
+                online-items: root.online-rows;
+                online-query: root.online-query;
+                online-state: root.online-state;
+                online-system: root.online-system;
+                install-location <=> root.install-location;
+                english: root.english;
+                narrow: root.narrow;
+                touch: root.touch;
+                title: root.theme-colors.title;
+                muted: root.theme-colors.muted;
+                accent: root.theme-colors.accent;
+                ready: root.can-navigate;
+                reading: root.inventory-pending || root.busy;
+                user-known: root.catalog-user-known;
+                system-known: root.catalog-system-known;
+                preview(op, system, id) => { root.preview(op, system, id); }
+                search(system, query) => { root.online-search(system, query); }
+                filter(model, query, scope, category) => { return root.filter-apps(model, query, scope, category); }
+                contains(ids, id) => { return root.catalog-contains(ids, id); }
+                toggle(ids, id, selected) => { return root.catalog-toggle(ids, id, selected); }
+                count(ids) => { return root.catalog-count(ids); }
+                dismiss => { root.dismiss-notice(); }
+            }
+            if root.software-tab >= 2 : ScrollView {
+                vertical-stretch: 1;
+                viewport-width: self.width;
+                mouse-drag-pan-enabled: true;
+                property <int> tab: root.software-tab;
+                changed tab => { self.viewport-y = 0px; }
+                VerticalLayout {
+                    width: parent.viewport-width;
+                    padding-right: 14px;
+                    alignment: start;
+                    spacing: 12px;
+                    if root.software-tab == 2 : VerticalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: root.english ? "Choose the installation location to configure" : "选择要配置的软件安装位置";
+                            color: root.theme-colors.title;
+                            font-weight: 700;
+                        }
+                        HorizontalLayout {
+                            height: 44px;
+                            spacing: 8px;
+                            for scope[i] in (root.english ? ["Current user", "System-wide"] : ["当前用户", "系统范围"]) : Button {
+                                text: scope;
+                                enabled: root.ready;
+                                primary: root.install-system == (i == 1);
+                                clicked => { root.install-location = i; root.dismiss-notice(); }
+                            }
+                        }
+                        Text {
+                            text: root.install-system ? (root.english ? "Applies to all users. Authorization may be required." : "影响所有用户，可能需要系统授权。")
+                                : (root.english ? "Only affects your account. The catalog uses this location too." : "仅影响当前账号。软件库的安装位置与这里同步。");
+                            color: root.theme-colors.muted;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: root.english ? "Flathub · Add the official source if missing" : "Flathub · 尚未配置时添加官方软件源";
+                            color: root.theme-colors.title;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                        Button {
+                            height: 44px;
+                            text: root.english ? "Preview adding Flathub" : "预览添加 Flathub";
+                            enabled: root.ready;
+                            clicked => { root.preview("flathub", root.install-system, ""); }
+                        }
+                        Text {
+                            text: root.english ? "Existing Flathub source · Change download mirror" : "已配置 Flathub · 切换下载镜像";
+                            color: root.theme-colors.title;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            height: 44px;
+                            spacing: 8px;
+                            mirror := ComboBox {
+                                horizontal-stretch: 1;
+                                enabled: root.ready;
+                                model: root.english ? ["Official Flathub", "USTC", "USTC Unicom", "USTC Mobile", "CERNET"]
+                                    : ["Flathub 官方", "中科大", "中科大联通", "中科大移动", "教育网"];
+                            }
+                            Button {
+                                enabled: root.ready;
+                                text: root.english ? "Preview change" : "预览换源";
+                                clicked => { root.preview("flathub-mirror", root.install-system, ["official", "ustc", "ustc-unicom", "ustc-mobile", "cernet"][mirror.current-index]); }
+                            }
+                        }
+                    }
+                    if root.software-tab == 3 : VerticalLayout {
+                        spacing: 12px;
+                        if !root.limited-architecture : VerticalLayout {
+                            spacing: 10px;
+                            Text {
+                                text: root.english ? "Watt Toolkit" : "Watt Toolkit · 网络工具";
+                                color: root.theme-colors.title;
+                                font-weight: 700;
+                            }
+                            HorizontalLayout {
+                                height: 44px;
+                                spacing: 8px;
+                                watt := ComboBox {
+                                    horizontal-stretch: 1;
+                                    model: root.menu-labels(root.watt-choices, root.english);
+                                    enabled: root.ready;
+                                }
+                                Button {
+                                    text: root.english ? "Preview" : "预览操作";
+                                    enabled: root.ready;
+                                    clicked => { root.preview(root.watt-choices[watt.current-index].op, false, ""); }
+                                }
+                            }
+                            Text {
+                                text: root.english ? "Remote desktop and publisher guides" : "远程桌面与厂商指南";
+                                color: root.theme-colors.title;
+                                font-weight: 700;
+                            }
+                            HorizontalLayout {
+                                height: 44px;
+                                spacing: 8px;
+                                remote := ComboBox {
+                                    horizontal-stretch: 1;
+                                    model: root.menu-labels(root.remote-choices, root.english);
+                                    enabled: root.ready;
+                                }
+                                Button {
+                                    text: root.english ? "Preview" : "预览操作";
+                                    enabled: root.ready && root.remote-available(remote.current-index);
+                                    clicked => { root.preview(root.remote-choices[remote.current-index].op, false, root.remote-choices[remote.current-index].target); }
+                                }
+                            }
+                            Text {
+                                text: root.english ? root.summary-en : root.summary-zh;
+                                color: root.theme-colors.muted;
+                                wrap: word-wrap;
+                            }
+                        }
+                        Text {
+                            text: root.english ? "Desktop shortcuts" : "桌面快捷方式";
+                            color: root.theme-colors.title;
+                            font-weight: 700;
+                        }
+                        Button {
+                            height: 44px;
+                            text: root.english ? "Add Toolbox desktop shortcut" : "添加工具箱桌面快捷方式";
+                            enabled: root.ready;
+                            clicked => { root.preview("toolbox-desktop-shortcut", false, ""); }
+                        }
+                    }
+                }
+            }
+        }
+        if !root.about && root.page == 6 && !root.limited-architecture && root.busy : Text {
+            text: root.english ? "Loading the official Decky catalogue…" : "正在联网读取 Decky 官方插件目录……";
+            color: root.theme-colors.muted;
+            horizontal-alignment: center;
+            vertical-stretch: 1;
+        }
+        if !root.about && root.page == 6 && !root.limited-architecture && !root.busy : VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 6px;
+            property <string> store-chosen;
+            property <[CommandChoice]> store-results: root.filter-decky(root.decky-releases, store-search.text);
+            property <string> store-target: manual-store.checked ? store-input.text : store-chosen + "#" + store-input.text;
+            property <bool> store-ready: root.ready && store-input.text != "" && (manual-store.checked || store-chosen != "");
+            HorizontalLayout {
+                height: root.touch ? 44px : 32px;
+                spacing: 6px;
+                Button {
+                    text: root.english ? "Back to Decky" : "返回 Decky";
+                    enabled: root.ready;
+                    clicked => { root.gaming-group = 3; root.load(5); }
+                }
+                store-search := LineEdit {
+                    horizontal-stretch: 1;
+                    min-width: 110px;
+                    placeholder-text: root.english ? "Plugin or version" : "搜索插件或版本";
+                    enabled: root.ready && !manual-store.checked;
+                    edited(_) => { store-chosen = ""; store-input.text = ""; }
+                }
+                manual-store := CheckBox {
+                    text: root.english ? "Manual" : "手动输入";
+                    enabled: root.ready;
+                    toggled => { store-chosen = ""; store-input.text = ""; }
+                }
+            }
+            if !manual-store.checked && store-results.length > 0 : ListView {
+                vertical-stretch: 1;
+                min-height: 38px;
+                mouse-drag-pan-enabled: true;
+                property <string> query: store-search.text;
+                changed query => { self.viewport-y = 0px; }
+                for release in store-results : Rectangle {
+                    height: root.touch ? 50px : 38px;
+                    width: parent.width - 16px;
+                    Button {
+                        height: parent.height - 4px;
+                        width: parent.width;
+                        text: release.en;
+                        primary: store-chosen == release.target;
+                        enabled: root.ready;
+                        clicked => {
+                            if store-chosen != release.target { store-input.text = ""; }
+                            store-chosen = release.target;
+                        }
+                    }
+                }
+            }
+            if manual-store.checked || store-results.length == 0 : Text {
+                text: manual-store.checked ? (root.english ? "Enter the exact ID, version and plugin folder, e.g. 123@1.2.0#Example" : "输入插件编号、版本及目录名，例如 123@1.2.0#Example")
+                    : root.decky-releases.length == 0 ? (root.english ? "No available releases. Check your connection and refresh." : "没有可选版本。请检查网络后刷新。")
+                    : (root.english ? "No matching releases." : "没有匹配的版本。");
+                color: root.theme-colors.muted;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+            if root.height >= 450px && !manual-store.checked : Text {
+                text: (store-chosen == "" ? (root.english ? "Select a release" : "请选择一个插件版本") : store-chosen)
+                    + (root.english ? "   ·   Stop Decky first. Use the existing folder for updates." : "   ·   请先停用 Decky，更新时填写现有插件目录名。");
+                color: root.theme-colors.muted;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                height: root.touch ? 44px : 32px;
+                store-input := LineEdit {
+                    horizontal-stretch: 1;
+                    min-width: 110px;
+                    enabled: root.ready && (manual-store.checked || store-chosen != "");
+                    placeholder-text: manual-store.checked ? "ID@VERSION#FOLDER" : root.english ? "Plugin folder name" : "插件目录名";
+                }
+                Button {
+                    text: root.english ? "Preview install" : "预览安装";
+                    enabled: store-ready;
+                    clicked => { root.preview("decky-store-install", false, store-target); }
+                }
+                Button {
+                    text: root.english ? "Preview update" : "预览更新";
+                    enabled: store-ready;
+                    clicked => { root.preview("decky-store-update", false, store-target); }
+                }
+            }
+        }
+        if !root.about && !root.clover-only && (root.page == 7 || root.page == 8 || (root.page == 2 && !root.limited-architecture)) : HorizontalLayout {
+            height: root.touch ? 40px : 32px;
+            Button {
+                enabled: root.can-navigate;
+                text: root.page == 2 ? (root.english ? "Back to game data" : "返回游戏管理") : (root.english ? "Back to system tools" : "返回高级工具");
+                clicked => { root.load(root.page == 2 ? 9 : 4); }
             }
             Rectangle { horizontal-stretch: 1; }
-            Button {
-                text: root.english ? "Refresh" : "刷新";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.load(root.page); }
-            }
         }
-        if !root.about : Text {
+        if !root.about && root.page <= 8 && root.page != 0 && root.page != 6 && root.height >= 450px : Text {
             text: root.busy
                 ? (root.operation-running ? (root.english ? "Applying confirmed action…" : "正在执行已确认的操作……") : (root.english ? "Reading locally…" : "正在读取本机数据……"))
                 : (root.page == 0 ? (root.english ? "SYSTEM OVERVIEW" : "系统概览")
                   : root.page == 1 ? (root.english ? "INSTALLED APPLICATIONS" : "已安装应用")
                   : root.page == 2 ? (root.english ? "LIBRARY SIZE PREVIEW" : "游戏库占用预览")
-                  : root.page == 3 ? (root.limited-architecture ? (root.english ? "APPLICATIONS" : "应用管理") : (root.english ? "APPLICATIONS & GE-PROTON" : "应用与 GE-PROTON"))
-                  : root.page == 4 ? (root.english ? "SYSTEM CHECKS & DRAFTS" : "高级检查与草稿")
+                  : root.page == 4 ? (root.english ? "System tools" : "系统工具")
                   : root.page == 7 ? (root.english ? "CLOVER SETTINGS" : "Clover 引导设置")
                   : root.page == 8 ? (root.english ? "DEVICE & HOSTS TOOLS" : "设备与 Hosts 工具")
-                  : (root.english ? "GAME PLATFORMS & DECKY" : "游戏平台与 DECKY"));
+                  : (root.english ? "Game platforms & Decky" : "游戏平台与 Decky"));
             color: root.theme-colors.accent;
-            font-size: root.theme-colors.large-type ? 18px : 15px;
+            font-size: 15px;
             font-weight: 700;
         }
-        if !root.about : TextEdit {
+        if !root.about && !root.reviewing && root.grouped : ToolGroups {
+            height: root.touch ? 44px : 32px;
+            english: root.english;
+            compact: root.compact;
+            enabled: root.can-navigate;
+            gaming: root.page == 5;
+            system-group <=> root.system-group;
+            gaming-group <=> root.gaming-group;
+            navigate(index) => { root.load(index); }
+        }
+        if !root.about && !root.grouped && root.page <= 8 && root.page != 6 && (root.page != 0 || root.details) && !(root.height < 450px && root.reviewing) : TextEdit {
             vertical-stretch: 1;
-            font-size: root.theme-colors.large-type ? 18px : 14px;
+            min-height: 50px;
+            font-size: 14px;
             read-only: true;
             wrap: word-wrap;
             text: root.english ? root.summary-en : root.summary-zh;
         }
-        if !root.about && root.page == 3 : VerticalLayout {
-            spacing: 7px;
-            HorizontalLayout {
-                spacing: 8px;
-                operation := ComboBox {
-                    enabled: !root.busy && !root.confirming;
-                    model: root.limited-architecture
-                        ? (root.english ? ["Add Flathub", "Install from catalog", "Uninstall app", "Update Flatpaks"]
-                                        : ["添加 Flathub", "从软件库安装", "卸载应用", "更新 Flatpak"])
-                        : root.english ? ["Add Flathub", "Install from catalog", "Uninstall app", "Update Flatpaks", "Install Proton tools", "Remove Proton tool", "Back up shaders", "Restore shaders", "Delete shader backup", "Back up Proton prefix", "Restore Proton prefix", "Delete Proton backup and its saves"]
-                                        : ["添加 Flathub", "从软件库安装", "卸载应用", "更新 Flatpak", "安装 Proton 兼容层", "卸载 Proton 兼容层", "备份着色器", "恢复着色器", "永久删除着色器备份", "备份 Proton 前缀", "恢复 Proton 前缀", "永久删除 Proton 备份及存档"];
-                    selected => { target.text = ""; }
-                }
-                system-scope := CheckBox {
-                    visible: operation.current-index < 4;
-                    text: root.english ? "System-wide" : "系统范围";
-                    enabled: !root.busy && !root.confirming && operation.current-index < 4;
-                    toggled => { if operation.current-index == 1 || operation.current-index == 2 { target.text = ""; } }
-                }
-                target := LineEdit {
-                    visible: operation.current-index != 4 && operation.current-index != 5;
-                    horizontal-stretch: 1;
-                    enabled: !root.busy && !root.confirming && operation.current-index != 0 && operation.current-index != 3;
-                    placeholder-text: operation.current-index < 4 ? "org.mozilla.firefox" : operation.current-index < 6 ? "GE-Proton11-17 / latest" : operation.current-index == 11 ? "APPID#DELETE-SAVES@/path/to/steamapps" : "APPID@/path/to/steamapps";
-                }
-                Button {
-                    visible: operation.current-index != 4 && operation.current-index != 5;
-                    text: root.english ? "Preview" : "预览";
-                    enabled: !root.busy && !root.confirming;
-                    clicked => { root.preview(operation.current-index == 1 ? 43 : operation.current-index < 8 ? operation.current-index : 31 + operation.current-index, operation.current-index < 4 && system-scope.checked,
-                        operation.current-index == 0 || operation.current-index == 3 ? "" : target.text); }
-                }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                source := ComboBox {
-                    horizontal-stretch: 1;
-                    enabled: !root.busy && !root.confirming;
-                    model: root.english
-                        ? ["Official Flathub", "USTC", "USTC Unicom", "USTC Mobile", "CERNET"]
-                        : ["Flathub 官方", "中科大", "中科大联通", "中科大移动", "教育网"];
-                }
-                mirror-system := CheckBox {
-                    text: root.english ? "System-wide" : "系统范围";
-                    enabled: !root.busy && !root.confirming;
-                }
-                Button {
-                    text: root.english ? "Preview mirror change" : "预览换源";
-                    enabled: !root.busy && !root.confirming;
-                    clicked => { root.preview(16, mirror-system.checked,
-                       source.current-index == 1 ? "ustc" : source.current-index == 2 ? "ustc-unicom" :
-                       source.current-index == 3 ? "ustc-mobile" : source.current-index == 4 ? "cernet" : "official"); }
-                }
-            }
-            if !root.limited-architecture : HorizontalLayout {
-                spacing: 8px;
-                watt-action := ComboBox {
-                    horizontal-stretch: 1;
-                    enabled: !root.busy && !root.confirming;
-                    model: root.english ? ["Install Watt Toolkit", "Open Watt Toolkit", "Park Watt Toolkit", "Restore Watt Toolkit"]
-                                         : ["安装 Watt Toolkit", "打开 Watt Toolkit", "移出 Watt Toolkit", "恢复 Watt Toolkit"];
-                }
-                Button {
-                    text: root.english ? "Preview" : "预览";
-                    enabled: !root.busy && !root.confirming;
-                    clicked => { root.preview(74 + watt-action.current-index, false, ""); }
-                }
-            }
-            if !root.limited-architecture : HorizontalLayout {
-                spacing: 8px;
-                remote-vendor-action := ComboBox {
-                    horizontal-stretch: 1;
-                    enabled: !root.busy && !root.confirming;
-                    model: root.english
-                        ? ["Install KRDC client", "Open KRDC client", "Remove KRDC client", "AnyDesk official support", "ToDesk official Linux guide", "AskLink official download page", "NetEase UU official overview", "Xunyou official download page", "Qiyou official console guide", "ToMoon upstream project", "Park old AnyDesk portable", "Restore old AnyDesk portable", "Stage AskLink package", "Verify AskLink files", "Park AskLink files", "Restore AskLink files", "Install AnyDesk Flatpak", "Update AnyDesk Flatpak", "Open AnyDesk Flatpak", "Remove AnyDesk Flatpak", "Update KRDC", "Install staged AskLink", "Open AskLink", "Remove AskLink menu entry", "Delete AskLink files permanently"]
-                        : ["安装 KRDC 客户端", "打开 KRDC 客户端", "卸载 KRDC 客户端", "AnyDesk 官方支持", "ToDesk 官方 Linux 指南", "AskLink 官方下载页", "网易 UU 主机加速官网", "迅游官方下载页", "奇游联机宝官方说明", "ToMoon 上游项目", "移出旧版 AnyDesk 便携版", "恢复旧版 AnyDesk 便携版", "暂存 AskLink 程序文件", "校验 AskLink 文件", "移出 AskLink 文件", "恢复 AskLink 文件", "安装 AnyDesk Flatpak", "更新 AnyDesk Flatpak", "打开 AnyDesk Flatpak", "卸载 AnyDesk Flatpak", "更新 KRDC", "安装已暂存的 AskLink", "打开 AskLink", "卸载 AskLink 菜单入口", "永久删除 AskLink 程序文件"];
-                }
-                Button {
-                    text: root.english ? "Preview" : "预览";
-                    enabled: !root.busy && !root.confirming && root.remote-available(remote-vendor-action.current-index);
-                    clicked => {
-                        if remote-vendor-action.current-index < 3 {
-                            root.preview(88 + remote-vendor-action.current-index, false, "");
-                        } else if remote-vendor-action.current-index >= 16 {
-                            root.preview(103 + remote-vendor-action.current-index, false, "");
-                        } else if remote-vendor-action.current-index >= 10 {
-                            root.preview(98 + remote-vendor-action.current-index, false, "");
-                        } else {
-                            root.preview(93, false,
-                                remote-vendor-action.current-index == 3 ? "anydesk" :
-                                remote-vendor-action.current-index == 4 ? "todesk" :
-                                remote-vendor-action.current-index == 5 ? "asklink" :
-                                remote-vendor-action.current-index == 6 ? "uu" :
-                                remote-vendor-action.current-index == 7 ? "xunyou" :
-                                remote-vendor-action.current-index == 8 ? "qiyou" :
-                                remote-vendor-action.current-index == 9 ? "tomoon" : "");
-                        }
-                    }
-                }
-            }
-            if operation.current-index == 4 || operation.current-index == 5 : HorizontalLayout {
-                spacing: 8px;
-                proton-family := ComboBox {
-                    model: ["GE-Proton", "CachyOS SLR", "DW Proton"];
-                    enabled: !root.busy && !root.confirming;
-                    selected => { proton-tag.text = ""; }
-                }
-                proton-target := ComboBox {
-                    model: root.english ? ["Native Steam", "Flatpak Steam"] : ["原生 Steam", "Flatpak Steam"];
-                    enabled: !root.busy && !root.confirming;
-                }
-                proton-tag := LineEdit {
-                    horizontal-stretch: 1;
-                    enabled: !root.busy && !root.confirming;
-                    placeholder-text: operation.current-index == 5 ? (root.english ? "Exact directory name" : "完整版本目录名")
-                        : proton-family.current-index == 0 ? "GE-Proton11-17 / latest"
-                        : proton-family.current-index == 1 ? "cachyos-11.0-20261015-slr / latest" : "dwproton-11.0-18 / latest";
-                }
-                Button {
-                    text: root.english ? "Preview selected Proton" : "预览该兼容层";
-                    enabled: !root.busy && !root.confirming;
-                    clicked => {
-                        root.preview((proton-target.current-index == 1 ? 61 + 2 * proton-family.current-index
-                                     : proton-family.current-index == 0 ? 4 : 55 + 2 * proton-family.current-index)
-                                     + (operation.current-index == 5 ? 1 : 0), false, proton-tag.text);
-                    }
-                }
-                if operation.current-index == 5 : Button {
-                    text: root.english ? "Park external" : "移出外部版本";
-                    enabled: !root.busy && !root.confirming && proton-tag.text != "";
-                    clicked => { root.preview(proton-target.current-index == 1 ? 102 : 100, false, proton-tag.text); }
-                }
-                if operation.current-index == 5 : Button {
-                    text: root.english ? "Restore external" : "恢复外部版本";
-                    enabled: !root.busy && !root.confirming && proton-tag.text != "";
-                    clicked => { root.preview(proton-target.current-index == 1 ? 103 : 101, false, proton-tag.text); }
-                }
-            }
-            if operation.current-index == 1 || operation.current-index == 2 : VerticalLayout {
-                spacing: 4px;
-                property <bool> install-mode: operation.current-index == 1;
-                property <[CatalogRow]> rows: install-mode
-                    ? (system-scope.checked ? root.catalog-system-rows : root.catalog-user-rows)
-                    : (system-scope.checked ? root.installed-system-rows : root.installed-user-rows);
-                property <bool> show-online: install-mode && root.online-query == catalog-search.text
-                    && root.online-system == system-scope.checked && root.online-state > 0;
-                property <bool> installed-known: system-scope.checked ? root.catalog-system-known : root.catalog-user-known;
-                HorizontalLayout {
+        // Keep the report, preview and confirmation controls in view while
+        // scrolling long sets of actions independently on smaller windows.
+        if !root.about && root.page >= 4 && root.page <= 8 && root.page != 6 : ScrollView {
+            property <int> section: root.page * 10 + (root.page == 5 ? root.gaming-group : root.page == 4 ? root.system-group : 0);
+            changed section => { self.viewport-y = 0px; self.viewport-x = 0px; }
+            mouse-drag-pan-enabled: true;
+            viewport-width: max(self.width, actions.min-width);
+            viewport-height: actions.min-height;
+            // Let the form shrink when navigation or notices need more space.
+            min-height: 48px;
+            preferred-height: self.max-height;
+            max-height: max(48px, min(actions.min-height, root.height * (root.notice-en != "" || root.reviewing ? 0.27 : 0.47)));
+            vertical-stretch: 1;
+            actions := VerticalLayout {
+                width: parent.viewport-width;
+                height: self.min-height;
+                padding-right: 14px;
+                spacing: root.compact ? 6px : 9px;
+                if root.page == 5 && root.gaming-group == 3 && !root.limited-architecture : HorizontalLayout {
                     spacing: 8px;
-                    catalog-search := LineEdit {
+                    Button {
+                        text: root.english ? "Official Decky catalogue (online)" : "官方 Decky 目录（联网）";
+                        enabled: root.ready;
+                        clicked => { root.load(6); }
+                    }
+                    Button {
+                        text: root.english ? "Decky guide" : "Decky 官方指南";
+                        enabled: root.ready;
+                        clicked => { root.preview("game-guide", false, "decky"); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                if root.page == 5 && root.gaming-group == 2 : HorizontalLayout {
+                    spacing: 8px;
+                    lsfg-operation := ComboBox {
+                        model: root.menu-labels(root.graphics-choices, root.english);
+                        enabled: !root.busy && !root.confirming;
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: root.english ? (root.narrow ? "Preview" : "Preview graphics layer") : "预览图形扩展操作";
+                        enabled: !root.busy && !root.confirming;
+                        clicked => { root.preview(root.graphics-choices[lsfg-operation.current-index].op, false,
+                            root.graphics-choices[lsfg-operation.current-index].target); }
+                    }
+                }
+                if root.page == 5 && root.gaming-group == 1 : HorizontalLayout {
+                    spacing: 8px;
+                    launcher-vendor := ComboBox {
+                        max-width: root.narrow ? 175px : 230px;
+                        enabled: !root.busy && !root.confirming;
+                        model: ["Ubisoft Connect", "Epic Games", "Battle.net"];
+                    }
+                    launcher-op := ComboBox {
                         horizontal-stretch: 1;
                         enabled: !root.busy && !root.confirming;
-                        placeholder-text: install-mode ? (root.english ? "Search software catalog" : "搜索内置软件库") : (root.english ? "Search installed applications" : "搜索已安装应用");
+                        model: root.english ? ["Install official launcher", "Open launcher", "Park prefix", "Restore prefix", "Download EXE only (Bottles)"]
+                                             : ["安装官方启动器", "打开启动器", "移出前缀", "恢复前缀", "只下载 EXE（Bottles）"];
                     }
-                    if install-mode : Button {
-                        text: root.english ? "Search Flathub" : "联网搜索 Flathub";
-                        enabled: !root.busy && !root.confirming && catalog-search.text != "" && !(show-online && root.online-state == 1);
-                        clicked => { root.online-search(system-scope.checked, catalog-search.text); }
-                    }
-                    if !install-mode : Button {
-                        text: root.english ? "Preview desktop shortcut" : "预览桌面快捷方式";
-                        enabled: !root.busy && !root.confirming && target.text != "";
-                        clicked => { root.preview(45, system-scope.checked, target.text); }
-                    }
-                    hide-installed := CheckBox {
-                        visible: install-mode;
-                        text: root.english ? "Hide installed" : "隐藏已安装";
-                        checked: true;
-                        enabled: installed-known && !root.busy && !root.confirming;
+                    Button {
+                        text: root.english ? (root.narrow ? "Preview" : "Preview launcher action") : "预览启动器操作";
+                        enabled: !root.busy && !root.confirming;
+                        clicked => { root.preview(launcher-vendor.current-index == 0 ? ["ubisoft-install", "ubisoft-launch", "ubisoft-remove", "ubisoft-restore", "ubisoft-export-installer"][launcher-op.current-index]
+                            : launcher-vendor.current-index == 1 ? ["epic-install", "epic-launch", "epic-remove", "epic-restore", "epic-export-installer"][launcher-op.current-index]
+                            : ["battlenet-install", "battlenet-launch", "battlenet-remove", "battlenet-restore", "battlenet-export-installer"][launcher-op.current-index], false, ""); }
                     }
                 }
-                if !installed-known && !root.busy : Text {
-                    text: root.english ? "Installed status unavailable in this scope." : "无法读取此范围的已安装状态。";
-                    color: root.theme-colors.muted;
+                if root.page == 5 && root.gaming-group == 3 && root.decky-service-supported && !root.limited-architecture : HorizontalLayout {
+                    spacing: 8px;
+                    loader-op := ComboBox {
+                        horizontal-stretch: 1;
+                        enabled: !root.busy && !root.confirming;
+                        model: root.menu-labels(root.service-choices, root.english);
+                    }
+                    Button {
+                        text: root.english ? (root.narrow ? "Preview" : "Preview service action") : "预览服务操作";
+                        enabled: !root.busy && !root.confirming;
+                        clicked => { root.preview(root.decky-service-action(loader-op.current-index), false, ""); }
+                    }
                 }
-                if show-online && root.online-state != 2 : Text {
-                    text: root.online-state == 1 ? (root.english ? "Reading Flathub…" : "正在查询 Flathub…")
-                        : root.online-state == 3 ? (root.english ? "No stable matches on Flathub." : "Flathub 未找到匹配的稳定版。")
-                        : (root.english ? "Search failed. Check Flathub, network and query." : "搜索失败：请检查 Flathub、网络和搜索词。");
-                    color: root.theme-colors.muted;
-                }
-                scroll := ScrollView {
-                    height: 105px;
-                    viewport-width: self.width;
-                    VerticalLayout {
-                        padding: 4px;
-                        spacing: 3px;
-                        width: scroll.viewport-width;
-                        for result in root.online-rows : VerticalLayout {
-                            if show-online && root.online-state == 2 && (!hide-installed.checked || !result.installed) : HorizontalLayout {
-                                Text {
-                                    text: result.name-en + " (" + result.id + ")" + (result.installed ? (root.english ? " · installed" : " · 已安装") : "");
-                                    color: root.theme-colors.muted;
-                                    overflow: elide;
-                                    horizontal-stretch: 1;
-                                }
-                                Button {
-                                    text: root.english ? "Preview install" : "预览安装";
-                                    enabled: !root.busy && !root.confirming && !result.installed;
-                                    clicked => { root.preview(44, root.online-system, result.id); }
-                                }
-                            }
+                if root.page == 5 && root.gaming-group == 0 && !root.limited-architecture : VerticalLayout {
+                    spacing: 6px;
+                    property <string> client-key: ["epic", "ubisoft", "battlenet", "lossless"][platform.current-index];
+                    platform := ComboBox {
+                        model: ["Heroic · Epic Games", "Lutris · Ubisoft Connect", "Lutris · Battle.net", "Steam · Lossless Scaling"];
+                        enabled: root.ready;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button {
+                            text: client-key == "lossless" ? (root.english ? "Install in Steam" : "在 Steam 安装")
+                                : (root.english ? "Install " : "安装 ") + (client-key == "epic" ? "Heroic" : "Lutris");
+                            enabled: root.ready && client-key != "";
+                            clicked => { root.preview("game-install", false, client-key); }
                         }
-                        for item in rows : VerticalLayout {
-                            if !(show-online && root.online-state == 2) && (!install-mode || !installed-known || !hide-installed.checked || !item.installed)
-                                && root.catalog-match(item.name-zh + " " + item.name-en, item.id, catalog-search.text) : CheckBox {
-                                text: (root.english ? item.name-en : item.name-zh) + " (" + item.id + ")"
-                                    + (item.installed ? (root.english ? " · installed" : " · 已安装") : "");
-                                enabled: !root.busy && !root.confirming;
-                                checked: root.catalog-contains(target.text, item.id);
-                                toggled => { target.text = root.catalog-toggle(target.text, item.id, self.checked); }
-                            }
+                        Button {
+                            text: client-key == "lossless" ? (root.english ? "Open in Steam" : "在 Steam 打开")
+                                : (root.english ? "Open " : "打开 ") + (client-key == "epic" ? "Heroic" : "Lutris");
+                            enabled: root.ready && client-key != "";
+                            clicked => { root.preview("game-launch", false, client-key); }
+                        }
+                        Button {
+                            text: root.english ? "Guide" : "查看指南";
+                            enabled: root.ready && client-key != "";
+                            clicked => { root.preview("game-guide", false, client-key); }
                         }
                     }
                 }
+                if root.page == 5 && root.gaming-group == 3 : PluginSetup {
+                    english: root.english;
+                    enabled: root.ready;
+                    operations: root.menu-labels(root.plugins-choices, root.english);
+                    active: root.menu-labels(root.plugin-active, root.english);
+                    saved: root.menu-labels(root.plugin-saved, root.english);
+                    valid-folder(name) => { return root.valid-plugin-folder(name); }
+                    preview(index, target) => { root.preview(root.plugins-choices[index].op, false, target); }
+                }
+                if !root.limited-architecture && root.page == 4 && root.system-group == 0 : HorizontalLayout {
+                    spacing: 8px;
+                    profile := ComboBox {
+                        model: root.english ? ["Conservative · half RAM, max 2 GiB", "Balanced · half RAM, max 4 GiB"] : ["保守草稿 · 内存的一半，最多 2 GiB", "均衡草稿 · 内存的一半，最多 4 GiB"];
+                        enabled: !root.busy && !root.confirming;
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: root.english ? (root.narrow ? "Preview" : "Preview export") : "预览导出";
+                        enabled: !root.busy && !root.confirming;
+                        clicked => { root.preview("zram-export", false, profile.current-index == 0 ? "conservative" : "balanced"); }
+                    }
+                }
+                if !root.limited-architecture && root.page == 4 && root.system-group == 0 : VerticalLayout {
+                    spacing: 6px;
+                    property <string> device: root.swap-devices[swap-picker.current-index].target;
+                    property <string> action: root.swap-devices[swap-picker.current-index].op;
+                    property <bool> loading: root.busy;
+                    changed loading => { swap-picker.current-index = 0; }
+                    swap-picker := ComboBox {
+                        model: root.menu-labels(root.swap-devices, root.english);
+                        enabled: root.ready && root.swap-devices.length > 1;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button {
+                            text: root.english ? "Preview ZRAM pause" : "预览暂停 ZRAM";
+                            enabled: root.ready && device != "" && action == "zram-pause";
+                            clicked => { root.preview("zram-pause", false, device); }
+                        }
+                        Button {
+                            text: root.english ? "Preview ZRAM resume" : "预览恢复 ZRAM";
+                            enabled: root.ready && device != "" && action == "zram-resume";
+                            clicked => { root.preview("zram-resume", false, device); }
+                        }
+                    }
+                }
+                if root.disk-tools : VerticalLayout {
+                    spacing: 7px;
+                    property <string> op: root.disk-choices[ntfs-operation.current-index].op;
+                    property <bool> folder: op == "ntfs-rollback";
+                    property <bool> gpt: op == "ntfs-boot-capture" || op == "ntfs-windows-recovery";
+                    property <[CommandChoice]> devices: gpt ? root.ntfs-partitions : root.ntfs-volumes;
+                    property <bool> loading: root.busy;
+                    property <int> mode: root.system-group;
+                    property <bool> manual: ntfs-picker.current-index == 1;
+                    property <bool> picked: ntfs-picker.current-index >= 2 && ntfs-picker.current-index < devices.length;
+                    property <bool> needs-offline: op != "ntfs-unmount" && op != "ntfs-hibernation" && op != "ntfs-windows-recovery";
+                    property <bool> mounted: picked && devices[ntfs-picker.current-index].op == "mounted";
+                    property <bool> blocked: picked && (needs-offline ? mounted : !mounted && op != "ntfs-windows-recovery");
+                    property <string> target: folder || manual ? ntfs-input.text : picked ? devices[ntfs-picker.current-index].target : "";
+                    function clear-target() {
+                        ntfs-picker.current-index = 0;
+                        ntfs-input.text = "";
+                    }
+                    changed loading => { self.clear-target(); }
+                    changed mode => { ntfs-operation.current-index = 0; self.clear-target(); }
+                    changed op => { self.clear-target(); }
+                    ntfs-operation := ComboBox {
+                        enabled: root.ready;
+                        accessible-label: root.english ? "Disk action" : "磁盘操作";
+                        model: root.menu-labels(root.disk-choices, root.english);
+                    }
+                    ntfs-picker := ComboBox {
+                        visible: !folder;
+                        height: folder ? 0px : 38px;
+                        enabled: root.ready && devices.length > 1;
+                        accessible-label: root.english ? "NTFS partition" : "NTFS 分区";
+                        model: root.menu-labels(devices, root.english);
+                        selected(_) => { ntfs-input.text = ""; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        if !folder && !manual : Text {
+                            color: blocked ? root.theme-colors.accent : root.theme-colors.muted;
+                            horizontal-stretch: 1;
+                            wrap: word-wrap;
+                            text: blocked ? (mounted ? (root.english ? "Unmount the selected partition first." : "该操作需要先在文件管理器中卸载所选分区。")
+                                    : (root.english ? "Requires a Toolbox read-only mount." : "此操作仅适用于工具箱创建的临时只读挂载。"))
+                                : devices.length == 2 && !root.busy ? (gpt ? (root.english ? "No GPT NTFS partition found. Check the disk and refresh." : "未找到可用的 GPT NTFS 分区，请检查磁盘后刷新。")
+                                    : (root.english ? "No NTFS partition found. Check the disk and refresh." : "未找到可用的 NTFS 分区，请检查磁盘后刷新。"))
+                                : op == "ntfs-windows-recovery" ? (root.english ? "GPT data partitions only. Back up first. Run the exported script in Windows." : "仅限 GPT 数据分区。先备份，再到 Windows 中运行导出的脚本。")
+                                : op == "ntfs-unmount" || op == "ntfs-hibernation" ? (root.english ? "Only for temporary mounts created here." : "仅适用于工具箱创建的临时只读挂载。")
+                                : root.system-group == 3 ? (root.english ? "Read-only. Unmount the partition first." : "先卸载分区。此操作只读取数据，不改写磁盘。")
+                                : (root.english ? "Use an unmounted NTFS volume. Existing entries are preserved." : "选择未挂载的 NTFS 分区。保留已有挂载配置，不强制改成读写。");
+                        }
+                        ntfs-input := LineEdit {
+                            visible: folder || manual;
+                            min-width: 90px;
+                            horizontal-stretch: 1;
+                            enabled: root.ready;
+                            placeholder-text: folder ? (root.english ? "Draft folder name" : "草稿目录名") : gpt ? "GPT-PARTUUID|NTFS-UUID" : "NTFS UUID";
+                        }
+                        Button {
+                            text: root.english ? "Preview" : "预览操作";
+                            enabled: root.ready && op != "" && target != "" && !blocked;
+                            clicked => { root.preview(op, false, target); }
+                        }
+                    }
+                }
+                if !root.limited-architecture && ((root.page == 4 && root.system-group == 2) || (root.page == 7 && root.clover-only)) : VerticalLayout {
+                    spacing: 6px;
+                    property <string> action: root.esp-choices[esp-operation.current-index].op;
+                    property <bool> verify: action == "clover-esp-verify";
+                    property <bool> migrate: action == "clover-upstream-migrate" || action == "clover-upstream-migrate-display";
+                    property <bool> paired: verify || migrate;
+                    esp-operation := ComboBox {
+                        enabled: root.ready;
+                        model: root.menu-labels(root.esp-choices, root.english);
+                        selected(_) => { esp-input.text = ""; esp-backup.text = ""; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        esp-input := LineEdit {
+                            min-width: 110px;
+                            horizontal-stretch: 1;
+                            enabled: root.ready;
+                            placeholder-text: migrate || action == "clover-upstream-candidate" ? "/path/CloverV2-5176.zip"
+                                : action == "clover-release-stage" ? "/path/CLOVERX64.efi.zip"
+                                : action == "clover-release-rehearse" || action == "clover-release-verify" ? "clover-release-…"
+                                : action == "clover-esp-rehearse" ? "esp-files-…"
+                                : action == "clover-rehearse" ? "clover-…" : "/esp, /efi, /boot/efi";
+                        }
+                        esp-backup := LineEdit {
+                            visible: paired;
+                            width: paired ? 165px : 0px;
+                            enabled: root.ready && paired;
+                            placeholder-text: verify ? "esp-files-…" : "clover-…";
+                        }
+                        Button {
+                            text: root.english ? "Preview" : "预览操作";
+                            enabled: root.ready && esp-input.text != "" && (!paired || esp-backup.text != "");
+                            clicked => { root.preview(action, false, esp-input.text + (paired ? "|" + esp-backup.text : "")); }
+                        }
+                    }
+                }
+                if root.page == 8 : VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        if root.calibrate-sticks : Button {
+                            text: root.english ? "Calibrate Deck thumbsticks" : "校准 Deck 摇杆";
+                            enabled: !root.busy && !root.confirming;
+                            clicked => { root.preview("deck-calibrate-sticks", false, ""); }
+                        }
+                        if root.calibrate-triggers : Button {
+                            text: root.english ? "Calibrate Deck triggers" : "校准 Deck 扳机";
+                            enabled: !root.busy && !root.confirming;
+                            clicked => { root.preview("deck-calibrate-triggers", false, ""); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button {
+                            text: root.english ? "Preview Steam hosts cleanup draft" : "预览 Steam hosts 清理草稿";
+                            enabled: !root.busy && !root.confirming;
+                            clicked => { root.preview("hosts-steam-draft", false, ""); }
+                        }
+                    }
+                }
+                if root.page == 7 : VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        settings-source := LineEdit {
+                            min-width: 90px;
+                            enabled: !root.busy && !root.confirming;
+                            horizontal-stretch: 2;
+                            placeholder-text: root.english ? "/esp or clover- backup" : "/esp 或 clover- 备份";
+                        }
+                        resolution := ComboBox {
+                            enabled: !root.busy && !root.confirming;
+                            model: root.english ? ["Keep resolution", "1280x800", "1920x1080", "1920x1200", "2560x1600"]
+                                                : ["保留分辨率", "1280x800", "1920x1080", "1920x1200", "2560x1600"];
+                        }
+                        seconds := LineEdit {
+                            min-width: 90px;
+                            enabled: !root.busy && !root.confirming;
+                            placeholder-text: root.english ? "Seconds or -" : "秒数或 -";
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        default-volume := LineEdit {
+                            min-width: 90px;
+                            enabled: !root.busy && !root.confirming;
+                            placeholder-text: root.english ? "Default volume or -" : "默认卷或 -";
+                        }
+                        theme := LineEdit {
+                            min-width: 90px;
+                            enabled: !root.busy && !root.confirming;
+                            placeholder-text: root.english ? "Theme or -" : "主题或 -";
+                        }
+                        Button {
+                            text: root.english ? (root.narrow ? "Preview" : "Preview settings draft") : "预览配置草稿";
+                            enabled: !root.busy && !root.confirming;
+                            clicked => { root.preview("clover-settings-draft", false, settings-source.text + "|" + (seconds.text == "" ? "-" : seconds.text) + "|" + (default-volume.text == "" ? "-" : default-volume.text) + "|" + (theme.text == "" ? "-" : theme.text) + "|" + (resolution.current-index <= 0 ? "-" : resolution.current-value)); }
+                        }
+                    }
+                }
+                if root.page == 7 : HorizontalLayout {
+                    Button {
+                        text: root.english ? "Add Desktop shortcut" : "添加桌面快捷方式";
+                        enabled: !root.busy && !root.confirming;
+                        clicked => { root.preview("clover-settings-shortcut", false, ""); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                if root.clover-vendor-available : VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        vendor-efi-mount := ComboBox {
+                            model: root.clover-vendor-mounts;
+                            enabled: !root.busy && !root.confirming;
+                        }
+                        vendor-tree-id := LineEdit {
+                            min-width: 90px;
+                            horizontal-stretch: 1;
+                            enabled: !root.busy && !root.confirming;
+                            placeholder-text: root.vendor-choices[vendor-efi-operation.current-index].op == "clover-vendor-install-new" ? "clover-vendor-ID" : "clover-vinstall-ID";
+                        }
+                        vendor-backup-id := LineEdit {
+                            min-width: 90px;
+                            horizontal-stretch: 1;
+                            enabled: !root.busy && !root.confirming && root.vendor-choices[vendor-efi-operation.current-index].op == "clover-vendor-install-new";
+                            placeholder-text: root.vendor-choices[vendor-efi-operation.current-index].op == "clover-vendor-install-new" ? "esp-files-ID" : "";
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        vendor-efi-operation := ComboBox {
+                            enabled: !root.busy && !root.confirming;
+                            model: root.menu-labels(root.vendor-choices, root.english);
+                        }
+                        Button {
+                            text: root.english ? "Preview secondary EFI" : "预览次要 EFI 操作";
+                            enabled: !root.busy && !root.confirming && vendor-efi-mount.current-index > 0 && vendor-tree-id.text != "" && (root.vendor-choices[vendor-efi-operation.current-index].op == "clover-vendor-install-park" || vendor-backup-id.text != "");
+                            clicked => { root.preview(root.vendor-choices[vendor-efi-operation.current-index].op, false, vendor-efi-mount.current-value + "|" + vendor-tree-id.text + (root.vendor-choices[vendor-efi-operation.current-index].op == "clover-vendor-install-new" ? "|" + vendor-backup-id.text : "")); }
+                        }
+                    }
+                }
+                if root.clover-live-available : VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        efi-mount := ComboBox {
+                            model: root.clover-mounts;
+                            enabled: !root.busy && !root.confirming;
+                        }
+                        live-draft := LineEdit {
+                            min-width: 90px;
+                            text <=> root.clover-draft-id;
+                            horizontal-stretch: 1;
+                            enabled: !root.busy && !root.confirming;
+                            placeholder-text: root.english ? "clover-settings- draft folder name" : "clover-settings- 草稿目录名";
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button {
+                            text: root.english ? "Preview EFI apply" : "预览应用到 EFI";
+                            enabled: !root.busy && !root.confirming && live-draft.text != "" && efi-mount.current-index > 0;
+                            clicked => { root.preview("clover-settings-apply", false, efi-mount.current-value + "|" + live-draft.text); }
+                        }
+                        Button {
+                            text: root.english ? "Preview rollback" : "预览撤销";
+                            enabled: !root.busy && !root.confirming && live-draft.text != "" && efi-mount.current-index > 0;
+                            clicked => { root.preview("clover-settings-rollback", false, efi-mount.current-value + "|" + live-draft.text); }
+                        }
+                    }
+                }
+
             }
         }
-        if !root.about && (root.page == 5 || root.page == 6) : HorizontalLayout {
-            spacing: 8px;
-            Button {
-                text: root.english ? "Official Decky catalogue (online)" : "官方 Decky 目录（联网）";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.load(6); }
+        if !root.about && root.grouped && !(root.height < 450px && root.reviewing) : VerticalLayout {
+            property <int> section: root.page == 5 ? root.gaming-group : root.disk-tools ? 1 : root.system-group;
+            property <string> status: section >= root.tab-reports.length ? ""
+                : root.english ? root.tab-reports[section].en : root.tab-reports[section].zh;
+            vertical-stretch: 1;
+            spacing: 6px;
+            if root.height >= 520px && !root.reviewing : Text {
+                text: root.english ? "Local status" : "本机状态";
+                color: root.theme-colors.muted;
+                font-weight: 600;
             }
-            if root.page == 6 : Button {
-                text: root.english ? "Back to gaming" : "返回游戏平台";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.load(5); }
-            }
-            Rectangle { horizontal-stretch: 1; }
-        }
-        if !root.about && root.page == 6 : HorizontalLayout {
-            spacing: 8px;
-            store-target := LineEdit {
-                horizontal-stretch: 1;
-                enabled: !root.busy && !root.confirming;
-                placeholder-text: "ID@VERSION#FOLDER";
-            }
-            Button {
-                text: root.english ? "Preview install" : "预览安装";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(21, false, store-target.text); }
-            }
-            Button {
-                text: root.english ? "Preview update" : "预览更新";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(22, false, store-target.text); }
-            }
-        }
-        if !root.about && root.page == 5 : HorizontalLayout {
-            spacing: 8px;
-            lsfg-operation := ComboBox {
-                model: root.english ? ["Install LSFG-VK for Flatpak Steam", "Remove own LSFG-VK 24.08", "Remove own LSFG-VK 25.08", "Stage native LSFG-VK", "Park native LSFG-VK", "Restore native LSFG-VK"]
-                                    : ["为 Flatpak Steam 安装 LSFG-VK", "卸载工具箱安装的 LSFG-VK 24.08", "卸载工具箱安装的 LSFG-VK 25.08", "暂存原生 LSFG-VK", "移出原生 LSFG-VK", "恢复原生 LSFG-VK"];
-                enabled: !root.busy && !root.confirming;
-                horizontal-stretch: 1;
-            }
-            Button {
-                text: root.english ? "Preview graphics layer" : "预览图形扩展操作";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(lsfg-operation.current-index == 0 ? 67 : lsfg-operation.current-index < 3 ? 68 : 66 + lsfg-operation.current-index, false,
-                    lsfg-operation.current-index == 0 ? "auto" : lsfg-operation.current-index == 1 ? "24.08" : lsfg-operation.current-index == 2 ? "25.08" : ""); }
-            }
-        }
-        if !root.about && root.page == 5 : HorizontalLayout {
-            spacing: 8px;
-            launcher-vendor := ComboBox {
-                enabled: !root.busy && !root.confirming;
-                model: ["Ubisoft Connect", "Epic Games", "Battle.net"];
-            }
-            launcher-op := ComboBox {
-                horizontal-stretch: 1;
-                enabled: !root.busy && !root.confirming;
-                model: root.english ? ["Install official launcher", "Open launcher", "Park prefix", "Restore prefix", "Download EXE only (Bottles)"]
-                                     : ["安装官方启动器", "打开启动器", "移出前缀", "恢复前缀", "只下载 EXE（Bottles）"];
-            }
-            Button {
-                text: root.english ? "Preview launcher action" : "预览启动器操作";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(launcher-op.current-index == 4 ? 105 + launcher-vendor.current-index : 27 + 4 * launcher-vendor.current-index + launcher-op.current-index, false, ""); }
-            }
-        }
-        if !root.about && root.page == 5 && root.decky-service-supported && !root.limited-architecture : HorizontalLayout {
-            spacing: 8px;
-            loader-op := ComboBox {
-                horizontal-stretch: 1;
-                enabled: !root.busy && !root.confirming;
-                model: root.english ? ["Install Decky user service", "Uninstall user service", "Start user service", "Stop user service", "Update stopped Decky Loader", "Roll back stopped Decky Loader", "Park old disabled user unit", "Restore old disabled user unit", "Install without starting", "Enable and start after migration"]
-                                     : ["安装 Decky 用户服务", "卸载用户服务", "启动用户服务", "停止用户服务", "更新已停止的 Decky", "回退已停止的 Decky", "移出旧版已禁用的用户服务", "恢复旧版已禁用的用户服务", "安装但不启动", "迁移后启用并启动"];
-            }
-            Button {
-                text: root.english ? "Preview service action" : "预览服务操作";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(root.decky-service-action(loader-op.current-index), false, ""); }
-            }
-        }
-        if !root.about && root.page == 5 : HorizontalLayout {
-            spacing: 8px;
-            platform := ComboBox {
-                model: ["Epic Games", "Ubisoft Connect", "Battle.net", "Decky Loader", "Lossless Scaling"];
-                enabled: !root.busy && !root.confirming;
-                horizontal-stretch: 1;
-            }
-            Button {
-                text: root.english ? "Install client" : "安装客户端";
-                enabled: !root.busy && !root.confirming && platform.current-index >= 0 && platform.current-index < 5 && platform.current-index != 3;
-                clicked => { root.preview(8, false, platform.current-index == 0 ? "epic" : platform.current-index == 1 ? "ubisoft" : platform.current-index == 4 ? "lossless" : "battlenet"); }
-            }
-            Button {
-                text: root.english ? "Open client" : "打开客户端";
-                enabled: !root.busy && !root.confirming && platform.current-index >= 0 && platform.current-index < 5 && platform.current-index != 3;
-                clicked => { root.preview(9, false, platform.current-index == 0 ? "epic" : platform.current-index == 1 ? "ubisoft" : platform.current-index == 4 ? "lossless" : "battlenet"); }
-            }
-            Button {
-                text: root.english ? "Upstream guide" : "上游指南";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(10, false, platform.current-index == 0 ? "epic" : platform.current-index == 1 ? "ubisoft" : platform.current-index == 2 ? "battlenet" : platform.current-index == 4 ? "lossless" : "decky"); }
-            }
-        }
-        if !root.about && root.page == 5 : HorizontalLayout {
-            spacing: 8px;
-            plugin-op := ComboBox {
-                enabled: !root.busy && !root.confirming;
-                model: root.english ? ["Install plugin ZIP", "Update from ZIP", "Remove plugin", "Restore plugin", "Install LSFG-VK / Framegen", "Update LSFG-VK / Framegen"]
-                                     : ["安装 Decky 插件 ZIP", "从 ZIP 更新", "移出插件", "恢复插件", "安装 LSFG-VK / Framegen", "更新 LSFG-VK / Framegen"];
-            }
-            plugin-target := LineEdit {
-                horizontal-stretch: 1;
-                enabled: !root.busy && !root.confirming;
-                placeholder-text: plugin-op.current-index >= 4 ? "lsfg@/path.zip or framegen@/path.zip"
-                    : plugin-op.current-index < 2 ? "FOLDER@/absolute/package.zip#SHA256"
-                    : (root.english ? "Decky plugin folder" : "Decky 插件目录名");
-            }
-            Button {
-                text: root.english ? "Preview plugin action" : "预览插件操作";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(plugin-op.current-index >= 4 ? 81 + plugin-op.current-index : 17 + plugin-op.current-index, false, plugin-target.text); }
-            }
-        }
-        if !root.about && !root.limited-architecture && root.page == 4 : HorizontalLayout {
-            spacing: 8px;
-            profile := ComboBox {
-                model: root.english ? ["Conservative ZRAM draft", "Balanced ZRAM draft"] : ["保守 ZRAM 草稿", "均衡 ZRAM 草稿"];
-                enabled: !root.busy && !root.confirming;
-                horizontal-stretch: 1;
-            }
-            Button {
-                text: root.english ? "Preview export" : "预览导出";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(11, false, profile.current-index == 0 ? "conservative" : "balanced"); }
-            }
-        }
-        if !root.about && !root.limited-architecture && root.page == 4 : HorizontalLayout {
-            spacing: 8px;
-            zram-device := LineEdit {
-                horizontal-stretch: 1;
-                enabled: !root.busy && !root.confirming;
-                placeholder-text: "zram0";
-            }
-            Button {
-                text: root.english ? "Preview ZRAM pause" : "预览暂停 ZRAM";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(52, false, zram-device.text == "" ? "zram0" : zram-device.text); }
-            }
-            Button {
-                text: root.english ? "Preview ZRAM resume" : "预览恢复 ZRAM";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(53, false, zram-device.text == "" ? "zram0" : zram-device.text); }
-            }
-        }
-        if !root.about && !root.limited-architecture && root.page == 4 && root.windows-detected : HorizontalLayout {
-            spacing: 8px;
-            ntfs-input := LineEdit {
-                horizontal-stretch: 1;
-                enabled: !root.busy && !root.confirming;
-                placeholder-text: root.english ? "NTFS UUID, GPT-PARTUUID|NTFS-UUID, or draft folder" : "NTFS UUID、GPT-PARTUUID|NTFS-UUID，或草稿目录名";
-            }
-            ntfs-operation := ComboBox {
-                enabled: !root.busy && !root.confirming;
-                model: root.english ? ["Mount read-only", "Unmount", "Check without repair", "Persistent mount draft", "Rollback copy", "Register read-only automount", "Remove Toolbox automount", "Read NTFS flags", "Read hibernation marker", "Back up boot sectors","Export Windows repair script"]
-                                    : ["临时只读挂载", "卸载本工具挂载", "只读检查，不修复", "持久挂载草稿", "恢复副本", "登记只读自动挂载", "撤销工具箱自动挂载", "检查 NTFS 状态", "检查休眠标记", "备份引导扇区","导出 Windows 修复脚本"];
-            }
-            Button {
-                text: root.english ? "Preview NTFS action" : "预览 NTFS 操作";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(ntfs-operation.current-index < 3 ? 47 + ntfs-operation.current-index : ntfs-operation.current-index < 5 ? 9 + ntfs-operation.current-index : ntfs-operation.current-index < 7 ? 45 + ntfs-operation.current-index : ntfs-operation.current-index == 7 ? 78 : ntfs-operation.current-index == 8 ? 87 : ntfs-operation.current-index == 9 ? 104 : 128, false, ntfs-input.text); }
-            }
-        }
-        if !root.about && !root.limited-architecture && (root.page == 4 || root.page == 7) : HorizontalLayout {
-            spacing: 8px;
-            clover-input := LineEdit {
-                horizontal-stretch: 1;
-                enabled: !root.busy && !root.confirming;
-                placeholder-text: root.english ? "/esp or clover- backup folder name" : "/esp 或 clover- 备份目录名";
-            }
-            Button {
-                text: root.english ? "Clover backup" : "Clover 备份";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(14, false, clover-input.text); }
-            }
-            Button {
-                text: root.english ? "Rehearse restore" : "恢复演练";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(15, false, clover-input.text); }
-            }
-        }
-        if !root.about && !root.limited-architecture && (root.page == 4 || root.page == 7) : HorizontalLayout {
-            spacing: 8px;
-            esp-input := LineEdit {
-                horizontal-stretch: 1;
-                enabled: !root.busy && !root.confirming;
-                placeholder-text: esp-operation.current-index >= 7
-                    ? (root.english ? "/absolute/CloverV2-5176.zip|clover-backup ID" : "官方 ZIP 绝对路径|clover- 备份目录名")
-                    : (root.english ? "EFI path, backup ID, or release ZIP path" : "EFI 路径、备份目录名或 ZIP 路径");
-            }
-            esp-operation := ComboBox {
-                enabled: !root.busy && !root.confirming;
-                model: root.english ? ["Whole EFI backup", "Rehearse files", "Verify mounted EFI", "Stage official Clover ZIP", "Verify staged Clover", "Prepare isolated Clover VM", "Prepare full official tree", "Carry over menu settings", "Menu and resolution"]
-                                    : ["完整 EFI 备份", "文件恢复演练", "校验 EFI 文件", "保存 Clover 引导文件", "校验 Clover 文件", "生成 Clover 演练文件", "准备官方整套文件", "迁移菜单偏好", "迁移菜单和分辨率"];
-            }
-            Button {
-                text: root.english ? "Preview EFI action" : "预览 EFI 操作";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(esp-operation.current-index == 8 ? 114 : esp-operation.current-index <= 5 ? 79 + esp-operation.current-index : 90 + esp-operation.current-index, false, esp-input.text); }
-            }
-        }
-        if !root.about && !root.limited-architecture && root.page == 4 : HorizontalLayout {
-            spacing: 8px;
-            Button {
-                text: root.english ? "Clover settings" : "Clover 引导设置";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.load(7); }
-            }
-            Button {
-                text: root.english ? "Device & Hosts tools" : "设备与 Hosts 工具";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.load(8); }
-            }
-        }
-        if !root.about && root.page == 8 : HorizontalLayout {
-            spacing: 8px;
-            if root.calibrate-sticks : Button {
-                text: root.english ? "Calibrate Deck thumbsticks" : "校准 Deck 摇杆";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(54, false, ""); }
-            }
-            if root.calibrate-triggers : Button {
-                text: root.english ? "Calibrate Deck triggers" : "校准 Deck 扳机";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(55, false, ""); }
-            }
-            Button {
-                text: root.english ? "Preview Steam hosts cleanup draft" : "预览 Steam hosts 清理草稿";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(56, false, ""); }
-            }
-        }
-        if !root.about && root.page == 7 : HorizontalLayout {
-            spacing: 8px;
-            settings-source := LineEdit {
-                enabled: !root.busy && !root.confirming;
-                horizontal-stretch: 2;
-                placeholder-text: root.english ? "/esp or clover- backup" : "/esp 或 clover- 备份";
-            }
-            resolution := ComboBox {
-                enabled: !root.busy && !root.confirming;
-                model: root.english ? ["Keep resolution", "1280x800", "1920x1080", "1920x1200", "2560x1600"]
-                                    : ["保留分辨率", "1280x800", "1920x1080", "1920x1200", "2560x1600"];
-            }
-            seconds := LineEdit {
-                enabled: !root.busy && !root.confirming;
-                placeholder-text: root.english ? "Seconds or -" : "秒数或 -";
-            }
-            default-volume := LineEdit {
-                enabled: !root.busy && !root.confirming;
-                placeholder-text: root.english ? "Default volume or -" : "默认卷或 -";
-            }
-            theme := LineEdit {
-                enabled: !root.busy && !root.confirming;
-                placeholder-text: root.english ? "Theme or -" : "主题或 -";
-            }
-            Button {
-                text: root.english ? "Preview settings draft" : "预览配置草稿";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(46, false, settings-source.text + "|" + (seconds.text == "" ? "-" : seconds.text) + "|" + (default-volume.text == "" ? "-" : default-volume.text) + "|" + (theme.text == "" ? "-" : theme.text) + "|" + (resolution.current-index <= 0 ? "-" : resolution.current-value)); }
-            }
-        }
-        if !root.about && root.page == 7 : HorizontalLayout {
-            Button {
-                text: root.english ? "Add Desktop shortcut" : "添加桌面快捷方式";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(91, false, ""); }
-            }
-            Rectangle { horizontal-stretch: 1; }
-        }
-        if root.clover-vendor-available : HorizontalLayout {
-            spacing: 8px;
-            vendor-efi-mount := ComboBox {
-                model: root.clover-vendor-mounts;
-                enabled: !root.busy && !root.confirming;
-            }
-            vendor-tree-id := LineEdit {
-                horizontal-stretch: 1;
-                enabled: !root.busy && !root.confirming;
-                placeholder-text: vendor-efi-operation.current-index == 0 ? "clover-vendor-ID" : "clover-vinstall-ID";
-            }
-            vendor-backup-id := LineEdit {
-                horizontal-stretch: 1;
-                enabled: !root.busy && !root.confirming && vendor-efi-operation.current-index == 0;
-                placeholder-text: vendor-efi-operation.current-index == 0 ? "esp-files-ID" : "";
-            }
-            vendor-efi-operation := ComboBox {
-                enabled: !root.busy && !root.confirming;
-                model: root.english ? ["First full install", "Park initial install"] : ["首次整套安装", "撤回首次安装"];
-            }
-            Button {
-                text: root.english ? "Preview secondary EFI" : "预览次要 EFI 操作";
-                enabled: !root.busy && !root.confirming && vendor-efi-mount.current-index > 0 && vendor-tree-id.text != "" && (vendor-efi-operation.current-index == 1 || vendor-backup-id.text != "");
-                clicked => { root.preview(98 + vendor-efi-operation.current-index, false, vendor-efi-mount.current-value + "|" + vendor-tree-id.text + (vendor-efi-operation.current-index == 0 ? "|" + vendor-backup-id.text : "")); }
-            }
-        }
-        if root.clover-live-available : HorizontalLayout {
-            spacing: 8px;
-            efi-mount := ComboBox {
-                model: root.clover-mounts;
-                enabled: !root.busy && !root.confirming;
-            }
-            live-draft := LineEdit {
-                text <=> root.clover-draft-id;
-                horizontal-stretch: 1;
-                enabled: !root.busy && !root.confirming;
-                placeholder-text: root.english ? "clover-settings- draft folder name" : "clover-settings- 草稿目录名";
-            }
-            Button {
-                text: root.english ? "Preview EFI apply" : "预览应用到 EFI";
-                enabled: !root.busy && !root.confirming && live-draft.text != "" && efi-mount.current-index > 0;
-                clicked => { root.preview(72, false, efi-mount.current-value + "|" + live-draft.text); }
-            }
-            Button {
-                text: root.english ? "Preview rollback" : "预览撤销";
-                enabled: !root.busy && !root.confirming && live-draft.text != "" && efi-mount.current-index > 0;
-                clicked => { root.preview(73, false, efi-mount.current-value + "|" + live-draft.text); }
-            }
-        }
-        if !root.about && !root.clover-only && root.page == 3 : HorizontalLayout {
-            Button {
-                text: root.english ? "Add Toolbox Desktop shortcut" : "添加工具箱桌面快捷方式";
-                enabled: !root.busy && !root.confirming;
-                clicked => { root.preview(92, false, ""); }
-            }
-            Rectangle { horizontal-stretch: 1; }
-        }
-        if !root.about && (root.page == 3 || root.page == 4 || root.page == 5 || root.page == 6 || root.page == 7 || root.page == 8) : VerticalLayout {
-            spacing: 7px;
-            if root.notice-en != "" : TextEdit {
+            TextEdit {
+                vertical-stretch: 1;
+                min-height: 50px;
+                font-size: 14px;
                 read-only: true;
                 wrap: word-wrap;
-                height: 76px;
-                font-size: root.theme-colors.large-type ? 17px : 14px;
-                text: root.english ? root.notice-en : root.notice-zh;
+                text: !root.busy && status != "" ? status : root.english ? root.summary-en : root.summary-zh;
             }
-            if root.confirming || root.cancellable : HorizontalLayout {
+        }
+        if !root.about && root.page >= 3 && !root.confirming && !root.operation-running && root.notice-en != "" : VerticalLayout {
+            spacing: 7px;
+            if root.notice-en != "" : HorizontalLayout {
                 spacing: 8px;
-                if root.confirming : Button {
-                    text: root.english ? "Apply" : "确认执行";
-                    primary: true;
-                    clicked => { root.confirm(); }
+                height: root.short-notice ? 44px : min(root.height * 0.18, 155px);
+                TextEdit {
+                    horizontal-stretch: 1;
+                    read-only: true;
+                    wrap: word-wrap;
+                    font-size: 14px;
+                    text: root.english ? root.notice-en : root.notice-zh;
                 }
-                Button {
-                    text: root.english ? "Cancel" : "取消";
-                    clicked => {
-                        if (root.confirming) { root.reject(); }
-                        else { root.cancel-operation(); }
-                    }
+                if root.ready && root.task-result && !root.clover-only : Button {
+                    text: root.offer-restore && root.page != 10 ? (root.english ? "Backups" : "查看备份") : (root.english ? "Tasks" : "任务中心");
+                    clicked => { root.load(root.offer-restore && root.page != 10 ? 10 : 11); }
+                }
+                if root.ready : Button {
+                    text: root.english ? "Dismiss" : "关闭";
+                    clicked => { root.notice-zh = ""; root.notice-en = ""; }
                 }
             }
         }
-        if root.about : Rectangle {
-            background: #f6faff;
-            border-radius: 8px;
+        if root.about : ScrollView {
             vertical-stretch: 1;
-            AboutSlint {}
+            viewport-width: self.width;
+            mouse-drag-pan-enabled: true;
+            VerticalLayout {
+                width: parent.viewport-width - 16px;
+                alignment: start;
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    Image { source: root.icon; width: 48px; height: 48px; }
+                    Text {
+                        text: "SteamOS Toolbox   " + root.product-version;
+                        color: root.theme-colors.accent;
+                        font-size: 21px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+                Text { text: root.host-description; color: root.theme-colors.title; wrap: word-wrap; }
+                Text {
+                    text: root.english ? "For SteamOS desktop mode. See README.md next to the application for instructions, PROGRESS.md for changes, and licenses/ for third-party notices."
+                        : "适用于 SteamOS 桌面模式。程序目录中的 README.md 提供使用说明，PROGRESS.md 记录版本变化，licenses/ 包含第三方许可。";
+                    color: root.theme-colors.muted;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    height: 150px;
+                    background: root.theme-colors.muted.with-alpha(0.06);
+                    border-radius: 8px;
+                    attribution := AboutSlint {}
+                }
+            }
         }
         if !root.about && !root.clover-only && root.page == 0 && root.startup-update-en != "" : Text {
             text: root.english ? root.startup-update-en : root.startup-update-zh;
             color: root.theme-colors.title;
-            font-size: root.theme-colors.large-type ? 16px : 13px;
+            font-size: 13px;
             wrap: word-wrap;
         }
-        Text {
+        if root.height >= 600px && root.page >= 4 && root.page <= 8 && root.page != 6 && !root.reviewing : Text {
+            wrap: word-wrap;
             text: root.english ? "The Toolbox runs without sudo. Review the target before applying changes." : "工具箱不以管理员身份运行。确认前请核对目标。";
             color: root.theme-colors.muted;
-            font-size: root.theme-colors.large-type ? 16px : 13px;
+            font-size: 13px;
+        }
+    }
+
+    // Keep the underlying form alive so cancel preserves the selection.
+    if root.confirming : Rectangle {
+        background: root.theme-colors.background;
+        TouchArea {}
+        Rectangle {
+            width: min(760px, root.width - 2 * root.inset);
+            height: min(440px, root.height - root.drag-height - root.gap - root.inset);
+            y: max(root.drag-height + root.gap, (root.height - self.height) / 2);
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: root.theme-colors.muted.with-alpha(0.22);
+            background: root.theme-colors.muted.with-alpha(0.06);
+            VerticalLayout {
+                padding: root.compact ? 14px : 22px;
+                spacing: root.compact ? 10px : 16px;
+                Text {
+                    text: root.blocked ? (root.english ? "Cannot continue" : "无法继续")
+                        : root.page == 13 && !root.manage-proton ? (root.english ? "4   Review installation" : "4   核对安装方案")
+                        : root.page == 9 ? (root.english ? "2   Review backup and location" : "2   核对备份内容和位置")
+                        : root.page == 10 && root.purge-preview ? (root.english ? "Permanent deletion" : "永久删除备份")
+                        : root.page == 10 ? (root.english ? "2   Review restore target" : "2   核对恢复目标")
+                        : (root.english ? "Review changes" : "核对操作");
+                    color: root.theme-colors.accent;
+                    font-size: root.compact ? 18px : 22px;
+                    font-weight: 700;
+                }
+                TextEdit {
+                    read-only: true;
+                    wrap: word-wrap;
+                    min-height: 0px;
+                    vertical-stretch: 1;
+                    font-size: 15px;
+                    text: root.english ? root.notice-en : root.notice-zh;
+                }
+                HorizontalLayout {
+                    height: root.touch ? 50px : 42px;
+                    spacing: 12px;
+                    if !root.blocked : Button {
+                        enabled: !root.busy;
+                        text: root.page == 9 ? (root.english ? "Back up" : "确认备份")
+                            : root.page == 10 && root.purge-preview ? (root.english ? "Delete permanently" : "确认永久删除")
+                            : root.page == 10 ? (root.english ? "Restore" : "确认恢复")
+                            : root.page == 13 && !root.manage-proton ? (root.english ? "Install" : "确认安装")
+                            : (root.english ? "Apply" : "确认执行");
+                        primary: !(root.page == 10 && root.purge-preview);
+                        clicked => { root.confirm(); }
+                    }
+                    Button {
+                        enabled: !root.busy;
+                        text: root.blocked ? (root.english ? "Back" : "返回列表") : (root.english ? "Cancel" : "取消");
+                        clicked => { root.reject(); }
+                    }
+                }
+            }
+        }
+    }
+    Timer {
+        interval: 1s;
+        running: root.operation-running;
+        triggered => { root.elapsed = root.task-seconds(); }
+    }
+    if root.operation-running : Rectangle {
+        background: root.theme-colors.background;
+        TouchArea {}
+        Rectangle {
+            width: min(640px, root.width - 2 * root.inset);
+            height: min(284px, root.height - root.drag-height - root.gap - root.inset);
+            y: max(root.drag-height + root.gap, (root.height - self.height) / 2);
+            background: root.theme-colors.muted.with-alpha(0.075);
+            border-radius: 14px;
+            VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: root.english ? root.task-title-en : root.task-title-zh;
+                        color: root.theme-colors.title;
+                        font-weight: 700;
+                        font-size: 20px;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.english ? root.elapsed + " s elapsed" : "已用 " + root.elapsed + " 秒";
+                        color: root.theme-colors.accent;
+                    }
+                }
+                ProgressIndicator { indeterminate: true; height: 6px; }
+                Text {
+                    text: root.english ? root.notice-en : root.notice-zh;
+                    color: root.theme-colors.title;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.cancellable || root.stopping
+                        ? (root.english ? "Cancellation may leave changes. Check the result before retrying." : "取消不保证回退，请在任务结束后核对实际状态。")
+                        : (root.english ? "This step cannot be cancelled. Wait for the result." : "此操作不支持中途取消，请等待结果。");
+                    color: root.theme-colors.muted;
+                    wrap: word-wrap;
+                }
+                if root.cancellable || root.stopping : Button {
+                    height: 44px;
+                    text: root.stopping ? (root.english ? "Waiting for result…" : "等待执行结果……") : (root.english ? "Request cancellation" : "请求取消");
+                    enabled: root.cancellable;
+                    clicked => { root.cancel-operation(); }
+                }
+            }
+        }
+    }
+    if root.modal : HorizontalLayout {
+        x: root.inset;
+        y: root.inset;
+        height: window-buttons.height;
+        spacing: 9px;
+        Image { source: root.icon; width: 28px; image-fit: contain; }
+        Text { text: "SteamOS Toolbox"; vertical-alignment: center; font-size: 16px; color: root.theme-colors.title; }
+    }
+    window-buttons := WindowActions {
+        x: root.width - root.inset - self.width;
+        y: header.y + (header.height - self.height) / 2;
+        english: root.english;
+        compact: root.compact;
+        maximized: root.maximized;
+        can-close: !root.operation-running;
+        ink: root.theme-colors.title;
+        accent: root.theme-colors.accent;
+        minimize => { root.minimize-window(); }
+        maximize => { root.toggle-maximize(); }
+        close-window => { root.close-window(); }
+    }
+    if root.resize-available : TouchArea {
+        width: root.grip-size;
+        height: self.width;
+        x: root.width - self.width;
+        y: root.height - self.height;
+        mouse-cursor: se-resize;
+        Image {
+            width: min(root.inset, 17px);
+            height: self.width;
+            x: parent.width - self.width - 3px;
+            y: self.x;
+            source: @image-url("icons/resize.svg");
+            colorize: parent.has-hover ? root.theme-colors.accent : root.theme-colors.muted;
         }
     }
 }

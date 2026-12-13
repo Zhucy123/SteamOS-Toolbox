@@ -52,7 +52,7 @@ for alias in steamdeck-toolbox clover-settings; do
   [[ -L "./$alias" && $(readlink "./$alias") == steamos-toolbox ]]
 done
 export HOME="$work/home" XDG_RUNTIME_DIR="$work/run"
-export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
 mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR"
 export SLINT_BACKEND=winit-software
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET LD_PRELOAD LD_LIBRARY_PATH
@@ -136,6 +136,15 @@ app_shortcut="$HOME/我的 桌面/org.steamos_toolbox.Toolbox.desktop"
 [[ -f "$app_shortcut" && ! -L "$app_shortcut" && $(stat -c %a "$app_shortcut") == 700 ]]
 grep -Fx 'Exec="'"$shortcut_binary"'"' "$app_shortcut"
 
+for file in "$shortcut" "$app_shortcut"; do
+  grep -Fx "Icon=org.steamos_toolbox.Toolbox" "$file"
+  grep -Fx "StartupWMClass=$(basename "$file" .desktop)" "$file"
+done
+"$shortcut_binary" --register-desktop-icons --apply
+test -s "$XDG_DATA_HOME/icons/hicolor/scalable/apps/org.steamos_toolbox.Toolbox.svg"
+for id in org.steamos_toolbox.Toolbox org.steamos_toolbox.CloverSettings; do
+  grep -Fx "NoDisplay=true" "$XDG_DATA_HOME/applications/$id.desktop"
+done
 app_before=$(sha256sum "$app_shortcut")
 
 # Legacy install_gui.sh used ~/Desktop independently of the XDG Desktop.
@@ -258,49 +267,33 @@ xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" bash -ceu '
     printf "language=zh\nappearance=dark\n" > "$settings"
     start "$1"
     pixel 101720
-    xdotool mousemove --window "$window" "$((width - 250))" 51 click 1
+    xdotool mousemove --window "$window" "$((width - 398))" 38 click 1
     sleep 0.2
-    while read -r id color; do
-      xdotool key --clearmodifiers Down
-      saved "$id"
-      pixel "$color"
-    done <<THEMES
-light eef3f7
-bru fffbe6
-cyber 110a1d
-mat fff7ff
-hc 000000
-neon 08131b
-lea 2a1a12
-comic faf4db
-holo 081722
-dock 102837
-settings f1f2f9
-metro 132a23
-THEMES
-    xdotool key Return
+    xdotool key --clearmodifiers Down Return
+    saved light
+    pixel eef3f7
     stop
     start "$1"
-    saved metro
-    pixel 132a23
-    xdotool mousemove --window "$window" "$((width - 55))" 51 click 1
+    saved light
+    pixel eef3f7
+    xdotool mousemove --window "$window" "$((width - 246))" 38 click 1
     sleep 0.2
     xdotool key --clearmodifiers Down Return
     saved_language en
-    saved metro
-    pixel 132a23
-    # After switching languages the picker must still be positioned on metro.
-    xdotool mousemove --window "$window" "$((width - 250))" 51 click 1
+    saved light
+    pixel eef3f7
+    # After switching languages the picker must still be positioned on light.
+    xdotool mousemove --window "$window" "$((width - 398))" 38 click 1
     sleep 0.2
     xdotool key --clearmodifiers Up Return
-    saved settings
-    pixel f1f2f9
-    xdotool mousemove --window "$window" "$((width - 55))" 51 click 1
+    saved dark
+    pixel 101720
+    xdotool mousemove --window "$window" "$((width - 246))" 38 click 1
     sleep 0.2
     xdotool key --clearmodifiers Down Return
     saved_language system
-    saved settings
-    pixel f1f2f9
+    saved dark
+    pixel 101720
     stop
     rm -- "$capture"
     echo "X11 desktop saved theme and System language without resetting either setting."

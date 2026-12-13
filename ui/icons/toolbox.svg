@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="shell" x1="10" y1="13" x2="49" y2="60" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#76ffe4"/>
+      <stop offset=".53" stop-color="#2cdbdc"/>
+      <stop offset="1" stop-color="#318efa"/>
+    </linearGradient>
+    <linearGradient id="panel" x2="0" y2="1">
+      <stop stop-color="#1d3853"/>
+      <stop offset="1" stop-color="#0a172c"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#shell)" fill-rule="evenodd" d="M17 17v-4a9 9 0 0 1 9-9h12a9 9 0 0 1 9 9v4h4c6 0 10 4 10 10v22c0 6-4 10-10 10H13C7 59 3 55 3 49V27c0-6 4-10 10-10zm7 0h16v-4a2 2 0 0 0-2-2H26a2 2 0 0 0-2 2z"/>
+  <rect x="7" y="24" width="50" height="28" rx="8" fill="url(#panel)"/>
+  <path fill="#efffff" d="M18 30h6v5h5v6h-5v5h-6v-5h-5v-6h5z"/>
+  <circle cx="46.5" cy="34" r="4" fill="#70ffe0"/>
+  <circle cx="38.5" cy="42" r="4" fill="#59bcff"/>
+</svg>

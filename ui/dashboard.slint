@@ -1,0 +1,196 @@
+import { Button } from "std-widgets.slint";
+
+import { ActionTile } from "./action-tile.slint";
+
+export component Dashboard inherits VerticalLayout {
+    in property <length> panel-height;
+    in property <bool> english;
+    in property <bool> limited;
+    in property <bool> ready;
+    in property <color> title;
+    in property <color> muted;
+    in property <color> accent;
+    in property <bool> steam-deck;
+    in property <string> device;
+    in property <string> specs;
+    in property <string> storage;
+    in property <float> usage;
+    in property <string> recent;
+    callback navigate(int);
+    callback details();
+    spacing: root.panel-height < 370px ? 8px : 14px;
+    Rectangle {
+        vertical-stretch: 1;
+        min-height: 96px;
+        max-height: max(176px, root.panel-height * 0.46);
+        background: @linear-gradient(115deg, root.accent.with-alpha(0.16), root.accent.with-alpha(0.035));
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: root.accent.with-alpha(0.22);
+        HorizontalLayout {
+            spacing: 15px;
+            padding: root.width < 700px ? 10px : 19px;
+            if root.width >= 820px : Image {
+                source: root.steam-deck ? @image-url("icons/device.svg") : @image-url("icons/screen.svg");
+                colorize: root.accent;
+                width: 54px;
+                min-height: 54px;
+                vertical-stretch: 1;
+                image-fit: contain;
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.ready ? root.device : (root.english ? "Reading device…" : "正在读取设备……");
+                    font-size: root.width < 690px ? 20px : 28px;
+                    font-weight: 700;
+                    color: root.title;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.specs;
+                    color: root.muted;
+                    font-size: 14px;
+                    overflow: elide;
+                }
+            }
+            if root.storage != "" : VerticalLayout {
+                width: root.width * 0.41;
+                spacing: 8px;
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 5px;
+                    Text {
+                        text: root.english ? "Home · free / total" : "主目录分区 · 可用 / 总容量";
+                        color: root.muted;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    if root.width > 700px : Text {
+                        text: (root.english ? "Used " : "已用 ") + round(100 * root.usage) + "%";
+                        color: root.accent;
+                        font-weight: 600;
+                    }
+                }
+                Text {
+                    text: root.storage;
+                    font-size: root.width < 700px ? 16px : 20px;
+                    font-weight: 600;
+                    color: root.title;
+                    overflow: elide;
+                }
+                Rectangle {
+                    height: 7px;
+                    background: root.muted.with-alpha(0.20);
+                    border-radius: 4px;
+                    Rectangle {
+                        x: 0px;
+                        width: parent.width * root.usage;
+                        background: root.accent;
+                        border-radius: 4px;
+                    }
+                }
+            }
+        }
+    }
+    if root.panel-height >= 335px : Text {
+        height: 26px;
+        text: root.english ? "Quick actions" : "常用操作";
+        font-size: 17px;
+        color: root.title;
+        font-weight: 600;
+    }
+    if root.panel-height >= 200px : HorizontalLayout {
+        spacing: 10px;
+        height: root.panel-height >= 375px ? min(275px, root.panel-height * 0.34) : root.panel-height >= 260px ? 94px : 48px;
+        width: root.width;
+        ActionTile {
+            width: root.limited ? (root.width - 10px) / 2 : (root.width - 30px) / 4;
+            glyph: @image-url("icons/library.svg");
+            label: root.english ? "Get apps" : "安装应用";
+            description: root.english ? "Browse Flatpak apps" : "浏览 Flatpak 软件库";
+            accent: root.accent;
+            title: root.title;
+            muted: root.muted;
+            enabled: root.ready;
+            activated => { root.navigate(12); }
+        }
+        if !root.limited : ActionTile {
+            width: root.limited ? (root.width - 10px) / 2 : (root.width - 30px) / 4;
+            glyph: @image-url("icons/game.svg");
+            label: root.english ? "Back up" : "备份游戏数据";
+            description: root.english ? "Shaders and prefixes" : "着色器和 Proton 前缀";
+            accent: root.accent;
+            title: root.title;
+            muted: root.muted;
+            enabled: root.ready;
+            activated => { root.navigate(9); }
+        }
+        if !root.limited : ActionTile {
+            width: root.limited ? (root.width - 10px) / 2 : (root.width - 30px) / 4;
+            glyph: @image-url("icons/proton.svg");
+            label: root.english ? "Proton" : "安装 Proton";
+            description: root.english ? "Choose a compatibility tool" : "选择兼容层版本";
+            accent: root.accent;
+            title: root.title;
+            muted: root.muted;
+            enabled: root.ready;
+            activated => { root.navigate(13); }
+        }
+        if !root.limited : ActionTile {
+            width: root.limited ? (root.width - 10px) / 2 : (root.width - 30px) / 4;
+            glyph: @image-url("icons/restore.svg");
+            label: root.english ? "Restore" : "恢复备份";
+            description: root.english ? "Recover parked data" : "找回已移出的数据";
+            accent: root.accent;
+            title: root.title;
+            muted: root.muted;
+            enabled: root.ready;
+            activated => { root.navigate(10); }
+        }
+        if root.limited : ActionTile {
+            width: root.limited ? (root.width - 10px) / 2 : (root.width - 30px) / 4;
+            glyph: @image-url("icons/game.svg");
+            label: root.english ? "Storage" : "占用详情";
+            description: root.english ? "Steam libraries" : "Steam 游戏库";
+            accent: root.accent;
+            title: root.title;
+            muted: root.muted;
+            enabled: root.ready;
+            activated => { root.navigate(2); }
+        }
+    }
+    Rectangle {
+        height: root.panel-height >= 375px ? 68px : 44px;
+        background: root.panel-height >= 375px ? root.muted.with-alpha(0.06) : transparent;
+        border-radius: 12px;
+        HorizontalLayout {
+            padding: root.panel-height >= 375px ? 12px : 0px;
+            spacing: 10px;
+            if root.panel-height >= 320px : VerticalLayout {
+                horizontal-stretch: 1;
+                Text {
+                    text: root.english ? "Latest task" : "最近任务";
+                    color: root.accent;
+                }
+                Text {
+                    text: root.recent;
+                    color: root.title;
+                    overflow: elide;
+                }
+            }
+            Button {
+                text: root.english ? "System details" : "系统详情";
+                enabled: root.ready;
+                clicked => { root.details(); }
+            }
+            if !root.limited : Button {
+                text: root.english ? "Platforms & Decky" : "游戏平台与 Decky";
+                enabled: root.ready;
+                clicked => { root.navigate(5); }
+            }
+        }
+    }
+}

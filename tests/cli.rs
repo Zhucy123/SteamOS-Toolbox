@@ -186,6 +186,34 @@ fn zram_export_previews_and_cannot_overwrite_user_data() {
 }
 
 #[test]
+fn advanced_counts_mounted_ntfs_partitions_from_the_same_inventory_as_the_picker() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let lsblk = home.path().join("lsblk");
+    fs::write(&lsblk, r#"#!/bin/sh
+echo '{"blockdevices":[
+ {"name":"sdb1","type":"part","fstype":"ntfs","label":"Game","uuid":"1234567890ABCDEF","mountpoint":"/media/Game","fsavail":2147483648},
+ {"name":"sdc1","type":"part","fstype":"ntfs","uuid":"1234567890ABC111","mountpoint":null},
+ {"name":"sdd1","type":"part","fstype":"exfat","uuid":"1111-2222","mountpoint":"/media/Other"}
+]}'
+"#).unwrap();
+    fs::set_permissions(&lsblk, fs::Permissions::from_mode(0o755)).unwrap();
+    let report = Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+        .args(["--inspect", "advanced", "--en"])
+        .env("HOME", home.path())
+        .env("PATH", home.path())
+        .output()
+        .unwrap();
+    assert!(report.status.success());
+    let text = String::from_utf8(report.stdout).unwrap();
+    assert!(text.contains("Game (sdb1)"));
+    assert!(text.contains("2.0 GiB free"));
+    assert!(text.contains("Mounted NTFS filesystems: 1"), "{text}");
+    assert!(text.contains("sdc1 · 1234567890ABC111"));
+    assert!(!text.contains("sdd1"));
+}
+
+#[test]
 fn ntfs_preview_uses_read_only_target_and_rejects_arbitrary_rollback_paths() {
     use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
@@ -599,6 +627,19 @@ fn curated_flatpak_catalog_resolves_one_stable_candidate_and_never_retries_faile
 printf '%s\n' "$*" >> "$HOME/calls"
 case "$2" in
  list)
+   if [ "$3" = --runtime ]; then
+      addon=org.fcitx.Fcitx5.Addon.ChineseAddons
+      case "$TEST_MODE" in
+        complete|addon-only) printf '%s\t%s\tstable\tuser\n' "$addon" "$ARCH" ;;
+        other) printf '%s\t%s\tstable\tsystem\n%s\tother\tstable\tuser\n%s\t%s\tbeta\tuser\n' "$addon" "$ARCH" "$addon" "$addon" "$ARCH" ;;
+        unreadable) exit 3 ;;
+        malformed) echo missing-fields ;;
+      esac
+      exit 0
+   fi
+   case "$TEST_MODE" in
+     complete|other|app-only|unreadable|malformed) printf 'org.fcitx.Fcitx5\tFcitx 5\t5\tuser\n' ;;
+   esac
    [ "$1" != --system ] || printf 'com.qq.weixin\tWeChat\t1.0\tsystem\n'
    ;;
  remote-ls)
@@ -625,6 +666,7 @@ esac
             .env("PATH", home.path())
             .env("HOME", home.path())
             .env("TEST_MODE", mode)
+            .env("ARCH", std::env::consts::ARCH)
             .output()
             .unwrap()
     };
@@ -660,6 +702,26 @@ esac
     assert!(calls.contains("--user install --noninteractive flathub app/com.qq.weixin//stable app/org.fcitx.Fcitx5//stable runtime/org.fcitx.Fcitx5.Addon.ChineseAddons//stable"));
     assert_eq!(calls.matches(" install ").count(), 1);
     assert_eq!(calls.matches("app/com.qq.weixin").count(), 1);
+
+    let input = &[op, install, "org.fcitx.Fcitx5", "--apply"];
+    for mode in ["app-only", "other"] {
+        assert!(invoke(input, mode).status.success());
+        let calls = read_reset();
+        assert!(calls.contains("--user list --runtime"));
+        assert!(!calls.contains("--user remote-ls --app"));
+        assert!(calls.contains("--user install --noninteractive flathub runtime/org.fcitx.Fcitx5.Addon.ChineseAddons//stable\n"));
+    }
+    assert!(invoke(input, "addon-only").status.success());
+    let calls = read_reset();
+    assert!(!calls.contains("remote-ls --runtime"));
+    assert!(
+        calls.contains("--user install --noninteractive flathub app/org.fcitx.Fcitx5//stable\n")
+    );
+    for mode in ["complete", "unreadable", "malformed"] {
+        assert_eq!(invoke(input, mode).status.success(), mode == "complete");
+        let calls = read_reset();
+        assert!(!calls.contains("remote-ls") && !calls.contains(" install "));
+    }
 
     assert!(
         invoke(&[op, install, wechat, "--system", "--apply"], "")
@@ -714,7 +776,7 @@ case "$2" in
      *application,name,branch*) printf 'com.qq.weixin\tWeChat Vendor\tstable\ncom.tencent.WeChat\tWeChat Beta\tbeta\n' ;;
      *) printf 'com.qq.weixin\tstable\ncom.tencent.WeChat\tstable\n' ;;
    esac ;;
- list) printf 'com.qq.weixin\tWeChat\t1.0\tsystem\n';;
+ list) printf 'com.tencent.WeChat\tWeChat\t1.0\tsystem\n';;
  install) [ "$5" = 'app/com.qq.weixin//stable' ];;
  *) exit 1;;
 esac
@@ -736,6 +798,13 @@ esac
     );
     let rows = String::from_utf8(query.stdout).unwrap();
     assert!(rows.contains("com.qq.weixin\tWeChat Vendor [installed]") && !rows.contains("Beta"));
+    let localized = run(&["--search-flathub", "微信", "--system"]);
+    assert!(localized.status.success());
+    assert!(
+        String::from_utf8(localized.stdout)
+            .unwrap()
+            .contains("com.qq.weixin\tWeChat Vendor [installed]")
+    );
     assert!(!fs::read_to_string(&log).unwrap().contains(" install "));
     assert!(
         run(&["--action", "online-install", "com.qq.weixin", "--system"])
@@ -757,6 +826,77 @@ esac
     let calls = fs::read_to_string(&log).unwrap();
     assert!(calls.contains("--system install --noninteractive flathub app/com.qq.weixin//stable"));
     assert!(!calls.contains("install --noninteractive flathub app/com.tencent.WeChat"));
+}
+
+#[test]
+fn flatpak_launch_rechecks_the_selected_scope_and_uses_the_installed_id() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let fake = home.path().join("flatpak");
+    let calls = home.path().join("calls");
+    let input = home.path().join("input");
+    fs::write(&input, b"toolbox input\n").unwrap();
+    fs::write(
+        &fake,
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/calls"
+if [ "$2" = list ] && [ -f "$HOME/unavailable" ]; then exit 1; fi
+case "$1:$2" in
+  --system:list) printf 'com.qq.QQ\tQQ\t3\tsystem\n' ;;
+  --user:list) printf 'com.tencent.QQ\tQQ\t2\tuser\n' ;;
+  --system:run|--user:run)
+    [ "$#" = 3 ] && [ ! -f "$HOME/refuse" ] || exit 1
+    if read -r input; then exit 2; fi ;;
+  *) exit 3 ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |id: &str, scope: &str, apply: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"));
+        cmd.args(["--action", "flatpak-launch", id, scope])
+            .stdin(fs::File::open(&input).unwrap())
+            .env("HOME", home.path())
+            .env("PATH", home.path());
+        if apply {
+            cmd.arg("--apply");
+        }
+        cmd.output().unwrap()
+    };
+    let preview = run("com.qq.QQ", "--system", false);
+    assert!(preview.status.success());
+    let text = String::from_utf8(preview.stdout).unwrap();
+    assert!(text.contains("com.qq.QQ") && text.contains("system-wide"));
+    for bad in [
+        "--command=sh",
+        "com.qq.QQ/extra",
+        "com.qq.QQ --arg",
+        "com.qq.QQ,com.tencent.QQ",
+        "com.qq.QQ;foo",
+    ] {
+        assert!(!run(bad, "--user", true).status.success());
+    }
+    assert!(!calls.exists());
+    // The same product in another scope must not satisfy the check.
+    assert!(!run("com.qq.QQ", "--user", true).status.success());
+    assert!(!run("com.tencent.QQ", "--system", true).status.success());
+    assert!(run("com.qq.QQ", "--system", true).status.success());
+    assert!(run("com.tencent.QQ", "--user", true).status.success());
+    fs::write(home.path().join("refuse"), b"").unwrap();
+    assert!(!run("com.qq.QQ", "--system", true).status.success());
+    fs::write(home.path().join("unavailable"), b"").unwrap();
+    assert!(!run("com.qq.QQ", "--system", true).status.success());
+    let log = fs::read_to_string(calls).unwrap();
+    let launched: Vec<_> = log.lines().filter(|line| line.contains(" run ")).collect();
+    assert_eq!(
+        launched,
+        [
+            "--system run com.qq.QQ",
+            "--user run com.tencent.QQ",
+            "--system run com.qq.QQ"
+        ]
+    );
 }
 
 #[test]
@@ -1982,12 +2122,12 @@ fn legacy_preferences_import_is_explicit_and_does_not_replace_new_settings() {
     let preview = invoke(&[]);
     assert!(preview.status.success());
     let stdout = String::from_utf8(preview.stdout).unwrap();
-    assert!(stdout.contains("language=system") && stdout.contains("appearance=comic"));
+    assert!(stdout.contains("language=system") && stdout.contains("appearance=light"));
     assert!(!stdout.contains("private") && !xdg.exists());
     assert!(invoke(&["--apply"]).status.success());
     assert_eq!(
         fs::read_to_string(&new).unwrap(),
-        "language=system\nappearance=comic\n"
+        "language=system\nappearance=light\n"
     );
     fs::write(&new, "language=en\nappearance=light\n").unwrap();
     assert!(!invoke(&["--apply"]).status.success());
@@ -2314,4 +2454,47 @@ fn offline_install_has_no_unsigned_fallback_or_implicit_apply() {
         assert!(!out.status.success());
         assert!(!dest.exists());
     }
+}
+
+#[test]
+fn failed_or_incomplete_inventory_never_reports_a_valid_subset() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let fake = home.path().join("flatpak");
+    for body in [
+        "exit 1",
+        "printf 'org.x.App\\tX\\t1\\tuser\\norg.y.App\\tY\\t2\\n'",
+    ] {
+        fs::write(&fake, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+            .args(["--inspect", "flatpak", "--en"])
+            .env("PATH", home.path())
+            .env("HOME", home.path())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let report = String::from_utf8(out.stdout).unwrap();
+        assert!(report.contains("incomplete") && !report.contains("org.x.App"));
+    }
+}
+
+#[test]
+fn gaming_failure_reports_the_completed_setup_step() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let fake = home.path().join("flatpak");
+    fs::write(&fake, "#!/bin/sh\n[ \"$2\" = remote-add ]\n").unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_steamos-toolbox"))
+        .args(["--action", "game-install", "epic", "--apply"])
+        .env("PATH", home.path())
+        .env("HOME", home.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        error.contains("Flathub setup succeeded") && error.contains("com.heroicgameslauncher.hgl")
+    );
 }

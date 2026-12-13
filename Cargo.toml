@@ -1,6 +1,6 @@
 [package]
 name = "steamdeck-toolbox"
-version = "0.2.0-beta.104"
+version = "0.2.0-beta.119"
 edition = "2024"
 default-run = "steamos-toolbox"
 description = "A capability-aware desktop toolbox for SteamOS systems"
@@ -26,7 +26,7 @@ tar = "0.4"
 tempfile = "3"
 ureq = { version = "3", features = ["platform-verifier", "socks-proxy"] }
 zip = { version = "=4.6.1", default-features = false, features = ["deflate"] }
-slint = { version = "=1.13.1", optional = true, default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2"] }
+slint = { version = "=1.13.1", optional = true, default-features = false, features = ["std", "backend-winit", "unstable-winit-030", "renderer-software", "compat-1-2"] }
 plist = { version = "1.8.0", default-features = false }
 zbus = "5.19.0"
 xz2 = { version = "0.1.7", features = ["static"] }

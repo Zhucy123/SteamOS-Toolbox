@@ -14,6 +14,7 @@ pub enum Action {
     Install(Scope, Vec<String>),
     CatalogInstall(Scope, Vec<String>),
     OnlineInstall(Scope, String),
+    FlatpakLaunch(Scope, String),
     Shortcut(Scope, String),
     CloverSettingsShortcut,
     ToolboxShortcut,
@@ -115,6 +116,10 @@ impl Action {
         match op {
             "flathub" if target.is_empty() => Ok(Self::Flathub(scope)),
             "flathub-mirror" => flatpak::mirror(target).map(|m| Self::Mirror(scope, m)),
+            "flatpak-launch" if flatpak::valid_app(target) => {
+                Ok(Self::FlatpakLaunch(scope, target.into()))
+            }
+            "flatpak-launch" => Err("Choose one installed Flatpak application ID."),
             "online-install" | "flatpak-shortcut" if flatpak::valid_app(target) => {
                 Ok(if op == "online-install" {
                     Self::OnlineInstall(scope, target.into())
@@ -449,6 +454,7 @@ impl Action {
                     | Self::Install(_, _)
                     | Self::CatalogInstall(_, _)
                     | Self::OnlineInstall(_, _)
+                    | Self::FlatpakLaunch(_, _)
                     | Self::Shortcut(_, _)
                     | Self::ToolboxShortcut
                     | Self::Uninstall(_, _)
@@ -463,7 +469,12 @@ impl Action {
         }
         matches!(
             self,
-            Self::ProtonInstall(_, _)
+            Self::Install(..)
+                | Self::OnlineInstall(..)
+                | Self::CatalogInstall(..)
+                | Self::Uninstall(..)
+                | Self::Update(..)
+                | Self::ProtonInstall(_, _)
                 | Self::ProtonXzInstall(_, _, _)
                 | Self::ProtonOffline(_, _)
                 | Self::NativeLsfg(lsfg_native::Request::Stage)
@@ -477,6 +488,24 @@ impl Action {
     }
 
     pub fn plan(&self, en: bool) -> String {
+        self.plan_with_labels(en, |_| None)
+    }
+
+    /// Keep the immutable target IDs in the preview even when the UI supplies labels.
+    pub fn plan_with_labels(&self, en: bool, label: impl Fn(&str) -> Option<String>) -> String {
+        let display = |id: &str| match label(id) {
+            Some(name) if !name.is_empty() && name != id && !name.chars().any(char::is_control) => {
+                format!("{name}  ({id})")
+            }
+            _ => id.to_owned(),
+        };
+        let list = |ids: &[String]| {
+            ids.iter()
+                .enumerate()
+                .map(|(i, id)| format!("{}. {}", i + 1, display(id)))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
         let scope = match self {
             Self::Flathub(s)
             | Self::Mirror(s, _)
@@ -494,6 +523,20 @@ impl Action {
             _ => None,
         };
         let detail = match (self, en) {
+            (Self::FlatpakLaunch(scope, id), _) => {
+                let id=display(id);
+                let location = match (scope, en) {
+                    (Scope::User, true) => "current user",
+                    (Scope::System, true) => "system-wide",
+                    (Scope::User, false) => "当前用户",
+                    (Scope::System, false) => "系统范围",
+                };
+                if en {
+                    format!("Launch the installed app as the current user.\n\nApp: {id}\nInstallation: {location}")
+                } else {
+                    format!("以当前用户身份启动已安装的应用。\n\n应用：{id}\n安装位置：{location}")
+                }
+            }
             (Self::Gaming(request), _) => request.describe(en),
             (Self::VendorGuide(guide), _) => guide.describe(en),
             (Self::Mirror(_, m), true) => format!(
@@ -586,14 +629,17 @@ impl Action {
             (Self::Shortcut(_, id), false) => format!(
                 "在当前用户桌面为 {id} 创建快捷方式。应用必须已安装在所选范围，不覆盖已有文件。"
             ),
-            (Self::CatalogInstall(_, ids), true) => format!(
-                "Check the selected scope and resolve each of {} to one stable Flathub package. Same-product aliases may be used only if the preferred ID is absent. Fcitx 5 includes its Chinese add-on. Do not retry through an alias if installation fails.",
-                ids.join(", ")
-            ),
-            (Self::CatalogInstall(_, ids), false) => format!(
-                "核对所选安装范围，从 Flathub 为 {} 各选一个稳定版包。仅首选 ID 不存在时采用同一软件的候选；Fcitx 5 含中文附加包。安装失败时不会改用其他候选重试。",
-                ids.join(", ")
-            ),
+            (Self::CatalogInstall(_, ids), _) => {
+                let mut plan = if en {
+                    "Install stable releases from Flathub. Skip installed apps. An alias is used only if the preferred ID is unavailable.".to_owned()
+                } else {
+                    "从 Flathub 安装稳定版，跳过已安装的应用。仅在首选 ID 不可用时使用同一应用的其他 ID。".to_owned()
+                };
+                if ids.iter().any(|id| crate::catalog::has_addon(id)) {
+                    plan.push_str(if en { " For Fcitx 5, install only missing components (app and Chinese add-on). Default input settings stay unchanged." } else { " Fcitx 5 只补齐缺少的主程序或中文附加包，不更改默认输入法。" });
+                }
+                format!("{plan}\n\n{}",list(ids))
+            }
             (Self::Install(_, ids), true) => format!(
                 "Install {} from the configured Flathub remote; required runtimes may also be installed.",
                 ids.join(", ")
@@ -605,9 +651,9 @@ impl Action {
                 )
             }
             (Self::Uninstall(_, ids), true) => {
-                format!("Uninstall {}; preserve application data.", ids.join(", "))
+                format!("Uninstall the following apps and preserve their data.\n\n{}", list(ids))
             }
-            (Self::Uninstall(_, ids), false) => format!("卸载 {}，保留应用数据。", ids.join("、")),
+            (Self::Uninstall(_, ids), false) => format!("卸载以下应用，保留应用数据。\n\n{}", list(ids)),
             (Self::Update(_), true) => {
                 "Update all Flatpak apps and runtimes in this scope.".to_owned()
             }
@@ -665,8 +711,11 @@ impl Action {
         match self {
             Self::Flathub(scope) => flatpak::add_flathub(*scope),
             Self::Mirror(scope, m) => flatpak::set_mirror(*scope, *m),
-            Self::Install(scope, id) => flatpak::install(*scope, id),
-            Self::OnlineInstall(scope, id) => flatpak::online_install(*scope, id),
+            Self::Install(scope, id) => flatpak::install_cancellable(*scope, id, cancel),
+            Self::OnlineInstall(scope, id) => {
+                flatpak::online_install_cancellable(*scope, id, cancel)
+            }
+            Self::FlatpakLaunch(scope, id) => flatpak::launch(*scope, id),
             Self::Shortcut(scope, id) => {
                 return shortcuts::create(*scope, id)
                     .map(|p| Some(p.display().to_string()))
@@ -681,10 +730,10 @@ impl Action {
                 .map_err(|e| e.to_string());
             }
             Self::CatalogInstall(scope, ids) => {
-                return flatpak::catalog_install(*scope, ids).map(Some);
+                return flatpak::catalog_install_cancellable(*scope, ids, cancel).map(Some);
             }
-            Self::Uninstall(scope, id) => flatpak::uninstall(*scope, id),
-            Self::Update(scope) => flatpak::update(*scope),
+            Self::Uninstall(scope, id) => flatpak::uninstall_cancellable(*scope, id, cancel),
+            Self::Update(scope) => flatpak::update_cancellable(*scope, cancel),
             Self::ProtonExternal(target, request) => {
                 return request
                     .run(*target)
@@ -774,7 +823,7 @@ impl Action {
                     .map_err(|e| e.to_string());
             }
             Self::Calibration(op) => return op.launch().map(Some).map_err(|e| e.to_string()),
-            Self::RemoteDesktop(op) => return op.execute().map(Some),
+            Self::RemoteDesktop(op) => return op.execute(cancel).map(Some),
             Self::AskLink(op) => return op.execute().map(Some).map_err(|e| e.to_string()),
             Self::AskLinkStage(path) => {
                 return asklink::stage(path.as_deref())
@@ -816,9 +865,50 @@ mod architecture_tests {
     use crate::system::BuildArchitecture;
 
     #[test]
+    fn cancelled_software_actions_never_start_flatpak() {
+        for op in [
+            "install",
+            "online-install",
+            "catalog-install",
+            "uninstall",
+            "update",
+        ] {
+            let id = if op == "update" {
+                ""
+            } else {
+                "org.mozilla.firefox"
+            };
+            let action = Action::parse(op, Scope::User, id).unwrap();
+            assert!(action.can_cancel());
+            assert!(
+                action
+                    .execute(&AtomicBool::new(true))
+                    .unwrap_err()
+                    .to_lowercase()
+                    .contains("cancel"),
+                "{op}"
+            );
+        }
+    }
+
+    #[test]
+    fn installation_plan_only_mentions_selected_addons() {
+        for english in [true, false] {
+            for (id, addon) in [("com.tencent.WeChat", false), ("org.fcitx.Fcitx5", true)] {
+                let plan = Action::parse("catalog-install", Scope::User, id)
+                    .unwrap()
+                    .plan(english);
+                assert_eq!(plan.contains("Fcitx 5"), addon);
+                assert!(plan.contains(id));
+            }
+        }
+    }
+
+    #[test]
     fn architecture_policy_allows_portable_actions_but_blocks_platform_specific_actions() {
         for (op, arg, expected) in [
             ("install", "org.mozilla.firefox", true),
+            ("flatpak-launch", "org.mozilla.firefox", true),
             ("toolbox-desktop-shortcut", "", true),
             ("vendor-guide", "anydesk", true),
             ("ge-install", "latest", false),

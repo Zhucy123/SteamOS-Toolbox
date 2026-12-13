@@ -1,0 +1,93 @@
+import { Button, CheckBox, ComboBox, LineEdit } from "std-widgets.slint";
+
+// Keep the local ZIP fields independent. Only the final preview uses the CLI
+// target syntax, so switching between actions cannot reuse a previous target.
+export component PluginSetup inherits VerticalLayout {
+    in property <bool> english;
+    in property <bool> enabled;
+    in property <[string]> operations;
+    in property <[string]> active;
+    in property <[string]> saved;
+    pure callback valid-folder(string) -> bool;
+    callback preview(int, string);
+
+    private property <int> mode: operation.current-index;
+    private property <bool> pinned: root.mode >= 4;
+    private property <bool> package: root.pinned || root.mode < 2;
+    private property <[string]> choices: root.mode == 3 ? root.saved : root.active;
+    private property <bool> can-pick: !root.pinned && root.mode != 0 && root.choices.length > 1;
+    private property <bool> manual;
+    private property <int> selected-index;
+    private property <string> typed;
+    private property <string> folder: root.can-pick && !root.manual
+        ? (root.selected-index > 0 ? root.choices[root.selected-index] : "") : root.typed;
+    private property <string> path;
+    private property <string> digest;
+    private property <int> vendor;
+    private property <string> target: root.pinned ? (root.vendor == 0 ? "lsfg@" : "framegen@") + root.path
+        : root.package ? root.folder + "@" + root.path + "#" + root.digest : root.folder;
+    function reset() {
+        root.manual = false;
+        root.selected-index = 0;
+        root.typed = "";
+        root.path = "";
+        root.digest = "";
+        root.vendor = 0;
+    }
+    changed mode => { root.reset(); }
+    changed choices => { root.reset(); }
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 8px;
+        operation := ComboBox {
+            enabled: root.enabled;
+            model: root.operations;
+            horizontal-stretch: 1;
+        }
+        if root.can-pick : CheckBox {
+            text: root.english ? "Manual" : "手动输入";
+            enabled: root.enabled;
+            checked <=> root.manual;
+            toggled => { root.selected-index = 0; root.typed = ""; }
+        }
+        Button {
+            text: root.english ? "Review plugin" : "预览插件操作";
+            enabled: root.enabled && (root.pinned || root.valid-folder(root.folder))
+                && (!root.package || root.path != "") && (root.mode >= 2 || root.digest != "");
+            clicked => { root.preview(root.mode, root.target); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        if root.pinned : ComboBox {
+            model: ["LSFG-VK 0.14.4", "Framegen 0.17"];
+            current-index <=> root.vendor;
+            selected(_) => { root.path = ""; }
+            enabled: root.enabled;
+        }
+        if root.can-pick && !root.manual : ComboBox {
+            model: root.choices;
+            enabled: root.enabled;
+            current-index <=> root.selected-index;
+            accessible-label: root.english ? "Plugin folder" : "插件目录";
+        }
+        if !root.pinned && (!root.can-pick || root.manual) : LineEdit {
+            min-width: 110px;
+            text <=> root.typed;
+            enabled: root.enabled;
+            placeholder-text: root.english ? "Plugin folder name" : "插件目录名";
+        }
+        if root.package : LineEdit {
+            min-width: 140px;
+            horizontal-stretch: 1;
+            text <=> root.path;
+            enabled: root.enabled;
+            placeholder-text: root.english ? "Absolute path to ZIP" : "ZIP 文件的绝对路径";
+        }
+    }
+    if root.mode < 2 : LineEdit {
+        text <=> root.digest;
+        enabled: root.enabled;
+        placeholder-text: root.english ? "Expected SHA-256 from a trusted source" : "可信来源提供的 SHA-256 校验值";
+    }
+}

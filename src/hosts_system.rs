@@ -144,13 +144,39 @@ struct Receipt {
     mode: u32,
 }
 
+// A concurrent process spawn can briefly inherit this open file description.
+// Releasing the lock explicitly avoids waiting for every duplicate to close.
+struct DirectoryLock<'a>(&'a File);
+
+impl<'a> DirectoryLock<'a> {
+    fn acquire(directory: &'a File) -> io::Result<Self> {
+        if unsafe { libc::flock(directory.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            let error = io::Error::last_os_error();
+            return Err(if error.kind() == io::ErrorKind::WouldBlock {
+                io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "Another Toolbox hosts operation is active.",
+                )
+            } else {
+                error
+            });
+        }
+        Ok(Self(directory))
+    }
+}
+
+impl Drop for DirectoryLock<'_> {
+    fn drop(&mut self) {
+        // The borrowed directory stays open until the guard has been dropped.
+        unsafe {
+            libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
+        }
+    }
+}
+
 fn run(etc: &Path, uid: u32, op: Operation) -> io::Result<bool> {
     let lock = dir(etc, uid, false)?;
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err(io::Error::other(
-            "Another Toolbox hosts operation is active.",
-        ));
-    }
+    let _guard = DirectoryLock::acquire(&lock)?;
     let state = etc.join(STATE);
     let live = etc.join("hosts");
     let (before, meta, live_mount) = read(&live, uid, false)?;
@@ -275,6 +301,22 @@ mod tests {
     use super::*;
     const FIXTURE: &[u8] = b"127.0.0.1 localhost\r\n192.0.2.1 store.steampowered.com independent.lan # leave\r\n::1 s.team\r\n";
     const CLEANED: &[u8] = b"127.0.0.1 localhost\r\n192.0.2.1 independent.lan # leave\r\n";
+    #[test]
+    fn directory_lock_ends_with_the_operation_even_with_an_open_duplicate() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = File::open(temp.path()).unwrap();
+        let second = File::open(temp.path()).unwrap();
+        let guard = DirectoryLock::acquire(&first).unwrap();
+        let duplicate = first.try_clone().unwrap();
+        assert!(
+            matches!(DirectoryLock::acquire(&second), Err(e) if e.kind() == io::ErrorKind::WouldBlock)
+        );
+        drop(guard);
+        drop(first);
+        let _next = DirectoryLock::acquire(&second).unwrap();
+        drop(duplicate);
+    }
+
     #[test]
     fn exchange_is_exact_reversible_and_preserves_mode() {
         let d = tempfile::tempdir().unwrap();

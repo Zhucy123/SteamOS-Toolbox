@@ -1,0 +1,70 @@
+import { Button } from "std-widgets.slint";
+
+export component ToolGroups inherits HorizontalLayout {
+    in property <bool> english;
+    in property <bool> gaming;
+    in property <bool> compact;
+    in property <bool> enabled;
+    in-out property <int> gaming-group;
+    in-out property <int> system-group;
+    callback navigate(int);
+    spacing: root.compact ? 4px : 8px;
+    if root.gaming : Button {
+        text: root.english ? "Clients" : "游戏客户端";
+        enabled: root.enabled;
+        primary: root.gaming-group == 0;
+        clicked => { root.gaming-group = 0; }
+    }
+    if root.gaming : Button {
+        text: root.english ? "Official launchers" : "官方启动器";
+        enabled: root.enabled;
+        primary: root.gaming-group == 1;
+        clicked => { root.gaming-group = 1; }
+    }
+    if root.gaming : Button {
+        text: root.english ? "Graphics" : "图形扩展";
+        enabled: root.enabled;
+        primary: root.gaming-group == 2;
+        clicked => { root.gaming-group = 2; }
+    }
+    if root.gaming : Button {
+        text: "Decky";
+        enabled: root.enabled;
+        primary: root.gaming-group == 3;
+        clicked => { root.gaming-group = 3; }
+    }
+    if !root.gaming : Button {
+        text: "ZRAM";
+        enabled: root.enabled;
+        primary: root.system-group == 0;
+        clicked => { root.system-group = 0; }
+    }
+    if !root.gaming : Button {
+        text: root.english ? "Shared disk" : "修复互通盘";
+        enabled: root.enabled;
+        primary: root.system-group == 1;
+        clicked => { root.system-group = 1; }
+    }
+    if !root.gaming : Button {
+        text: root.english ? (root.compact ? "Write errors" : "Fix disk write errors") : "修复磁盘写入错误";
+        enabled: root.enabled;
+        primary: root.system-group == 3;
+        clicked => { root.system-group = 3; }
+    }
+    if !root.gaming : Button {
+        text: root.english || root.compact ? "EFI" : "EFI 引导";
+        enabled: root.enabled;
+        primary: root.system-group == 2;
+        clicked => { root.system-group = 2; }
+    }
+    if !root.gaming : Button {
+        text: root.compact ? "Clover" : root.english ? "Clover settings" : "Clover 引导设置";
+        enabled: root.enabled;
+        clicked => { root.navigate(7); }
+    }
+    if !root.gaming : Button {
+        text: root.compact ? (root.english ? "Device" : "设备") : root.english ? "Device & Hosts" : "设备与 Hosts";
+        enabled: root.enabled;
+        clicked => { root.navigate(8); }
+    }
+}

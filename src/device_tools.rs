@@ -36,7 +36,10 @@ impl Calibration {
     }
 
     pub fn available(self) -> bool {
-        let info = system::inspect();
+        self.available_on(&system::inspect())
+    }
+
+    pub fn available_on(self, info: &system::System) -> bool {
         Self::allowed_on(info.host_os, info.family)
             && trusted_program(Path::new(self.program())).is_ok()
             && trusted_program(Path::new("/usr/bin/konsole")).is_ok()

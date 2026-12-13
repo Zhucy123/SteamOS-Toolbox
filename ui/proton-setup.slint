@@ -1,0 +1,148 @@
+import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+
+export component ProtonSetup inherits VerticalLayout {
+    in property <bool> english;
+    in property <bool> native-available;
+    in property <bool> flatpak-available;
+    in property <bool> enabled;
+    in property <bool> loading;
+    in property <color> title;
+    in property <color> muted;
+    in property <color> accent;
+    callback preview(string, string);
+    callback fetch();
+    in property <[string]> releases;
+    in property <int> retry-minutes;
+    in-out property <string> fetch-state;
+    in-out property <string> client;
+    in-out property <string> family;
+    in-out property <bool> custom;
+    in-out property <string> tag;
+    private property <bool> picked: client == "native" ? native-available : client == "flatpak" && flatpak-available;
+    private property <bool> online: fetch-state != "";
+    spacing: 8px;
+    setup-scroll := ScrollView {
+        vertical-stretch: 1;
+        viewport-width: self.width;
+        mouse-drag-pan-enabled: true;
+        VerticalLayout {
+            width: setup-scroll.viewport-width;
+            padding-right: 16px;
+            spacing: 14px;
+            alignment: start;
+            Text {
+                text: root.english ? "1   Choose the Steam client you use" : "1   选择正在使用的 Steam 客户端";
+                color: root.title;
+                font-weight: 600;
+                font-size: 17px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                height: 46px;
+                Button {
+                    text: root.english ? "Native Steam" : "原生 Steam";
+                    primary: root.client == "native";
+                    enabled: root.enabled && root.native-available;
+                    clicked => { if root.client != "native" { root.tag = ""; root.client = "native"; } }
+                }
+                Button {
+                    text: "Flatpak Steam";
+                    primary: root.client == "flatpak";
+                    enabled: root.enabled && root.flatpak-available;
+                    clicked => { if root.client != "flatpak" { root.tag = ""; root.client = "flatpak"; } }
+                }
+            }
+            if root.loading || !root.native-available || !root.flatpak-available : Text {
+                text: root.loading ? (root.english ? "Checking Steam…" : "正在检查 Steam……")
+                    : (root.english ? "Unavailable client? Start it once, then refresh to check its data directory." : "灰色选项表示无法核实客户端数据目录。请先启动一次对应客户端，再刷新。");
+                color: root.muted;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.english ? "2   Select a compatibility tool" : "2   选择兼容层";
+                color: root.title;
+                font-weight: 600;
+                font-size: 17px;
+            }
+            HorizontalLayout {
+                height: 46px;
+                spacing: 10px;
+                for tool in [{ key: "ge", label: "GE-Proton" }, {key: "cachy", label: "CachyOS SLR"}, {key: "dw", label: "DW Proton"}] : Button {
+                    text: tool.label;
+                    enabled: root.enabled && root.picked;
+                    primary: root.family == tool.key;
+                    clicked => { if root.family != tool.key { root.family = tool.key; root.tag = ""; } }
+                }
+            }
+            Text {
+                text: root.english ? "3   Select a release" : "3   选择版本";
+                color: root.title;
+                font-weight: 600;
+                font-size: 17px;
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                height: 46px;
+                Button {
+                    text: root.english ? "Latest stable" : "最新稳定版";
+                    primary: !root.custom;
+                    enabled: root.enabled && root.picked;
+                    clicked => { root.custom = false; root.fetch-state = ""; }
+                }
+                Button {
+                    text: root.fetch-state == "loading" ? (root.english ? "Fetching…" : "正在获取…")
+                        : root.online ? (root.english ? "Refresh online" : "刷新在线列表")
+                        : (root.english ? "Browse online" : "在线选版本");
+                    primary: root.online;
+                    enabled: root.enabled && root.picked && root.fetch-state != "loading";
+                    clicked => { root.custom = true; root.tag = ""; root.fetch(); }
+                }
+                Button {
+                    text: root.english ? "Enter tag" : "手动输入";
+                    primary: root.custom && !root.online;
+                    enabled: root.enabled && root.picked;
+                    clicked => { root.custom = true; root.fetch-state = ""; }
+                }
+            }
+            if root.fetch-state == "ready" : ComboBox {
+                height: 44px;
+                model: root.releases;
+                enabled: root.enabled && root.picked;
+                selected(value) => { root.tag = value; }
+            }
+            if root.online : Text {
+                text: root.fetch-state == "error" ? (root.english ? "Could not load releases. Refresh or enter a release tag." : "获取失败，请刷新或手动输入完整版本标签。")
+                    : root.fetch-state == "limited" ? (root.retry-minutes > 0
+                        ? (root.english ? "GitHub rate limit reached. At the time of this request the estimated wait was " + root.retry-minutes + " min."
+                            : "已达到 GitHub 查询上限，本次请求时预计需等待 " + root.retry-minutes + " 分钟。")
+                        : (root.english ? "GitHub rate limit reached. Please try again later." : "已达到 GitHub 查询上限，请稍后重试。"))
+                    : root.fetch-state == "empty" ? (root.english ? "No new compatible releases in the recent list. You can enter an older tag." : "近期发布中没有可新装的兼容版本。可手动输入旧版本标签。")
+                    : root.fetch-state == "loading" ? (root.english ? "Checking recent GitHub releases…" : "正在查询 GitHub 近期发布的版本…")
+                    : (root.english ? "Recent stable releases. Versions installed for this client are hidden." : "仅显示近期稳定版，已隐藏此客户端已安装的版本。");
+                color: root.muted;
+                wrap: word-wrap;
+            }
+            if root.custom && !root.online : LineEdit {
+                text <=> root.tag;
+                height: 44px;
+                enabled: root.enabled && root.picked;
+                placeholder-text: root.english ? "Exact release tag" : "输入该兼容层的完整版本标签";
+            }
+            if root.picked : Text {
+                text: (root.client == "native" ? (root.english ? "Native Steam" : "原生 Steam") : "Flatpak Steam")
+                    + "   /   " + (root.family == "ge" ? "GE-Proton" : root.family == "cachy" ? "CachyOS SLR" : "DW Proton")
+                    + "   /   " + (root.custom ? (root.tag == "" ? "…" : root.tag) : root.english ? "Latest stable" : "最新稳定版");
+                color: root.accent;
+                wrap: word-wrap;
+            }
+        }
+    }
+    Button {
+        height: 46px;
+        primary: true;
+        text: root.english ? "Review installation" : "核对安装方案";
+        enabled: root.enabled && root.picked && (!root.custom || (root.tag != "" && root.tag != "latest"));
+        clicked => { root.preview(root.family + (root.client == "flatpak" ? "-install-flatpak" : "-install"), root.custom ? root.tag : "latest"); }
+    }
+}

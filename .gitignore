@@ -1,2 +1,12 @@
 /target/
 /dist/
+
+# Local test captures, Python caches and editor leftovers
+__pycache__/
+*.py[cod]
+*.log
+*.xwd
+*.swp
+*~
+/screenshots/
+/test-results/

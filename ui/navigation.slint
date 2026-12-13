@@ -1,0 +1,86 @@
+import { Button } from "std-widgets.slint";
+import { ActionTile } from "./action-tile.slint";
+
+export component Navigation inherits Rectangle {
+    in property <bool> side;
+    in property <bool> english;
+    in property <bool> limited;
+    in property <bool> enabled;
+    in property <bool> refreshing;
+    in property <bool> narrow;
+    in property <int> page;
+    in property <color> title;
+    in property <color> muted;
+    in property <color> accent;
+    callback navigate(int);
+    callback refresh();
+    private property <[float]> pages: root.limited ? [0,12,2,11,4] :
+        root.side ? [0,12,9,13,5,10,11,4] : [0,12,9,10,11,4];
+    private property <int> section: root.page == 1 || root.page == 3 ? 12
+        : root.page == 7 || root.page == 8 ? 4
+        : root.page == 6 ? (root.side ? 5 : 9)
+        : !root.side && (root.page == 5 || root.page == 13) ? 9
+        : root.page == 2 && !root.limited ? 9 : root.page;
+    private property <length> step: min(59px, (root.height - 119px) / 8);
+    private property <length> column: (root.width - 78px) / root.pages.length;
+    pure function label(index: int) -> string {
+        return index == 0 ? (root.english ? "Home" : "首页")
+            : index == 12 ? (root.english ? (root.narrow ? "Apps" : "Software") : root.narrow ? "软件" : "软件中心")
+            : index == 9 || index == 2 ? (root.english ? "Games" : root.narrow ? "游戏" : "游戏管理")
+            : index == 13 ? "Proton"
+            : index == 5 ? (root.english ? "Platforms" : "游戏平台")
+            : index == 10 ? (root.english ? "Restore" : root.side ? "恢复备份" : "恢复")
+            : index == 11 ? (root.english ? "Tasks" : root.narrow ? "任务" : "任务中心")
+            : (root.english ? "Tools" : root.narrow ? "高级" : "高级工具");
+    }
+    background: root.side ? root.muted.with-alpha(0.065) : transparent;
+    border-radius: 14px;
+    if root.side : Image {
+        source: @image-url("icons/toolbox.svg");
+        width: 32px;
+        height: 32px;
+        x: 13px;
+        y: 14px;
+    }
+    if root.side : Text {
+        text: "SteamOS";
+        x: 52px;
+        y: 0px;
+        height: 60px;
+        color: root.title;
+        font-size: 19px;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    for index[i] in root.pages : ActionTile {
+        x: root.side ? 8px : root.column * i;
+        y: root.side ? 60px + root.step * i : 0px;
+        width: root.side ? root.width - 16px : root.column - 4px;
+        height: root.side ? root.step - 4px : root.height;
+        tab: true;
+        side: root.side;
+        title: root.title;
+        muted: root.muted;
+        accent: root.accent;
+        enabled: root.enabled;
+        active: root.section == index;
+        label: root.label(index);
+        glyph: index == 0 ? @image-url("icons/home.svg")
+             : index == 12 ? @image-url("icons/library.svg")
+             : index == 13 ? @image-url("icons/proton.svg")
+             : index == 5 ? @image-url("icons/platform.svg")
+             : index == 10 ? @image-url("icons/restore.svg")
+             : index == 11 ? @image-url("icons/history.svg")
+             : index == 4 ? @image-url("icons/tools.svg") : @image-url("icons/game.svg");
+        activated => { root.navigate(index); }
+    }
+    Button {
+        x: root.side ? 10px : root.width - self.width;
+        y: root.height - self.height - (root.side ? 10px : 0px);
+        width: root.side ? root.width - 20px : 76px;
+        height: root.side ? 42px : root.height;
+        text: root.english ? "Refresh" : "刷新";
+        enabled: root.enabled && !root.refreshing;
+        clicked => { root.refresh(); }
+    }
+}

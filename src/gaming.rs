@@ -150,7 +150,7 @@ impl Request {
                 let (client, id) = self.entry.client().ok_or("No Flatpak client available.")?;
                 if self.task == Task::Install {
                     flatpak::add_flathub(Scope::User)?;
-                    flatpak::install(Scope::User, &[id.to_owned()])?;
+                    flatpak::install(Scope::User, &[id.to_owned()]).map_err(|e| format!("Flathub setup succeeded and may have added the user remote. Installation of {id} failed: {e}"))?;
                 } else {
                     dispatch("flatpak", &["run", id])?;
                 }

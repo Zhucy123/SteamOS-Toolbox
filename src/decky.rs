@@ -36,12 +36,56 @@ pub struct Request {
     pinned: Option<&'static vendor::Release>,
 }
 
-pub(crate) fn folder_name(s: &str) -> bool {
+pub fn folder_name(s: &str) -> bool {
     (1..=120).contains(&s.len())
         && !s.ends_with(' ')
         && s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-' | b'_' | b'.'))
+}
+
+/// Only suggest folders that the existing local operation accepts. The name
+/// displayed by a plugin manifest is not necessarily its directory name.
+pub fn local_folders() -> (Vec<String>, Vec<String>) {
+    let Some(home) = env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+    else {
+        return Default::default();
+    };
+    folders_in(&home, unsafe { libc::geteuid() })
+}
+
+fn folders_in(home: &Path, uid: u32) -> (Vec<String>, Vec<String>) {
+    let base = home.join("homebrew");
+    if real_owned(home, uid, 0o022).is_err() || real_owned(&base, uid, 0o022).is_err() {
+        return Default::default();
+    }
+    let list = |leaf, mode| {
+        let dir = base.join(leaf);
+        if real_owned(&dir, uid, mode).is_err() {
+            return Vec::new();
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut names = entries
+            .take(256)
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                if !folder_name(&name) {
+                    return None;
+                }
+                real_plugin(&entry.path(), uid).ok()?;
+                name_in(&entry.path()).ok()?;
+                Some(name)
+            })
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        names
+    };
+    (list("plugins", 0o022), list(BACKUPS, 0o077))
 }
 
 impl Request {
@@ -558,6 +602,8 @@ mod tests {
         )
         .unwrap();
         let active = install.execute_in(home, uid).unwrap();
+        std::os::unix::fs::symlink(&active, home.join("homebrew/plugins/Fake")).unwrap();
+        assert_eq!(folders_in(home, uid), (vec!["Sample".into()], vec![]));
         assert!(
             fs::read_to_string(active.join("package.json"))
                 .unwrap()
@@ -571,6 +617,10 @@ mod tests {
         )
         .unwrap();
         update.execute_in(home, uid).unwrap();
+        assert_eq!(
+            folders_in(home, uid),
+            (vec!["Sample".into()], vec!["Sample".into()])
+        );
         assert!(
             fs::read_to_string(active.join("package.json"))
                 .unwrap()
