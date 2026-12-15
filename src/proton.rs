@@ -903,6 +903,24 @@ pub enum ReleaseFamily {
     Xz(XzFamily),
 }
 
+impl ReleaseFamily {
+    /// Unlike the "latest" action, an explicitly typed tag must match this family.
+    pub fn valid_tag(self, tag: &str) -> bool {
+        match self {
+            Self::Ge => valid_ge_tag(tag),
+            Self::Xz(family) => family.valid_tag(tag),
+        }
+    }
+
+    /// Keep the graphical picker on the same allowlist as the offline installer.
+    pub fn pinned_archive(self) -> Option<(&'static str, &'static str)> {
+        OFFLINE_RELEASES
+            .iter()
+            .find(|release| self.valid_tag(release.tag))
+            .map(|release| (release.tag, release.name))
+    }
+}
+
 pub enum ReleaseList {
     Available(Vec<String>),
     Limited { retry_minutes: Option<u32> },
@@ -1053,6 +1071,10 @@ impl OfflineRequest {
 
     pub fn tag(&self) -> &'static str {
         self.release.tag
+    }
+
+    pub fn source_path(&self) -> &Path {
+        &self.file
     }
 
     pub fn install(&self, steam: SteamTarget, cancel: &AtomicBool) -> Result<String> {

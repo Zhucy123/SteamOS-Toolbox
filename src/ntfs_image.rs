@@ -6,7 +6,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, Write},
     os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 const CAP: u64 = 2 * 1024 * 1024 * 1024;
@@ -32,29 +32,29 @@ impl Request {
         let (uuid, p) = target
             .split_once('|')
             .ok_or("Use NTFS-UUID|/absolute/image.img.")?;
-        let p = PathBuf::from(p);
-        if !p.is_absolute()
-            || p.extension().is_none_or(|ext| ext != "img")
-            || p.starts_with("/dev")
-            || p.starts_with("/proc")
-            || p.starts_with("/sys")
-            || p.components().any(|c| c == Component::ParentDir)
-            || p.as_os_str()
-                .as_encoded_bytes()
-                .iter()
-                .any(|b| b.is_ascii_control() || *b == b'|')
+        if !crate::safe_fs::reviewable_image_path(p)
+            || Path::new(p).extension().is_none_or(|ext| ext != "img")
         {
             return Err("Use a regular .img file, not a device or special path.");
         }
         Ok(Self {
             volume: ntfs::Selection::parse(uuid)?,
-            input: p,
+            input: PathBuf::from(p),
             selected,
             damage,
         })
     }
 
-    pub fn describe(&self, en: bool) -> &'static str {
+    pub fn describe(&self, en: bool) -> String {
+        format!(
+            "{}\nNTFS UUID={} · {}",
+            self.description(en),
+            self.volume.uuid(),
+            self.input.display()
+        )
+    }
+
+    fn description(&self, en: bool) -> &'static str {
         use ntfs_flags::{BootDamage::*, BootTrailer::*};
         match (self.damage, self.selected, en) {
             (Sector, Primary, true) => {
@@ -93,6 +93,12 @@ impl Request {
     }
 
     fn rehearse(&self, home: &Path, uid: u32) -> io::Result<PathBuf> {
+        let expected = fs::symlink_metadata(&self.input)?;
+        if !expected.is_file() || expected.uid() != uid {
+            return Err(io::Error::other(
+                "Expected your regular NTFS image, not a link or device.",
+            ));
+        }
         let mut source = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
@@ -100,6 +106,7 @@ impl Request {
         let metadata = source.metadata()?;
         let size = metadata.len();
         if !metadata.is_file()
+            || (expected.dev(), expected.ino()) != (metadata.dev(), metadata.ino())
             || metadata.uid() != uid
             || metadata.nlink() != 1
             || metadata.mode() & 0o022 != 0

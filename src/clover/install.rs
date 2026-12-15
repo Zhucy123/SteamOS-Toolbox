@@ -182,6 +182,46 @@ impl Operation {
         }
     }
     pub(super) fn describe(&self, en: bool) -> String {
+        let mut text = self.description(en);
+        // Make the exact local inputs visible before confirming any write.
+        // Vendor and primary descriptions already include their identifiers.
+        let inputs = match self {
+            Self::Install {
+                release, backup, ..
+            }
+            | Self::Update {
+                release, backup, ..
+            } => {
+                format!("{release} · {backup}")
+            }
+            Self::RestoreMissing {
+                clover: source,
+                baseline,
+                vendor: false,
+                ..
+            }
+            | Self::ReplaceTree {
+                source, baseline, ..
+            } => format!("{source} · {baseline}"),
+            Self::ParkRestored {
+                receipt,
+                vendor: false,
+                ..
+            }
+            | Self::RollbackTree { receipt, .. }
+            | Self::RecoverTree { receipt, .. }
+            | Self::UndoUpdate { receipt, .. }
+            | Self::Rollback { receipt, .. } => receipt.clone(),
+            Self::Primary { .. }
+            | Self::ParkRestored { vendor: true, .. }
+            | Self::RestoreMissing { vendor: true, .. } => return text,
+        };
+        text.push('\n');
+        text.push_str(&inputs);
+        text
+    }
+
+    fn description(&self, en: bool) -> String {
         match (self, en) {
             (Self::Install { mount, .. }, true) => format!(
                 "Install only the verified Clover loader and minimum config into a new EFI/CLOVER directory at {mount}. Requires a matching whole-ESP backup, writable VFAT, and Secure Boot reported off. No fallback loader or boot order changes."
@@ -420,22 +460,43 @@ impl Operation {
 }
 
 /// Advisory desktop target detection; apply repeats all authoritative checks.
-pub(super) fn vendor_target_available(mount: &Path) -> io::Result<bool> {
+pub(super) fn target(mount: &'static str) -> io::Result<super::InstallTarget> {
     if unsafe { libc::geteuid() } == 0 {
-        return Ok(false);
+        return Err(invalid());
     }
-    let esp = snapshot::esp_root(mount)?;
+    let path = Path::new(mount);
+    let esp = snapshot::esp_root(path)?;
     require_writable(&esp)?;
     let efi = snapshot::named_dir(&esp, "EFI")?;
-    replace::secondary_only(&esp)?;
-    Ok(unsafe {
+    if unsafe {
         libc::faccessat(
             efi.as_raw_fd(),
             c".".as_ptr(),
             libc::W_OK | libc::X_OK,
             libc::AT_EACCESS,
         )
-    } == 0)
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let secondary = replace::secondary_only(&esp).is_ok();
+    // Failure to prove a secondary ESP must never be interpreted as proof
+    // of a primary ESP. Use the same independent guard as the exchange.
+    let primary_partition = if secondary {
+        None
+    } else {
+        let primary = || -> io::Result<String> {
+            let partition = firmware::stable_esp(&esp)?.partition;
+            replace::primary_guard(&esp, &efi, &identity(path, &esp)?, &partition)?;
+            Ok(partition)
+        };
+        primary().ok()
+    };
+    Ok(super::InstallTarget {
+        mount,
+        secondary,
+        primary_partition,
+    })
 }
 
 fn invalid() -> io::Error {

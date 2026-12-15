@@ -10,13 +10,15 @@ export component TranslatedChoice inherits HorizontalLayout {
     in-out property <int> index;
 
     if root.english : ComboBox {
-        width: root.width;
+        min-width: 0px;
+        horizontal-stretch: 1;
         model: root.en;
         current-index <=> root.index;
         enabled: root.enabled;
     }
     if !root.english : ComboBox {
-        width: root.width;
+        min-width: 0px;
+        horizontal-stretch: 1;
         model: root.zh;
         current-index <=> root.index;
         enabled: root.enabled;

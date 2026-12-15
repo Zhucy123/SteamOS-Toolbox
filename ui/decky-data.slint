@@ -1,0 +1,75 @@
+import { Button, ComboBox, LineEdit } from "std-widgets.slint";
+
+// The backup receipt, never an arbitrary directory. The Rust parser validates
+// the immutable request again before a confirmation can be shown.
+export component DeckyData inherits VerticalLayout {
+    in property <bool> english;
+    in property <bool> enabled;
+    in property <string> recent;
+    callback preview(string, string);
+    private property <int> mode: 0;
+    private property <int> group: 0;
+    private property <string> receipt;
+    private property <string> action: [
+        "decky-state-backup", "decky-state-rehearse", "decky-state-restore",
+        "decky-state-park", "decky-state-reapply"
+    ][root.mode];
+    private property <string> target: root.mode == 0 ? "" : root.mode == 1
+        ? root.receipt : root.receipt + (root.group == 0 ? ":settings" : ":data");
+
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 8px;
+        // Changing a ComboBox model resets its index. Keep the operation and
+        // folder outside the localized controls so the reviewed target stays put.
+        if root.english : ComboBox {
+            horizontal-stretch: 1;
+            enabled: root.enabled;
+            accessible-label: "Decky data";
+            current-index <=> root.mode;
+            model: ["Back up Decky data", "Rehearse into a private copy", "Restore a missing folder",
+                    "Park an unchanged restore", "Reapply a parked folder"];
+        }
+        if !root.english : ComboBox {
+            horizontal-stretch: 1;
+            enabled: root.enabled;
+            accessible-label: "Decky 数据";
+            current-index <=> root.mode;
+            model: ["备份 Decky 数据", "在私有副本中演练", "恢复缺失的目录", "移出未改动的恢复目录", "放回已移出的目录"];
+        }
+        if root.mode >= 2 && root.english : ComboBox {
+            enabled: root.enabled;
+            model: ["Settings", "Runtime data"];
+            accessible-label: "Folder";
+            current-index <=> root.group;
+        }
+        if root.mode >= 2 && !root.english : ComboBox {
+            enabled: root.enabled;
+            model: ["设置", "运行数据"];
+            accessible-label: "恢复目录";
+            current-index <=> root.group;
+        }
+        Button {
+            text: root.english ? "Review & run" : "核对后执行";
+            enabled: root.enabled && root.mode >= 0 && root.mode < 5
+                && (root.mode == 0 || root.receipt != "");
+            clicked => { root.preview(root.action, root.target); }
+        }
+    }
+    if root.mode > 0 : HorizontalLayout {
+        spacing: 8px;
+        LineEdit {
+            min-width: 120px;
+            horizontal-stretch: 1;
+            enabled: root.enabled;
+            text <=> root.receipt;
+            accessible-label: root.english ? "Original Decky backup ID" : "原始 Decky 备份编号";
+            placeholder-text: root.english ? "Backup ID: decky-state-…" : "原始备份编号：decky-state-…";
+        }
+        if root.recent != "" : Button {
+            enabled: root.enabled;
+            text: root.english ? "Use session backup" : "使用本次最新备份";
+            clicked => { root.receipt = root.recent; }
+        }
+    }
+}

@@ -312,7 +312,7 @@ fn direct_boot(inv: &firmware::Inventory, partition: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn primary_guard(
+pub(super) fn primary_guard(
     esp: &File,
     efi: &File,
     now: &Identity,

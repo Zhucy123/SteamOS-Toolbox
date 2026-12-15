@@ -29,7 +29,7 @@ impl Image {
         }
         if op == "esp-image-import" {
             let path = PathBuf::from(target);
-            if !path.is_absolute() || target.chars().any(char::is_control) {
+            if !crate::safe_fs::reviewable_image_path(target) {
                 return Err("Use an absolute path to a previously captured regular FAT32 image.");
             }
             return Ok(Self::Import(path));
@@ -72,7 +72,12 @@ impl Image {
                 "Verify and reconstruct the image as a new private regular file. No partition writes, mount, or firmware changes.",
             ),
         };
-        if en { english } else { zh }.into()
+        let source = match self {
+            Self::Import(path) => path.display().to_string(),
+            Self::Verify(id) | Self::Rehearse(id) => id.clone(),
+            Self::Capture(_) => unreachable!(),
+        };
+        format!("{}\n{source}", if en { english } else { zh })
     }
 
     pub(super) fn run(&self, home: &Path, uid: u32) -> io::Result<PathBuf> {

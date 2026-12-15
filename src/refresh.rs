@@ -52,6 +52,13 @@ impl Refresh {
 
     pub(super) fn start(&self, app: &Toolbox) {
         let view = View::from_index(app.get_page());
+        if view == View::Directory {
+            // No probes, network work or stale inventory when browsing categories.
+            self.invalidate();
+            app.set_inventory_pending(false);
+            app.set_busy(false);
+            return;
+        }
         // After an operation the user may navigate while the inventory refreshes.
         // Don't offer another mutation against the pre-operation list.
         app.set_inventory_pending(matches!(
@@ -145,6 +152,13 @@ impl Refresh {
                     };
                     app.set_clover_mounts(mounts(data.clover_mounts));
                     app.set_clover_vendor_mounts(mounts(data.clover_vendor_mounts));
+                    app.set_clover_install_mounts(mounts(data.clover_install_mounts));
+                    app.set_clover_primary_targets(slint::ModelRc::new(slint::VecModel::from(
+                        data.clover_primary_targets
+                            .into_iter()
+                            .map(slint::SharedString::from)
+                            .collect::<Vec<_>>(),
+                    )));
                     app.set_asklink_state(data.asklink_state.into());
                     app.set_summary_zh(data.zh.into());
                     app.set_summary_en(data.en.into());
@@ -209,6 +223,45 @@ fn software_rows(
     }
     installed.sort_by(|a, b| a.id.cmp(&b.id));
     (catalog, installed)
+}
+
+/// Build the review list from real, currently eligible targets. Never resolve
+/// aliases here: a user and a system installation can have the very same ID.
+/// A missing row makes the count differ from the selection, preventing preview.
+pub(super) fn selected_apps(
+    items: slint::ModelRc<CatalogRow>,
+    selection: slint::SharedString,
+    installed: bool,
+    system: bool,
+) -> slint::ModelRc<CatalogRow> {
+    use slint::Model;
+    let Ok(ids) = flatpak::app_ids(&selection) else {
+        return Default::default();
+    };
+    // Preserve click order (also the preview order), and show each ID once
+    // even if Flatpak reports several branches of the same app.
+    let mut slots: HashMap<_, _> = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| (id.as_str(), index))
+        .collect();
+    let mut rows = vec![None; ids.len()];
+    for row in items.iter() {
+        let eligible = if installed {
+            row.system == system && row.user != system
+        } else {
+            !row.user && !row.system
+        };
+        if eligible && let Some(index) = slots.remove(row.id.as_str()) {
+            rows[index] = Some(row);
+            if slots.is_empty() {
+                break;
+            }
+        }
+    }
+    slint::ModelRc::new(slint::VecModel::from(
+        rows.into_iter().flatten().collect::<Vec<_>>(),
+    ))
 }
 
 fn set_catalog(app: &Toolbox, system: flatpak::Status, user: flatpak::Status) {
@@ -284,6 +337,68 @@ mod tests {
             version: String::new(),
             installation: location.into(),
         }
+    }
+
+    fn review(
+        rows: &[CatalogRow],
+        selection: &str,
+        installed: bool,
+        system: bool,
+    ) -> Vec<CatalogRow> {
+        use slint::Model;
+        let items = slint::ModelRc::new(slint::VecModel::from(rows.to_vec()));
+        selected_apps(items, selection.into(), installed, system)
+            .iter()
+            .collect()
+    }
+
+    #[test]
+    fn review_uses_exact_installed_scope_even_across_filters_and_aliases() {
+        let (_, rows) = software_rows(
+            &[
+                installed("com.qq.QQ", "user"),
+                installed("com.qq.QQ", "user"),
+                installed("com.wps.Office", "user"),
+            ],
+            &[installed("com.qq.QQ", "system")],
+        );
+        let ids = "com.wps.Office, com.qq.QQ";
+        let selected = review(&rows, ids, true, false);
+        assert_eq!(selected.len(), 2);
+        assert_eq!(selected[0].id, "com.wps.Office");
+        assert_eq!(selected[1].id, "com.qq.QQ");
+        assert!(selected.iter().all(|row| row.user && !row.system));
+        let system = review(&rows, ids, true, true);
+        assert_eq!(system.len(), 1);
+        assert!(system[0].system && !system[0].user);
+        let filtered = review(&rows[..1], ids, true, false);
+        assert_eq!(selected.len() - filtered.len(), 1);
+        assert!(review(&rows, "com.tencent.QQ", true, false).is_empty());
+    }
+
+    #[test]
+    fn review_excludes_stale_invalid_and_already_installed_catalog_targets() {
+        let (products, _) = software_rows(&[], &[installed("com.qq.QQ", "system")]);
+        let ids = "com.tencent.QQ, org.unknown.App, com.wps.Office";
+        for system in [false, true] {
+            let rows = review(&products, ids, false, system);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].id, "com.wps.Office");
+        }
+        for ids in ["", "com.wps.Office, bad-id", "com.wps.Office,"] {
+            assert!(review(&products, ids, false, false).is_empty());
+        }
+    }
+
+    #[test]
+    fn review_accepts_forty_targets_and_rejects_oversized_batches_as_a_whole() {
+        let apps: Vec<_> = (0..41)
+            .map(|n| installed(&format!("org.example.App{n}"), "user"))
+            .collect();
+        let (_, rows) = software_rows(&apps, &[]);
+        let ids: Vec<_> = apps.iter().map(|app| app.id.as_str()).collect();
+        assert_eq!(review(&rows, &ids[..40].join(", "), true, false).len(), 40);
+        assert!(review(&rows, &ids.join(", "), true, false).is_empty());
     }
 
     #[test]

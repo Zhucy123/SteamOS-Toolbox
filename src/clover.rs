@@ -98,11 +98,28 @@ fn accepted_mount(text: &str, mount: &'static str) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-/// List exact, plausibly writable secondary EFI mounts without touching files.
-pub fn vendor_install_mounts() -> Vec<&'static str> {
+/// Advisory desktop choices only. The confirmed operation reopens the exact
+/// mount and repeats its own checks; this list never authorizes a write.
+pub struct InstallTarget {
+    pub mount: &'static str,
+    pub secondary: bool,
+    /// Only present for a verified, direct SteamOS boot on this partition.
+    pub primary_partition: Option<String>,
+}
+
+pub fn install_targets() -> Vec<InstallTarget> {
     STANDARD
         .into_iter()
-        .filter(|mount| install::vendor_target_available(Path::new(mount)).unwrap_or(false))
+        .filter_map(|mount| install::target(mount).ok())
+        .collect()
+}
+
+/// Retain the secondary-only API for callers without a primary-ESP workflow.
+pub fn vendor_install_mounts() -> Vec<&'static str> {
+    install_targets()
+        .into_iter()
+        .filter(|target| target.secondary)
+        .map(|target| target.mount)
         .collect()
 }
 

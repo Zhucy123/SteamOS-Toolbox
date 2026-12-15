@@ -267,6 +267,7 @@ fn matches_app(label: &str, id: &str, query: &str) -> bool {
 /// Only one recursive scan runs at a time. Ignore results for an old page model.
 pub(super) fn bind(app: &Toolbox) {
     use slint::{ComponentHandle, Model, ModelExt, ModelRc};
+    app.on_selected_apps(super::refresh::selected_apps);
     app.on_filter_apps(|items, query, scope, category| {
         let query = query.trim().to_lowercase();
         if query.is_empty() && scope == 0 && category == 0 {
@@ -277,6 +278,13 @@ pub(super) fn bind(app: &Toolbox) {
                 && (scope == 0 || (scope == 1 && row.user) || (scope == 2 && row.system))
                 && matches_app(&format!("{} {}", row.name_zh, row.name_en), &row.id, &query)
         }))
+    });
+    app.on_search_tasks(|items, query| {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return items;
+        }
+        ModelRc::new(items.filter(move |row| history::matches_query(row, &query)))
     });
     app.on_filter_tasks(|items, filter| {
         if filter == 0 {

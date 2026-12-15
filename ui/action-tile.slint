@@ -1,6 +1,6 @@
-// A single focusable target for navigation tabs and dashboard shortcuts.
-export component ActionTile inherits Rectangle {
-    in property <image> glyph;
+// Shared behavior for every clickable dashboard card and navigation button.
+// Placing the touch target in the focus scope keeps a tap and the next Tab in sync.
+export component ActionSurface inherits Rectangle {
     in property <string> label;
     in property <string> description;
     in property <color> accent;
@@ -10,92 +10,142 @@ export component ActionTile inherits Rectangle {
     in property <bool> tab;
     in property <bool> side;
     in property <bool> active;
+    in property <bool> navigable;
+    in property <brush> rest: root.tab ? transparent : root.muted.with-alpha(0.07);
+    out property <bool> highlighted: root.enabled && (hit.has-hover || focus.has-focus);
     callback activated();
+    callback received-focus();
+    callback step-focus(int);
+
     accessible-role: button;
     accessible-label: root.label;
+    accessible-description: root.description;
     accessible-enabled: root.enabled;
+    accessible-item-selectable: root.navigable;
+    accessible-item-selected: root.active;
     accessible-action-default => { if root.enabled { root.activated(); } }
     forward-focus: focus;
     horizontal-stretch: 1;
     min-width: 0px;
-    border-radius: root.tab ? 7px : 12px;
-    background: hit.pressed ? root.accent.with-alpha(0.25)
-        : root.active || hit.has-hover ? root.accent.with-alpha(0.13)
-        : root.tab ? transparent : root.muted.with-alpha(0.07);
-    border-width: focus.has-focus ? 2px : root.tab ? 0px : 1px;
-    border-color: focus.has-focus || hit.has-hover ? root.accent : root.muted.with-alpha(0.17);
-    if root.tab && !root.side && root.active : Rectangle {
-        width: min(36px, root.width * 0.5);
-        height: 3px;
-        border-radius: 1.5px;
-        background: root.accent;
-        y: root.height - self.height;
-    }
-    if root.side : HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 6px;
-        spacing: 10px;
-        Image {
-            width: 21px;
-            source: root.glyph;
-            colorize: root.active ? root.accent : root.muted;
-            image-fit: contain;
-        }
-        Text {
-            text: root.label;
-            horizontal-stretch: 1;
-            vertical-alignment: center;
-            color: root.active ? root.accent : root.title;
-            font-weight: root.active ? 700 : 500;
-            font-size: 15px;
-            overflow: elide;
-        }
-    }
-    if root.tab && !root.side : Text {
-        text: root.label;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        color: root.active ? root.accent : root.title;
-        font-weight: root.active ? 700 : 500;
-        overflow: elide;
-    }
-    if !root.tab : VerticalLayout {
-        padding: root.height < 100px ? 7px : 14px;
-        spacing: 6px;
-        alignment: center;
-        if root.height >= 80px : Image {
-            source: root.glyph;
-            colorize: root.accent;
-            width: 28px;
-            height: 28px;
-        }
-        Text {
-            text: root.label;
-            color: root.title;
-            font-weight: 700;
-            font-size: 16px;
-            overflow: elide;
-        }
-        if root.height >= 120px : Text {
-            text: root.description;
-            color: root.muted;
-            overflow: elide;
-            font-size: 14px;
-        }
-    }
+    min-height: 0px;
+    border-radius: root.tab ? 9px : 13px;
+    background: root.enabled && hit.pressed ? root.accent.with-alpha(0.25)
+        : root.active ? root.accent.with-alpha(root.highlighted ? 0.20 : 0.14)
+        : root.highlighted ? root.accent.with-alpha(0.10) : root.rest;
+    border-width: root.enabled && focus.has-focus ? 2px : 1px;
+    border-color: root.enabled && focus.has-focus ? root.accent
+        : root.highlighted ? root.accent.with-alpha(0.6)
+        : root.active ? root.accent.with-alpha(0.23)
+        : root.tab ? transparent : root.muted.with-alpha(0.18);
+    @children
     focus := FocusScope {
         enabled: root.enabled;
+        changed has-focus => { if self.has-focus { root.received-focus(); } }
         key-pressed(event) => {
+            if !root.enabled { return reject; }
             if event.text == Key.Return || event.text == " " {
                 if !event.repeat { root.activated(); }
                 return accept;
             }
+            if root.navigable {
+                if event.text == (root.side ? Key.UpArrow : Key.LeftArrow) {
+                    root.step-focus(-1);
+                    return accept;
+                }
+                if event.text == (root.side ? Key.DownArrow : Key.RightArrow) {
+                    root.step-focus(1);
+                    return accept;
+                }
+            }
             return reject;
         }
+        hit := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => {
+                if root.enabled {
+                    focus.focus();
+                    root.activated();
+                }
+            }
+        }
     }
-    hit := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: pointer;
-        clicked => { root.activated(); }
+}
+
+export component ActionTile inherits ActionSurface {
+    in property <image> glyph;
+    private property <color> ink: !root.enabled ? root.muted.with-alpha(0.62)
+        : root.active || root.highlighted ? root.accent : root.title;
+    private property <color> icon-ink: !root.enabled ? root.ink
+        : root.tab && !root.active && !root.highlighted ? root.muted : root.accent;
+    if root.tab && root.active : Rectangle {
+        width: root.side ? 3px : min(36px, root.width * 0.5);
+        height: root.side ? min(26px, root.height * 0.5) : 3px;
+        x: root.side ? 0px : (root.width - self.width) / 2;
+        y: root.side ? (root.height - self.height) / 2 : root.height - self.height;
+        border-radius: 1.5px;
+        background: root.enabled ? root.accent : root.muted;
+    }
+    if root.tab : HorizontalLayout {
+        property <bool> tight: root.side && root.width < 150px;
+        padding-left: tight ? 8px : root.side ? 13px : 4px;
+        padding-right: root.side ? 6px : 4px;
+        spacing: tight ? 5px : root.side ? 9px : 6px;
+        alignment: root.side ? start : center;
+        if root.side || root.width >= 114px : Image {
+            width: root.side && !tight ? 21px : 18px;
+            source: root.glyph;
+            colorize: root.icon-ink;
+            image-fit: contain;
+        }
+        Text {
+            text: root.label;
+            vertical-alignment: center;
+            horizontal-alignment: root.side ? left : center;
+            color: root.ink;
+            font-weight: root.active ? 700 : 500;
+            font-size: tight && root.label.character-count >= 7 ? 13px : root.side ? 15px : root.width < 95px ? 13px : 14px;
+            overflow: elide;
+        }
+    }
+    if !root.tab : VerticalLayout {
+        padding: root.height < 96px || root.width < 155px ? 7px : root.width < 200px ? 12px : 17px;
+        spacing: root.height >= 150px ? 9px : 5px;
+        alignment: center;
+        if root.height >= 82px : HorizontalLayout {
+            height: root.height >= 135px ? 42px : 28px;
+            Rectangle {
+                width: parent.height;
+                border-radius: 10px;
+                background: root.icon-ink.with-alpha(0.11);
+                Image {
+                    width: parent.width * 0.67;
+                    height: self.width;
+                    source: root.glyph;
+                    colorize: root.icon-ink;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Image {
+                width: 18px;
+                source: @image-url("icons/open-page.svg");
+                colorize: root.highlighted ? root.accent : root.muted.with-alpha(root.enabled ? 0.8 : 0.4);
+                image-fit: contain;
+            }
+        }
+        Text {
+            text: root.label;
+            color: root.ink;
+            font-weight: 700;
+            font-size: root.width < 160px ? 15px : 17px;
+            horizontal-alignment: root.height < 82px ? center : left;
+            overflow: elide;
+        }
+        if root.height >= 120px : Text {
+            text: root.description;
+            color: root.enabled ? root.muted : root.ink;
+            font-size: root.width < 185px ? 13px : 14px;
+            overflow: elide;
+        }
     }
 }

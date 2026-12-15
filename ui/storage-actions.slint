@@ -1,0 +1,170 @@
+import { Button, CheckBox, ComboBox, LineEdit } from "std-widgets.slint";
+
+export struct StorageRow {
+    op: string,
+    label: string,
+    first: string,
+    second: string,
+}
+
+export global StorageReview {
+    pure callback rows(int, bool) -> [StorageRow];
+    pure callback labels([StorageRow]) -> [string];
+    pure callback ntfs-copy(string) -> bool;
+    pure callback target(string, string, string, string) -> string;
+    pure callback primary-matches(string, string) -> bool;
+}
+
+// The first three sections never write an ESP. The other sections are
+// offered only on the Clover page and take targets from the last refresh.
+export component StorageActions inherits VerticalLayout {
+    in property <bool> english;
+    in property <bool> enabled;
+    in property <bool> loading;
+    in property <bool> allow-writes;
+    in property <[string]> file-mounts;
+    in property <[string]> secondary-mounts;
+    in property <[string]> primary-targets;
+    in property <color> muted;
+    in property <color> accent;
+    callback preview(string, string);
+    callback show-clover();
+
+    private property <int> group: section.current-index;
+    private property <[StorageRow]> options: StorageReview.rows(root.group, root.english);
+    private property <StorageRow> choice: root.options[operation.current-index];
+    private property <bool> write: root.group >= 3;
+    private property <[string]> mounts: root.group == 5 ? root.primary-targets
+        : root.group == 4 ? root.secondary-mounts : root.file-mounts;
+    private property <bool> available: !root.write || (root.allow-writes && root.mounts.length > 1);
+    private property <bool> paired: root.choice.second != "";
+    private property <string> mount: root.write && mount-picker.current-index > 0
+        && mount-picker.current-index < root.mounts.length ? root.mounts[mount-picker.current-index] : "";
+    private property <bool> primary-match: root.group != 5 || StorageReview.primary-matches(root.mount, part.text);
+    private property <string> target: root.available && root.primary-match
+        ? StorageReview.target(root.choice.op, root.mount, first.text, root.paired ? second.text : "") : "";
+    private property <bool> incomplete: first.text == "" || (root.paired && second.text == "") || (root.write && root.mount == "");
+
+    function clear-inputs() {
+        part.text = "";
+        first.text = "";
+        second.text = "";
+        risk.checked = false;
+    }
+    function clear-selection() {
+        mount-picker.current-index = 0;
+        root.clear-inputs();
+    }
+    changed group => {
+        operation.current-index = 0;
+        root.clear-selection();
+    }
+    changed allow-writes => {
+        section.current-index = root.allow-writes ? 3 : 0;
+        operation.current-index = 0;
+        root.clear-selection();
+    }
+    changed loading => { root.clear-selection(); }
+    changed target => { risk.checked = false; }
+
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 8px;
+        section := ComboBox {
+            horizontal-stretch: 1;
+            enabled: root.enabled;
+            accessible-label: root.english ? "EFI tools" : "EFI 工具";
+            current-index: root.allow-writes ? 3 : 0;
+            model: root.allow-writes
+                ? (root.english ? ["EFI backups", "Official archives", "FAT32 images", "Clover files", "Secondary EFI", "Primary EFI"]
+                    : ["EFI 备份", "官方文件", "FAT32 镜像", "Clover 文件安装", "次要 EFI 分区", "主 EFI 分区"])
+                : (root.english ? ["EFI backups", "Official archives", "FAT32 images"] : ["EFI 备份", "官方文件", "FAT32 镜像"]);
+        }
+        if !root.allow-writes : Button {
+            enabled: root.enabled;
+            text: root.english ? "Install or undo…" : "安装或撤销…";
+            clicked => { root.show-clover(); }
+        }
+    }
+    operation := ComboBox {
+        enabled: root.enabled;
+        accessible-label: root.english ? "EFI action" : "EFI 操作";
+        model: StorageReview.labels(root.options);
+        selected(_) => { root.clear-selection(); }
+    }
+    Text {
+        color: root.write ? root.accent : root.muted;
+        wrap: word-wrap;
+        text: root.group == 0 ? (root.english ? "EFI is read-only here. Use a standard VFAT mount or the saved backup folder name." : "此处只读取 EFI。请输入标准 VFAT 挂载点或备份目录名。")
+            : root.group == 1 ? (root.english ? "Local Clover 5176 archives only. Staging does not install or write EFI." : "仅限本地官方 Clover 5176 ZIP。此处只准备文件，不安装或写入 EFI。")
+            : root.group == 2 ? (root.choice.op == "esp-image-capture"
+                ? (root.english ? "Enter both IDs of an unmounted GPT ESP. Read-only access may require authorization." : "输入未挂载的 GPT EFI 分区的两个标识。只读访问可能需要授权。")
+                : (root.english ? "Private FAT32 files only, up to 2 GiB. No partition writes or mounts." : "仅处理不超过 2 GiB 的私有 FAT32 镜像文件。不挂载或写入分区。"))
+            : root.loading ? (root.english ? "Checking EFI mounts…" : "正在检查 EFI 挂载点…")
+            : !root.available ? (root.group == 5
+                ? (root.english ? "No verified primary EFI. Requires direct SteamOS boot first, Secure Boot off and writable VFAT." : "未验证主 EFI 分区。需要从首位 SteamOS 项直接启动、安全启动关闭且 VFAT 可写。")
+                : root.group == 4
+                ? (root.english ? "No verified secondary EFI. Boot directly from SteamOS on another partition first." : "未验证次要 EFI 分区。需要先从另一分区直接启动 SteamOS。")
+                : (root.english ? "No writable standard EFI mount. Check permissions and refresh. Toolbox does not remount EFI." : "未发现可写的标准 EFI 挂载点。请检查权限并刷新，工具箱不会重新挂载 EFI。"))
+            : root.group == 5 ? (root.english ? "Test systems with recovery media only. Power loss can damage the boot partition. Check and re-enter its PARTUUID." : "仅限备有恢复盘的测试系统。断电可能损坏引导分区。请核对并再次输入 PARTUUID。")
+            : (root.english ? "Writes EFI/CLOVER. Use the exact output folder names. Keep power connected. Boot order stays unchanged." : "将写入 EFI/CLOVER。请使用操作结果中的完整目录名并保持供电。不修改启动顺序。");
+    }
+    mount-picker := ComboBox {
+        visible: root.write && root.available;
+        height: self.visible ? 38px : 0px;
+        enabled: root.enabled && self.visible;
+        accessible-label: root.english ? "Verified EFI target" : "已验证的 EFI 目标";
+        model: root.write ? root.mounts : ["[ EFI ]"];
+        selected(_) => { root.clear-inputs(); }
+    }
+    part := LineEdit {
+        visible: root.group == 5 && root.available;
+        height: self.visible ? 38px : 0px;
+        enabled: root.enabled && self.visible && root.mount != "";
+        accessible-label: root.english ? "Confirm primary PARTUUID" : "确认主分区 PARTUUID";
+        placeholder-text: root.english ? "Re-enter GPT PARTUUID" : "再次输入 GPT PARTUUID";
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        first := LineEdit {
+            enabled: root.enabled && root.available;
+            min-width: 110px;
+            horizontal-stretch: 1;
+            accessible-label: root.choice.first;
+            placeholder-text: root.choice.first;
+        }
+        second := LineEdit {
+            visible: root.paired;
+            min-width: root.paired ? 115px : 0px;
+            max-width: root.paired ? 210px : 0px;
+            horizontal-stretch: 1;
+            enabled: root.enabled && root.available && root.paired;
+            accessible-label: root.choice.second;
+            placeholder-text: root.choice.second;
+        }
+    }
+    if root.enabled && root.available && !root.incomplete && root.target == "" : Text {
+        color: root.accent;
+        wrap: word-wrap;
+        text: !root.primary-match ? (root.english ? "Enter the exact primary PARTUUID." : "请输入正确的主分区 PARTUUID。")
+            : root.english ? "Check the path or exact IDs. Do not include a folder path for an ID." : "请检查路径或标识。填写目录名时不要输入完整路径。";
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        risk := CheckBox {
+            visible: root.write;
+            enabled: root.enabled && root.target != "" && root.write;
+            text: root.english ? "I accept EFI writes" : "确认写入 EFI";
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Button {
+            enabled: root.enabled && root.target != "" && (!root.write || risk.checked);
+            text: root.write ? (root.english ? "Review EFI change" : "核对 EFI 改动")
+                : root.english ? "Review & run" : "核对并执行";
+            clicked => {
+                root.preview(root.choice.op, root.target);
+                risk.checked = false;
+            }
+        }
+    }
+}

@@ -21,6 +21,12 @@ fn main() -> ExitCode {
         println!("SteamOS Toolbox Admin {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
+    // A package version alone cannot distinguish old builds published under
+    // the same beta label. Bump the protocol for incompatible desktop changes.
+    if arguments == ["--desktop-admin-protocol"] {
+        println!("steamos-toolbox-desktop-admin/1");
+        return ExitCode::SUCCESS;
+    }
     if !steamdeck_toolbox::system::BuildArchitecture::current().allows_platform_tools() {
         eprintln!(
             "Administrator operations are not available on this build architecture; no changes made."

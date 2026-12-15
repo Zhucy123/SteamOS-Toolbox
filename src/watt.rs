@@ -87,6 +87,8 @@ pub enum Request {
     Launch,
     Park,
     Restore,
+    DesktopShortcut,
+    DesktopRemove,
 }
 
 fn invalid() -> io::Error {
@@ -100,6 +102,8 @@ impl Request {
             "watt-launch" => Ok(Self::Launch),
             "watt-remove" => Ok(Self::Park),
             "watt-restore" => Ok(Self::Restore),
+            "watt-desktop-shortcut" => Ok(Self::DesktopShortcut),
+            "watt-desktop-remove" => Ok(Self::DesktopRemove),
             _ => Err("Unknown Watt Toolkit action."),
         }
     }
@@ -126,6 +130,18 @@ impl Request {
             (Self::Restore, false) => {
                 "恢复经校验的 Watt Toolkit 安装，不覆盖现有目录，不自动启动。"
             }
+            (Self::DesktopShortcut, true) => {
+                "Verify Watt Toolkit and create a desktop shortcut. Keep this Toolbox executable in place: the shortcut uses it to verify and launch the client. No launch now, no overwrite, proxy or certificate changes."
+            }
+            (Self::DesktopShortcut, false) => {
+                "校验 Watt Toolkit 并创建桌面快捷方式。请保留此工具箱程序的位置，打开快捷方式时会通过工具箱校验并启动客户端。本次不启动、不覆盖、不改代理或证书。"
+            }
+            (Self::DesktopRemove, true) => {
+                "Remove only the matching Watt Toolkit shortcut created by this Toolbox executable. Keep the app, settings and other shortcuts."
+            }
+            (Self::DesktopRemove, false) => {
+                "只移除此工具箱程序创建的 Watt Toolkit 桌面快捷方式。保留应用、设置和其他快捷方式。"
+            }
         }
     }
 
@@ -137,6 +153,12 @@ impl Request {
         let home = PathBuf::from(env::var_os("HOME").ok_or_else(invalid)?);
         if !home.is_absolute() || home.canonicalize()? != home {
             return Err(invalid());
+        }
+        if self == Self::DesktopRemove {
+            return crate::shortcuts::watt_desktop(true).map(|path| path.display().to_string());
+        }
+        if self == Self::DesktopShortcut && inspect() != Status::Active {
+            return Err(io::Error::other("Install or restore Watt Toolkit first."));
         }
         let root = root(&home, uid)?;
         let lock = fs::OpenOptions::new()
@@ -151,6 +173,12 @@ impl Request {
         let active = root.join("active");
         let parked = root.join("parked");
         match self {
+            Self::DesktopShortcut => {
+                absent(&parked)?;
+                validate(&active, uid)?;
+                crate::shortcuts::watt_desktop(false).map(|path| path.display().to_string())
+            }
+            Self::DesktopRemove => unreachable!("shortcut removal needs no installation"),
             Self::Install => {
                 absent(&active)?;
                 absent(&parked)?;

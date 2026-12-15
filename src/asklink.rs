@@ -8,6 +8,7 @@ use std::{
     os::fd::AsRawFd,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
@@ -34,6 +35,21 @@ pub fn plan(en: bool) -> &'static str {
     } else {
         "从厂商下载固定版 AskLink 4.4.2.6 x86_64 文件，并暂存到新的当前用户私有目录。不使用包管理器、提权、启动、自启或远程连接。运行兼容性尚未验证。"
     }
+}
+
+pub fn setup_plan(local: Option<&Path>, en: bool) -> String {
+    let package = match (local, en) {
+        (Some(path), true) => format!("Use the local package offline: {}", path.display()),
+        (Some(path), false) => format!("离线使用本地安装包：{}", path.display()),
+        (None, true) => format!("Download from the publisher: {URL}"),
+        (None, false) => format!("从厂商下载：{URL}"),
+    };
+    let detail = if en {
+        "Verify the pinned SHA-256 and install AskLink 4.4.2.6 x86_64 files and a menu entry for this user. No administrator access, service, autostart, launch or remote connection. SteamOS runtime compatibility is unverified."
+    } else {
+        "核对固定 SHA-256，为当前用户安装 AskLink 4.4.2.6 x86_64 程序和应用菜单入口。不提权、不设置服务或自启、不启动或远程连接。SteamOS 运行兼容性尚未验证。"
+    };
+    format!("{detail}\n{package}")
 }
 
 const PARTS: [&str; 3] = [".local", "share", "steamos-toolbox"];
@@ -174,14 +190,18 @@ fn managed_state(home: &Path, uid: u32, files: State) -> io::Result<State> {
     }
 }
 
-fn install_menu(home: &Path, uid: u32) -> io::Result<String> {
+fn menu_preflight(home: &Path) -> io::Result<String> {
     let data = home.join(".local/share");
     if env::var_os("XDG_DATA_HOME").is_some_and(|dir| !dir.is_empty() && Path::new(&dir) != data) {
         return Err(bad(
             "AskLink menu installation requires the default XDG data directory.",
         ));
     }
-    let entry = menu_text(home)?;
+    menu_text(home)
+}
+
+fn install_menu(home: &Path, uid: u32) -> io::Result<String> {
+    let entry = menu_preflight(home)?;
     let apps = applications(home, uid, true)?;
     let mut stage = tempfile::NamedTempFile::new_in(pinned(&apps))?;
     stage.write_all(entry.as_bytes())?;
@@ -191,7 +211,11 @@ fn install_menu(home: &Path, uid: u32) -> io::Result<String> {
         .map_err(|e| e.error)?;
     apps.sync_all()?;
     check_entry(&apps, home, uid)?;
-    Ok(data.join("applications").join(ENTRY).display().to_string())
+    Ok(home
+        .join(".local/share/applications")
+        .join(ENTRY)
+        .display()
+        .to_string())
 }
 
 fn remove_menu(home: &Path, uid: u32) -> io::Result<String> {
@@ -200,6 +224,169 @@ fn remove_menu(home: &Path, uid: u32) -> io::Result<String> {
     fs::remove_file(pinned(&apps).join(ENTRY))?;
     apps.sync_all()?;
     Ok("AskLink menu entry removed. Verified files retained for reinstall or deletion.".into())
+}
+
+fn same_object(path: &Path, identity: &fs::Metadata) -> io::Result<()> {
+    let m = fs::symlink_metadata(path)?;
+    if m.file_type() != identity.file_type()
+        || (m.dev(), m.ino()) != (identity.dev(), identity.ino())
+    {
+        return Err(bad(
+            "AskLink files changed concurrently. Inspect both paths.",
+        ));
+    }
+    Ok(())
+}
+
+// Do not signal processes or inspect their arguments. A launcher can use a
+// descriptor path, so match the executable inode, not just its process name.
+fn require_stopped(procfs: &Path, uid: u32, program: &fs::Metadata) -> io::Result<()> {
+    let gone = |e: &io::Error| {
+        e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH)
+    };
+    for entry in fs::read_dir(procfs)? {
+        let entry = entry?;
+        if !entry
+            .file_name()
+            .as_encoded_bytes()
+            .iter()
+            .all(u8::is_ascii_digit)
+        {
+            continue;
+        }
+        let pid = entry.path();
+        match fs::symlink_metadata(&pid) {
+            Ok(m) if m.uid() == uid && m.is_dir() => (),
+            Ok(_) => continue,
+            Err(e) if gone(&e) => continue,
+            Err(e) => return Err(e),
+        }
+        let active = match fs::metadata(pid.join("exe")) {
+            Ok(m) => (m.dev(), m.ino()) == (program.dev(), program.ino()),
+            Err(e) if gone(&e) => continue,
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                match fs::read_to_string(pid.join("comm")) {
+                    Ok(name) => name.trim().eq_ignore_ascii_case("AskLink"),
+                    Err(e) if gone(&e) => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+            Err(e) => return Err(e),
+        };
+        if active {
+            return Err(bad(
+                "Quit AskLink before moving or removing the application.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+// Install, reversible uninstall and offline reinstall all use the same two
+// no-replace renames. The private directory holds only our menu file, never
+// user settings. Roll back both names on a conflict, without overwriting
+// anything that appeared during the operation.
+fn switch_install(
+    home: &Path,
+    uid: u32,
+    root: &File,
+    source: &Path,
+    id: &fs::Metadata,
+    installing: bool,
+) -> io::Result<String> {
+    let text = menu_text(home)?;
+    let apps = applications(home, uid, installing)?;
+    let scratch = tempfile::Builder::new()
+        .prefix(".asklink-menu-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(pinned(root))?;
+    let private = directory(scratch.path(), uid, true)?;
+    if installing {
+        let mut menu = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(pinned(&private).join(ENTRY))?;
+        menu.write_all(text.as_bytes())?;
+        menu.sync_all()?;
+    }
+    let (old, new, name, expected) = if installing {
+        (&private, &apps, STAGED, State::Installed)
+    } else {
+        (&apps, &private, PARKED, State::Parked)
+    };
+    let before = pinned(old).join(ENTRY);
+    let after = pinned(new).join(ENTRY);
+    let menu_id = fs::symlink_metadata(&before)?;
+    check_entry(old, home, uid)?;
+    let dest = pinned(root).join(name);
+    same_object(source, id)?;
+    // Never recursively remove the scratch directory after a live menu has
+    // been moved into it. A failed rollback must leave that file recoverable.
+    let scratch_path = scratch.keep();
+    let mut moved_app = false;
+    let mut moved_menu = false;
+    let result = (|| -> io::Result<()> {
+        crate::safe_fs::rename_new(source, &dest)?;
+        moved_app = true;
+        root.sync_all()?;
+        same_object(&dest, id)?;
+        same_object(&before, &menu_id)?;
+        crate::safe_fs::rename_new(&before, &after)?;
+        moved_menu = true;
+        apps.sync_all()?;
+        private.sync_all()?;
+        verify_tree(&directory(&dest, uid, true)?, uid)?;
+        same_object(&home.join(PARTS.join("/")).join(name), id)?;
+        same_object(&after, &menu_id)?;
+        check_entry(new, home, uid)?;
+        if managed_state(home, uid, state(root, uid)?)? != expected {
+            return Err(bad("Could not verify the resulting AskLink installation."));
+        }
+        if !installing {
+            fs::remove_file(&after)?;
+        }
+        Ok(())
+    })();
+    if let Err(failure) = result {
+        let rollback = (|| -> io::Result<()> {
+            if moved_menu {
+                same_object(&after, &menu_id)?;
+                check_entry(new, home, uid)?;
+                crate::safe_fs::rename_new(&after, &before)?;
+                apps.sync_all()?;
+            }
+            if moved_app {
+                same_object(&dest, id)?;
+                crate::safe_fs::rename_new(&dest, source)?;
+                root.sync_all()?;
+            }
+            if installing {
+                same_object(&before, &menu_id)?;
+                check_entry(old, home, uid)?;
+                fs::remove_file(&before)?;
+            }
+            fs::remove_dir(&scratch_path)
+        })();
+        if let Err(problem) = rollback {
+            return Err(io::Error::other(format!(
+                "{failure}. AskLink rollback incomplete: {problem}. Check {:?} under ~/.local/share/steamos-toolbox.",
+                scratch_path.file_name().unwrap()
+            )));
+        }
+        return Err(failure);
+    }
+    fs::remove_dir(scratch_path)?;
+    root.sync_all()?;
+    Ok(if installing {
+        format!(
+            "AskLink 4.4.2.6 installed. SHA-256 OK. Menu: {}",
+            home.join(".local/share/applications").join(ENTRY).display()
+        )
+    } else {
+        "AskLink menu removed and program parked. Settings kept. Undo with asklink-reinstall."
+            .into()
+    })
 }
 
 // Never recursively delete unknown contents. Detach the checked tree into a
@@ -265,14 +452,61 @@ pub fn availability() -> State {
 }
 
 pub fn stage(local: Option<&Path>) -> io::Result<String> {
+    stage_cancellable(local, &AtomicBool::new(false))
+}
+
+pub fn stage_cancellable(local: Option<&Path>, cancel: &AtomicBool) -> io::Result<String> {
+    deploy(local, false, cancel)
+}
+
+pub fn setup(local: Option<&Path>, cancel: &AtomicBool) -> io::Result<String> {
+    deploy(local, true, cancel)
+}
+
+fn check_cancel(cancel: &AtomicBool) -> io::Result<()> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(bad("AskLink installation cancelled before publication."));
+    }
+    Ok(())
+}
+
+fn read_package(reader: impl Read, cancel: &AtomicBool) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(LENGTH);
+    let mut source = reader.take(LENGTH as u64 + 1);
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        check_cancel(cancel)?;
+        let n = source.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+    if bytes.len() != LENGTH || format!("{:x}", Sha256::digest(&bytes)) != DIGEST {
+        return Err(bad(
+            "The package does not match the pinned AskLink release.",
+        ));
+    }
+    Ok(bytes)
+}
+
+fn deploy(local: Option<&Path>, install: bool, cancel: &AtomicBool) -> io::Result<String> {
+    check_cancel(cancel)?;
     let (home, uid) = user()?;
     if availability() != State::Empty {
         return Err(bad(
             "Check the existing AskLink stage or restore the parked copy first.",
         ));
     }
-    let mut bytes = Vec::with_capacity(LENGTH);
-    if let Some(path) = local {
+    if install {
+        menu_preflight(&home)?;
+    }
+    let bytes = if let Some(path) = local {
+        if !path.is_absolute() {
+            return Err(bad(
+                "Choose the absolute path to the pinned AskLink package.",
+            ));
+        }
         let file = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -281,7 +515,7 @@ pub fn stage(local: Option<&Path>) -> io::Result<String> {
         if !meta.is_file() || meta.len() != LENGTH as u64 {
             return Err(bad("Choose the exact regular AskLink 4.4.2.6 package."));
         }
-        file.take(LENGTH as u64 + 1).read_to_end(&mut bytes)?;
+        read_package(file, cancel)?
     } else {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .https_only(true)
@@ -299,23 +533,37 @@ pub fn stage(local: Option<&Path>) -> io::Result<String> {
         if response.status() != 200 {
             return Err(bad("The publisher did not return the expected package."));
         }
-        response
-            .body_mut()
-            .as_reader()
-            .take(LENGTH as u64 + 1)
-            .read_to_end(&mut bytes)?;
-    }
-    if bytes.len() != LENGTH || format!("{:x}", Sha256::digest(&bytes)) != DIGEST {
-        return Err(bad(
-            "The package does not match the pinned AskLink release.",
-        ));
-    }
+        read_package(response.body_mut().as_reader(), cancel)?
+    };
     let data = data_tar(&bytes)?;
+    check_cancel(cancel)?;
     // Do not create user directories when the upstream package fails validation.
     let root = store(&home, uid, true)?;
     lock(&root)?;
-    absent(&pinned(&root).join(PARKED))?;
-    publish(&pinned(&root), STAGED, data)?;
+    if managed_state(&home, uid, state(&root, uid)?)? != State::Empty {
+        return Err(bad(
+            "AskLink changed during the download. Refresh and retry.",
+        ));
+    }
+    let temp = unpack(&pinned(&root), data)?;
+    check_cancel(cancel)?;
+    if install {
+        let id = directory(temp.path(), uid, true)?.metadata()?;
+        // After publication nobody may recursively clean a path that another
+        // application could recreate. Only clean our verified private tree.
+        let source = temp.keep();
+        let result = switch_install(&home, uid, &root, &source, &id, true);
+        if let Err(error) = &result
+            && source.try_exists()?
+        {
+            same_object(&source, &id)?;
+            purge(&root, &source, uid, &id).map_err(|cleanup| {
+                io::Error::other(format!("{error}. AskLink cleanup: {cleanup}"))
+            })?;
+        }
+        return result;
+    }
+    publish(temp, &pinned(&root), STAGED)?;
     Ok(home
         .join(PARTS.join("/"))
         .join(STAGED)
@@ -389,9 +637,7 @@ fn data_tar(mut bytes: &[u8]) -> io::Result<&[u8]> {
     data.ok_or_else(|| bad("Missing DEB data archive."))
 }
 
-fn publish(root: &Path, name: &str, data: &[u8]) -> io::Result<PathBuf> {
-    let dest = root.join(name);
-    absent(&dest)?;
+fn unpack(root: &Path, data: &[u8]) -> io::Result<tempfile::TempDir> {
     let temp = tempfile::Builder::new()
         .prefix(".asklink-stage-")
         .permissions(fs::Permissions::from_mode(0o700))
@@ -465,7 +711,14 @@ fn publish(root: &Path, name: &str, data: &[u8]) -> io::Result<PathBuf> {
     }
     let uid = unsafe { libc::geteuid() };
     verify_tree(&directory(temp.path(), uid, true)?, uid)?;
+    Ok(temp)
+}
+
+fn publish(temp: tempfile::TempDir, root: &Path, name: &str) -> io::Result<PathBuf> {
+    let dest = root.join(name);
+    absent(&dest)?;
     crate::safe_fs::rename_new(temp.path(), &dest)?;
+    let _ = temp.keep();
     File::open(root)?.sync_all()?;
     Ok(dest)
 }
@@ -570,6 +823,8 @@ pub enum Request {
     Park,
     Restore,
     Install,
+    Uninstall,
+    Reinstall,
     Launch,
     Remove,
     Purge,
@@ -583,6 +838,18 @@ impl Request {
             }
             (Self::Install, false) => {
                 "校验暂存的 AskLink 并安装到当前用户应用菜单。不启动，不设置自启。"
+            }
+            (Self::Uninstall, true) => {
+                "Quit AskLink first. Remove the verified menu entry and move the installed app aside. Keeps all files, settings and disk usage. Reinstall offline to undo."
+            }
+            (Self::Uninstall, false) => {
+                "请先退出 AskLink。校验后移除应用菜单入口并移出程序。保留全部文件和设置，不释放空间，可离线恢复安装。"
+            }
+            (Self::Reinstall, true) => {
+                "Reinstall the parked AskLink files and menu entry offline after SHA-256 verification. No overwrite, launch, autostart or connection."
+            }
+            (Self::Reinstall, false) => {
+                "离线核对 SHA-256，恢复已移出的 AskLink 程序和应用菜单入口。不覆盖、不启动、不自启、不连接。"
             }
             (Self::Launch, true) => {
                 "Verify and open this user’s installed AskLink. No target is passed. Review sharing and access settings in the client."
@@ -628,11 +895,11 @@ impl Request {
         let root = store(&home, uid, false)?;
         lock(&root)?;
         let (from, to) = match (managed_state(&home, uid, state(&root, uid)?)?, self) {
-            (State::Installed, Self::Verify | Self::Launch | Self::Remove)
+            (State::Installed, Self::Verify | Self::Launch | Self::Remove | Self::Uninstall)
             | (State::Staged, Self::Install | Self::Purge) => (STAGED, PARKED),
             (State::Parked, Self::Purge) => (PARKED, STAGED),
             (State::Staged, Self::Verify | Self::Park) => (STAGED, PARKED),
-            (State::Parked, Self::Verify | Self::Restore) => (PARKED, STAGED),
+            (State::Parked, Self::Verify | Self::Restore | Self::Reinstall) => (PARKED, STAGED),
             _ => return Err(bad("Missing or conflicting AskLink stage. Nothing moved.")),
         };
         let source = pinned(&root).join(from);
@@ -640,18 +907,23 @@ impl Request {
         let dir = directory(&source, uid, true)?;
         let id = dir.metadata()?;
         verify_tree(&dir, uid)?;
-        let same = |path: &Path| -> io::Result<()> {
-            let current = fs::symlink_metadata(path)?;
-            if !current.is_dir() || current.dev() != id.dev() || current.ino() != id.ino() {
-                return Err(bad(
-                    "AskLink directory changed concurrently. Inspect both paths.",
-                ));
-            }
-            Ok(())
-        };
-        same(&source)?;
+        if matches!(
+            self,
+            Self::Uninstall | Self::Reinstall | Self::Remove | Self::Park | Self::Purge
+        ) {
+            require_stopped(
+                Path::new("/proc"),
+                uid,
+                &fs::symlink_metadata(pinned(&dir).join("AskLink"))?,
+            )?;
+        }
+        same_object(&source, &id)?;
         match self {
             Self::Install => return install_menu(&home, uid),
+            Self::Uninstall | Self::Reinstall => {
+                menu_preflight(&home)?;
+                return switch_install(&home, uid, &root, &source, &id, self == Self::Reinstall);
+            }
             Self::Remove => return remove_menu(&home, uid),
             Self::Purge => return purge(&root, &source, uid, &id),
             Self::Launch => {
@@ -683,7 +955,7 @@ impl Request {
         } else {
             crate::safe_fs::rename_new(&source, &dest)?;
             root.sync_all()?;
-            same(&dest)?;
+            same_object(&dest, &id)?;
             to
         };
         Ok(format!(
@@ -696,6 +968,82 @@ impl Request {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_download_and_active_executable_are_refused_without_signals() {
+        let cancelled = AtomicBool::new(true);
+        for action in ["asklink-setup", "asklink-stage"] {
+            let op =
+                crate::actions::Action::parse(action, crate::flatpak::Scope::User, "").unwrap();
+            assert!(op.can_cancel());
+        }
+        assert!(
+            setup(None, &cancelled)
+                .unwrap_err()
+                .to_string()
+                .contains("cancel")
+        );
+        assert!(
+            stage_cancellable(None, &cancelled)
+                .unwrap_err()
+                .to_string()
+                .contains("cancel")
+        );
+        assert!(
+            read_package(io::empty(), &cancelled)
+                .unwrap_err()
+                .to_string()
+                .contains("cancel")
+        );
+        let proc = tempfile::tempdir().unwrap();
+        let program = proc.path().join("AskLink");
+        fs::write(&program, b"test file, never executed").unwrap();
+        let id = program.metadata().unwrap();
+        let pid = proc.path().join("712");
+        fs::create_dir(&pid).unwrap();
+        assert!(require_stopped(proc.path(), id.uid(), &id).is_ok());
+        std::os::unix::fs::symlink(&program, pid.join("exe")).unwrap();
+        assert!(require_stopped(proc.path(), id.uid(), &id).is_err());
+        assert_eq!(fs::read(&program).unwrap(), b"test file, never executed");
+    }
+
+    #[test]
+    fn menu_collision_and_post_move_verification_failure_roll_back_both_paths() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let uid = home.metadata().unwrap().uid();
+        let root = store(home, uid, true).unwrap();
+        let apps = applications(home, uid, true).unwrap();
+        let entry = pinned(&apps).join(ENTRY);
+        let source = pinned(&root).join(PARKED);
+        let target = pinned(&root).join(STAGED);
+        fs::DirBuilder::new().mode(0o700).create(&source).unwrap();
+        let id = source.metadata().unwrap();
+        fs::write(source.join("unexpected"), b"preserve").unwrap();
+        fs::write(&entry, b"foreign").unwrap();
+        let install = || switch_install(home, uid, &root, &source, &id, true);
+        assert_eq!(install().unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&entry).unwrap(), b"foreign");
+        assert!(!target.exists());
+        same_object(&source, &id).unwrap();
+        fs::remove_file(&entry).unwrap();
+        // With a free menu name both renames succeed, but the unexpected file
+        // makes the final verification fail. Neither name may be left live.
+        assert!(install().is_err());
+        assert!(!entry.exists() && !target.exists());
+        same_object(&source, &id).unwrap();
+        assert_eq!(fs::read(source.join("unexpected")).unwrap(), b"preserve");
+        exact(&root, &[PARKED]).unwrap();
+        fs::rename(&source, &target).unwrap();
+        fs::write(&entry, menu_text(home).unwrap()).unwrap();
+        fs::set_permissions(&entry, fs::Permissions::from_mode(0o600)).unwrap();
+        let previous = entry.metadata().unwrap();
+        assert!(switch_install(home, uid, &root, &target, &id, false).is_err());
+        same_object(&entry, &previous).unwrap();
+        same_object(&target, &id).unwrap();
+        check_entry(&apps, home, uid).unwrap();
+        exact(&root, &[STAGED]).unwrap();
+    }
 
     #[test]
     fn asklink_archive_refuses_non_deb_and_incomplete_members() {
@@ -711,7 +1059,8 @@ mod tests {
         assert_eq!(bytes.len(), LENGTH);
         assert_eq!(format!("{:x}", Sha256::digest(&bytes)), DIGEST);
         let root = tempfile::tempdir().unwrap();
-        let dest = publish(root.path(), "asklink", data_tar(&bytes).unwrap()).unwrap();
+        let extract = || unpack(root.path(), data_tar(&bytes).unwrap()).unwrap();
+        let dest = publish(extract(), root.path(), "asklink").unwrap();
         assert_eq!(
             fs::metadata(dest.join("AskLink")).unwrap().len(),
             FILES[0].1
@@ -724,6 +1073,6 @@ mod tests {
         );
         assert!(dest.join("SOURCE.txt").is_file());
         assert!(!dest.join("usr").exists());
-        assert!(publish(root.path(), "asklink", data_tar(&bytes).unwrap()).is_err());
+        assert!(publish(extract(), root.path(), "asklink").is_err());
     }
 }

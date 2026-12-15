@@ -1,0 +1,200 @@
+// Local history is a journal, not a queue: links navigate to a fresh page
+// with no previous target, preview, or confirmation attached.
+import { Button, LineEdit, ScrollView } from "std-widgets.slint";
+
+export struct TaskRow {
+    stamp: string, zh: string, en: string,
+    status-zh: string, status-en: string, hint-zh: string, hint-en: string,
+    success: bool, requested: bool, page: int, group: int,
+}
+
+export component TaskCenter inherits VerticalLayout {
+    in property <bool> english;
+    in property <bool> compact;
+    in property <bool> touch;
+    in property <bool> limited;
+    in property <bool> enabled;
+    in property <bool> reading;
+    in property <bool> failed;
+    in property <color> title;
+    in property <color> muted;
+    in property <color> accent;
+    in property <[TaskRow]> items;
+    in-out property <string> query;
+    in-out property <int> selected;
+    pure callback search([TaskRow], string) -> [TaskRow];
+    pure callback filter([TaskRow], int) -> [TaskRow];
+    callback open(TaskRow);
+    callback clear();
+    callback retry();
+
+    private property <bool> stacked: root.width < 790px;
+    private property <length> control: root.touch ? 44px : 32px;
+    private property <bool> filtered: root.selected != 0 || root.query != "";
+    // Never offer a link to history that is still loading or failed to read.
+    private property <[TaskRow]> matches: root.reading || root.failed ? [] : root.search(root.items, root.query);
+    private property <[TaskRow]> rows: root.filter(root.matches, root.selected);
+    spacing: root.compact ? 6px : 8px;
+
+    pure function destination(task: TaskRow) -> string {
+        if task.page == 12 {
+            if task.group == 0 { return root.english ? "Discover" : "软件库"; }
+            if task.group == 1 { return root.english ? "Installed" : "已安装"; }
+            if task.group == 2 { return root.english ? "Sources" : "软件源"; }
+            return root.english ? "App tools" : "专用工具";
+        }
+        if task.page == 5 {
+            if task.group == 1 { return root.english ? "Launchers" : "官方启动器"; }
+            if task.group == 2 { return root.english ? "Graphics" : "图形扩展"; }
+            if task.group == 3 { return "Decky"; }
+            return root.english ? "Clients" : "游戏客户端";
+        }
+        if task.page == 4 {
+            if task.group == 1 { return root.english ? "Shared disk" : "修复互通盘"; }
+            if task.group == 2 { return "EFI"; }
+            if task.group == 3 { return root.english ? "Disk checks" : "磁盘检查"; }
+            return root.english ? "Memory" : "内存";
+        }
+        if task.page == 13 {
+            if task.group == 1 { return root.english ? "Local versions" : "本机版本"; }
+            return "Proton";
+        }
+        if task.page == 10 { return root.english ? "Backups" : "查看备份"; }
+        if task.page == 9 { return root.english ? "Game data" : "游戏管理"; }
+        if task.page == 8 { return root.english ? "Recovery" : "设备与恢复"; }
+        if task.page == 7 { return "Clover"; }
+        return "";
+    }
+
+    Rectangle {
+        height: root.stacked ? 2 * root.control + 6px : root.control;
+        search-bar := HorizontalLayout {
+            x: 0px;
+            y: 0px;
+            width: root.stacked ? parent.width : min(440px, parent.width * 0.36);
+            height: root.control;
+            spacing: 6px;
+            LineEdit {
+                text <=> root.query;
+                accessible-label: root.english ? "Search tasks" : "搜索任务";
+                placeholder-text: root.english ? "Task, date or hint" : "搜索任务、时间或建议";
+                min-width: 0px;
+                horizontal-stretch: 1;
+                enabled: root.enabled && !root.failed && root.items.length > 0;
+            }
+            Button {
+                width: 76px;
+                text: root.english ? "Reset" : "重置";
+                accessible-label: root.english ? "Reset search and filters" : "重置搜索和条件";
+                enabled: root.enabled && root.filtered;
+                clicked => { root.clear(); }
+            }
+        }
+        tabs := HorizontalLayout {
+            x: root.stacked ? 0px : search-bar.width + 8px;
+            y: root.stacked ? root.control + 6px : 0px;
+            width: parent.width - self.x;
+            height: root.control;
+            spacing: 6px;
+            for caption[i] in (root.english
+                ? ["All", "Not done", "Done", "Cancel requested"]
+                : ["全部", "未完成", "已完成", "已请求取消"]) : Button {
+                width: (tabs.width - 18px) * (i == 0 ? 0.18 : i == 1 ? 0.26 : i == 2 ? 0.21 : 0.35);
+                text: root.reading || root.failed ? caption : caption + " (" + root.filter(root.matches, i).length + ")";
+                enabled: root.enabled && !root.failed && root.items.length > 0;
+                primary: root.selected == i;
+                clicked => { root.selected = i; }
+            }
+        }
+    }
+    if !root.compact && !root.reading && !root.failed && root.items.length > 0 : Text {
+        text: root.english
+            ? root.rows.length + " / " + root.items.length + "   ·   Last 50 tasks on this device. Opening a page never repeats an action."
+            : root.rows.length + " / " + root.items.length + "   ·   仅在本机保留最近 50 条任务。打开相关页面不会重复执行操作。";
+        color: root.muted;
+        wrap: word-wrap;
+    }
+    if root.rows.length == 0 : VerticalLayout {
+        vertical-stretch: 1;
+        alignment: center;
+        spacing: 8px;
+        Text {
+            text: root.reading ? (root.english ? "Reading local history…" : "正在读取本机任务记录……")
+                : root.failed ? (root.english ? "Cannot read local history. Check file permissions and refresh." : "无法读取本机任务记录，请检查文件权限后刷新。")
+                : root.items.length == 0 ? (root.english ? "No tasks yet. Confirmed actions will appear here." : "暂无任务记录。确认执行后可在这里查看结果。")
+                : (root.english ? "No matching tasks. Try another search or reset the filters." : "没有符合条件的任务。请更改搜索内容或重置条件。");
+            color: root.muted;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+        if !root.reading && root.failed : HorizontalLayout {
+            alignment: center;
+            Button {
+                height: root.control;
+                text: root.english ? "Try again" : "重试";
+                enabled: root.enabled;
+                clicked => { root.retry(); }
+            }
+        }
+    }
+    if root.rows.length > 0 : ScrollView {
+        vertical-stretch: 1;
+        viewport-width: self.width;
+        mouse-drag-pan-enabled: true;
+        property <int> current-filter: root.selected;
+        property <string> current-query: root.query;
+        changed current-filter => { self.viewport-y = 0px; }
+        changed current-query => { self.viewport-y = 0px; }
+        VerticalLayout {
+            width: parent.viewport-width;
+            padding-right: 15px;
+            alignment: start;
+            spacing: 7px;
+            for task in root.rows : Rectangle {
+                height: max(76px, info.preferred-height + 22px);
+                background: task.success ? root.muted.with-alpha(0.07) : root.accent.with-alpha(0.065);
+                border-radius: 9px;
+                border-width: 1px;
+                border-color: task.success ? root.muted.with-alpha(0.11) : root.accent.with-alpha(0.23);
+                HorizontalLayout {
+                    padding: 10px;
+                    spacing: 10px;
+                    Rectangle {
+                        width: 4px;
+                        border-radius: 2px;
+                        background: task.success ? root.muted.with-alpha(0.38) : root.accent;
+                    }
+                    info := VerticalLayout {
+                        spacing: 4px;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        Text {
+                            text: root.english ? task.en : task.zh;
+                            color: root.title;
+                            font-weight: 700;
+                            font-size: 15px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: task.stamp + "   ·   " + (root.english ? task.status-en : task.status-zh);
+                            color: task.success ? root.muted : root.accent;
+                            wrap: word-wrap;
+                        }
+                        if !task.success : Text {
+                            text: root.english ? task.hint-en : task.hint-zh;
+                            color: root.title;
+                            wrap: word-wrap;
+                        }
+                    }
+                    if root.destination(task) != "" && (!root.limited || task.page == 12) : Button {
+                        width: root.stacked ? 126px : 154px;
+                        height: root.touch ? 44px : 34px;
+                        text: root.destination(task);
+                        enabled: root.enabled;
+                        clicked => { root.open(task); }
+                    }
+                }
+            }
+        }
+    }
+}

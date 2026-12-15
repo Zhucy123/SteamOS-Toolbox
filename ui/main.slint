@@ -1,3 +1,8 @@
+import { Directory, FeatureRow, FeatureDirectory } from "./feature-directory.slint";
+export { Directory, FeatureRow }
+import { DeckyData } from "./decky-data.slint";
+import { HostChanges, MemoryChanges } from "./admin-tools.slint";
+import { RecoveryTools } from "./recovery-tools.slint";
 import { WindowActions } from "./window-actions.slint";
 import { PluginSetup } from "./plugin-setup.slint";
 import { TranslatedChoice } from "./translated-choice.slint";
@@ -6,10 +11,16 @@ export { CatalogRow }
 import { ToolGroups } from "./tool-groups.slint";
 import { ListView } from "std-widgets.slint";
 import { Navigation } from "./navigation.slint";
+import { TaskCenter, TaskRow } from "./task-center.slint";
+export { TaskRow }
 import { Dashboard } from "./dashboard.slint";
 import { ProtonSetup } from "./proton-setup.slint";
+export { ProtonReview } from "./proton-setup.slint";
 import "./fonts/ToolboxUISc-Regular.ttf";
 import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, Palette, ProgressIndicator, ScrollView, TextEdit } from "std-widgets.slint";
+
+import { StorageActions, StorageReview } from "./storage-actions.slint";
+export { StorageReview, StorageRow } from "./storage-actions.slint";
 
 export struct ThemeColors {
     background: color,
@@ -24,12 +35,6 @@ export struct CommandChoice {
     target: string,
     zh: string,
     en: string,
-}
-
-export struct TaskRow {
-    stamp: string, zh: string, en: string,
-    status-zh: string, status-en: string, hint-zh: string, hint-en: string,
-    success: bool, requested: bool, page: int, group: int,
 }
 
 export struct ProtonRow {
@@ -48,7 +53,26 @@ export struct LibraryRow {
     en: string,
 }
 
-export component Toolbox inherits Window {
+// Bubble Escape only after the focused widget or popup has had a chance
+// to handle it. A disappearing page/dialog must not leave focus orphaned.
+component ToolboxWindow inherits Window {
+    callback back();
+    forward-focus: shortcuts;
+    public function reset-focus() { shortcuts.focus(); }
+    shortcuts := FocusScope {
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                if !event.repeat { root.back(); }
+                return accept;
+            }
+            return reject;
+        }
+        @children
+    }
+}
+
+export component Toolbox inherits ToolboxWindow {
     default-font-family: "Toolbox UI SC";
     title: root.clover-only ? "SteamOS Toolbox - Clover Settings" : "SteamOS Toolbox";
     icon: @image-url("icons/toolbox.svg");
@@ -89,15 +113,16 @@ export component Toolbox inherits Window {
     in property <string> asklink-state: "unavailable";
     public pure function remote-available(index: int) -> bool {
         if root.limited-architecture || index < 0 || index >= root.remote-choices.length { return false; }
-        if root.remote-choices[index].op == "asklink-stage" { return root.asklink-state == "empty"; }
+        if root.remote-choices[index].op == "asklink-stage" || root.remote-choices[index].op == "asklink-setup" { return root.asklink-state == "empty"; }
         if root.remote-choices[index].op == "asklink-verify" { return root.asklink-state == "staged" || root.asklink-state == "parked" || root.asklink-state == "installed"; }
         if root.remote-choices[index].op == "asklink-park" || root.remote-choices[index].op == "asklink-install" { return root.asklink-state == "staged"; }
-        if root.remote-choices[index].op == "asklink-restore" { return root.asklink-state == "parked"; }
-        if root.remote-choices[index].op == "asklink-launch" || root.remote-choices[index].op == "asklink-remove" { return root.asklink-state == "installed"; }
+        if root.remote-choices[index].op == "asklink-restore" || root.remote-choices[index].op == "asklink-reinstall" { return root.asklink-state == "parked"; }
+        if root.remote-choices[index].op == "asklink-launch" || root.remote-choices[index].op == "asklink-remove" || root.remote-choices[index].op == "asklink-uninstall" { return root.asklink-state == "installed"; }
         if root.remote-choices[index].op == "asklink-purge" { return root.asklink-state == "staged" || root.asklink-state == "parked"; }
         return true;
     }
     in property <bool> decky-service-supported;
+    in property <string> decky-backup-id;
     in property <[CommandChoice]> decky-releases;
     pure callback filter-decky([CommandChoice], string) -> [CommandChoice];
     public pure function decky-service-action(index:int)->string {
@@ -131,7 +156,7 @@ export component Toolbox inherits Window {
     property <bool> about: false;
     in-out property <int> page: 0;
     property <bool> can-navigate: !root.operation-running && !root.confirming;
-    property <bool> ready: !root.busy && root.can-navigate;
+    property <bool> ready: !root.busy && !root.inventory-pending && root.can-navigate;
     property <string> library-query;
     property <int> library-kind;
     property <LibraryRow> purge-row;
@@ -153,6 +178,7 @@ export component Toolbox inherits Window {
     changed library-query => { root.stop-measure(); }
     changed library-kind => { root.stop-measure(); }
     pure callback filter-apps([CatalogRow], string, int, int) -> [CatalogRow];
+    pure callback selected-apps([CatalogRow], string, bool, bool) -> [CatalogRow];
     in property <bool> steam-deck;
     in property <string> device-label;
     in property <string> specs;
@@ -177,13 +203,69 @@ export component Toolbox inherits Window {
         root.proton-fetch-state = "";
         root.proton-epoch += 1;
     }
+    // A directory click selects an existing form, never a command or target.
+    // Keep the originating list separate from a cross-category result's owner.
+    out property <bool> directory-open: root.page >= 14 && root.page <= 18;
+    in-out property <string> feature-query;
+    in-out property <string> expanded-group;
+    private property <length> feature-scroll;
+    private property <int> list-origin;
+    out property <FeatureRow> feature;
+    out property <int> initial-choice: root.from-directory ? root.feature.choice : 0;
+    out property <bool> from-directory: root.list-origin != 0 && root.page == root.feature.page;
+    private property <string> product: root.from-directory ? root.feature.product : "";
+    private property <int> device-panel: root.from-directory && root.page == 8 ? root.feature.panel : 0;
+    out property <int> current-category: root.from-directory ? root.feature.section
+        : root.page == 5 ? (root.gaming-group >= 2 ? 15 : 16)
+        : root.page == 6 ? 15
+        : root.page == 12 ? (root.software-tab == 1 ? 18 : root.software-tab == 2 ? 14 : 16)
+        : root.page == 1 || root.page == 3 ? 16
+        : root.page >= 2 && root.page <= 13 && root.page != 11 ? 14 : root.page;
+    out property <[FeatureRow]> features: root.directory-open ? Directory.rows(root.page, root.feature-query,
+        root.expanded-group, root.limited-architecture, root.calibrate-sticks, root.calibrate-triggers, root.decky-service-supported) : [];
+    function reset-directory() {
+        root.list-origin = 0;
+        root.feature-query = "";
+        root.expanded-group = "";
+        root.feature-scroll = 0px;
+    }
+    public function open-feature(entry: FeatureRow) {
+        if !root.directory-open || !root.can-navigate || root.about || root.clover-only
+            || !entry.available || entry.group || entry.page < 2 || entry.page > 13 { return; }
+        // Lookups return presentation state only, with no access to preview().
+        root.feature = entry;
+        root.list-origin = root.page;
+        if entry.page == 4 { root.system-group = entry.panel; }
+        if entry.page == 5 { root.gaming-group = entry.panel; }
+        if entry.page == 12 { root.software-tab = entry.panel; }
+        root.load(entry.page);
+    }
+    public function return-to-list() {
+        if !root.from-directory || !root.can-navigate { return; }
+        root.load(root.list-origin);
+    }
+    private property <int> rail-target: -1;
     changed page => {
+        if root.page == root.list-origin {
+            root.list-origin = 0;
+        } else if root.page != root.feature.page && root.list-origin != 0 {
+            root.reset-directory();
+        }
         root.details = false;
         root.stop-measure();
         root.library-query = "";
         root.library-kind = 0;
         root.purge-open = false;
-        root.task-filter = 0;
+        // Keep arrow-key focus on the rail when it initiated the page change.
+        if root.rail-target != root.page { root.reset-focus(); }
+        root.rail-target = -1;
+        // Return directly from a linked page without losing the investigation.
+        if root.page == 11 {
+            root.task-target = 0;
+        } else if root.task-target != root.page {
+            root.task-target = 0;
+            root.clear-task-filters();
+        }
         if root.page != 13 { root.manage-proton = false; }
         if root.page != 12 { root.software-tab = 0; }
         root.steam-client = "";
@@ -195,8 +277,65 @@ export component Toolbox inherits Window {
     in property <float> usage;
     in property <[TaskRow]> task-rows;
     in property <bool> history-failed;
-    property <int> task-filter;
+    in-out property <int> task-filter;
+    in-out property <string> task-query;
+    private property <int> task-target;
+    private property <bool> from-tasks: root.task-target > 0 && root.page == root.task-target;
     pure callback filter-tasks([TaskRow], int) -> [TaskRow];
+    pure callback search-tasks([TaskRow], string) -> [TaskRow];
+    public function clear-task-filters() {
+        root.task-query = "";
+        root.task-filter = 0;
+    }
+    public function open-task(task: TaskRow) {
+        if !root.ready || root.about || root.page != 11 || root.clover-only
+            || (root.limited-architecture && task.page != 12) { return; }
+        // These are page selectors, not command arguments. Never restore an
+        // old target or issue a preview from a saved task.
+        if task.page == 4 { root.system-group = task.group; }
+        else if task.page == 5 { root.gaming-group = task.group; }
+        else if task.page == 12 { root.software-tab = task.group; }
+        else if task.page != 7 && task.page != 8 && task.page != 9 && task.page != 10 && task.page != 13 { return; }
+        root.task-target = task.page;
+        root.load(task.page);
+        if task.page == 13 { root.manage-proton = task.group == 1; }
+    }
+    changed modal => { root.reset-focus(); }
+    changed about => { root.reset-focus(); }
+    changed purge-open => { root.reset-focus(); }
+    back => {
+        if root.operation-running { return; }
+        if root.confirming {
+            // The preflight worker must finish before rejection is safe.
+            if !root.busy { root.reject(); }
+            return;
+        }
+        if root.about { root.about = false; return; }
+        if root.clover-only { return; }
+        if root.purge-open { root.purge-open = false; return; }
+        if root.details { root.details = false; return; }
+        if root.from-tasks { root.load(11); return; }
+        if root.from-directory { root.return-to-list(); return; }
+        if root.directory-open {
+            if root.feature-query != "" { root.feature-query = ""; root.feature-scroll = 0px; }
+            else if root.expanded-group != "" { root.expanded-group = ""; }
+            else { root.reset-directory(); root.load(0); }
+            return;
+        }
+        if root.page == 11 {
+            if root.task-query != "" || root.task-filter != 0 { root.clear-task-filters(); }
+            else { root.load(0); }
+        } else if root.page == 6 {
+            root.gaming-group = 3;
+            root.load(5);
+        } else if root.page == 7 || root.page == 8 {
+            root.load(4);
+        } else if root.page == 2 && !root.limited-architecture {
+            root.load(9);
+        }
+    }
+    in property <string> accept-zh: "确认执行";
+    in property <string> accept-en: "Apply";
     in property <string> task-title-zh;
     in property <string> task-title-en;
     in property <bool> stopping;
@@ -254,8 +393,8 @@ export component Toolbox inherits Window {
     in property <[CommandChoice]> swap-devices;
     in property <[CommandChoice]> ntfs-volumes;
     in property <[CommandChoice]> ntfs-partitions;
-    in property <[CommandChoice]> esp-choices;
-    in property <[CommandChoice]> vendor-choices;
+    in property <[string]> clover-install-mounts;
+    in property <[string]> clover-primary-targets;
     in property <bool> resize-available;
     out property <length> grip-size: root.resize-available ? root.inset + 5px : 0px;
     callback load(int);
@@ -271,17 +410,26 @@ export component Toolbox inherits Window {
         height: root.sidebar ? root.height - 2 * root.inset : root.touch ? 44px : 32px;
         side: root.sidebar;
         narrow: root.narrow;
-        page: root.page;
+        page: root.current-category;
         limited: root.limited-architecture;
         english: root.english;
         enabled: root.can-navigate;
-        refreshing: root.busy;
+        refreshing: root.busy || root.inventory-pending;
         title: root.theme-colors.title;
         accent: root.theme-colors.accent;
         muted: root.theme-colors.muted;
         navigate(index) => {
+            if root.from-directory && index == root.list-origin {
+                root.return-to-list();
+                return;
+            }
+            root.reset-directory();
             root.details = false;
-            if root.page != index { root.load(index); }
+            if root.page != index {
+                root.rail-target = index;
+                root.load(index);
+                if root.page != index { root.rail-target = -1; }
+            }
         }
         refresh => { root.load(root.page); }
     }
@@ -310,7 +458,9 @@ export component Toolbox inherits Window {
                     x: root.sidebar ? 0px : root.narrow ? 32px : 41px;
                     width: parent.width - self.x;
                     vertical-alignment: center;
-                    text: root.sidebar ? (root.page == 0 ? (root.english ? "Home" : "首页") : root.page == 12 ? (root.english ? "Software" : "软件中心")
+                    text: root.directory-open && root.sidebar ? Directory.label(root.page, root.english)
+                        : root.from-directory ? (root.english ? root.feature.en : root.feature.zh)
+                        : root.sidebar ? (root.page == 0 ? (root.english ? "Home" : "首页") : root.page == 12 ? (root.english ? "Software" : "软件中心")
                         : root.page == 9 ? (root.english ? "Game data" : "游戏管理") : root.page == 13 ? "Proton"
                         : root.page == 10 ? (root.english ? "Restore" : "恢复备份") : root.page == 11 ? (root.english ? "Tasks" : "任务中心")
                         : root.page == 5 || root.page == 6 ? (root.english ? "Platforms" : "游戏平台") : root.page == 1 ? (root.english ? "Software" : "软件中心")
@@ -327,8 +477,19 @@ export component Toolbox inherits Window {
                 alignment: center;
                 HorizontalLayout {
                     spacing: root.compact ? 6px : 10px;
-                    Button {
-                        enabled: !root.confirming;
+                    if root.from-tasks && !root.about : Button {
+                        enabled: root.can-navigate;
+                        text: root.narrow ? (root.english ? "Tasks" : "任务中心")
+                            : (root.english ? "Back to tasks" : "返回任务中心");
+                        clicked => { root.load(11); }
+                    }
+                    if root.from-directory && !root.about : Button {
+                        enabled: root.can-navigate;
+                        text: root.narrow ? (root.english ? "Back" : "返回") : (root.english ? "Back to list" : "返回分类");
+                        clicked => { root.return-to-list(); }
+                    }
+                    if root.about || (!root.from-tasks && !root.from-directory) || !root.narrow : Button {
+                        enabled: root.can-navigate;
                         text: root.about ? (root.english ? "Back" : "返回") : (root.english ? "About" : "关于");
                         clicked => { root.about = !root.about; }
                     }
@@ -383,6 +544,22 @@ export component Toolbox inherits Window {
         if !root.sidebar && !root.about && !root.clover-only : Rectangle {
             height: root.touch ? 44px : 32px;
         }
+        if !root.about && root.directory-open && !root.clover-only : FeatureDirectory {
+            vertical-stretch: 1;
+            english: root.english;
+            enabled: root.can-navigate;
+            touch: root.touch;
+            sidebar: root.sidebar;
+            section: root.page;
+            title: root.theme-colors.title;
+            muted: root.theme-colors.muted;
+            accent: root.theme-colors.accent;
+            rows: root.features;
+            query <=> root.feature-query;
+            expanded <=> root.expanded-group;
+            scroll <=> root.feature-scroll;
+            open(entry) => { root.open-feature(entry); }
+        }
         if !root.about && root.page == 0 && !root.details : Dashboard {
             panel-height: root.height - (root.sidebar ? 98px : root.compact ? 118px : 152px) - (root.startup-update-en != "" ? 40px : 0px);
             vertical-stretch: 1;
@@ -397,7 +574,8 @@ export component Toolbox inherits Window {
             specs: root.specs;
             storage: root.storage;
             usage: root.usage;
-            recent: root.english ? root.recent-en : root.recent-zh;
+            recent: root.busy ? (root.english ? "Reading…" : "正在读取……")
+                : root.english ? root.recent-en : root.recent-zh;
             navigate(index) => { root.load(index); }
             details => { root.details = true; }
         }
@@ -453,9 +631,9 @@ export component Toolbox inherits Window {
                         }
                         Button {
                             text: item.op == "" ? (root.english ? "Unavailable" : "不可操作")
-                                : item.park ? (root.english ? "Preview park" : "预览移出")
-                                : item.restore ? (root.english ? "Preview restore" : "预览恢复")
-                                : (root.english ? "Preview removal" : "预览卸载");
+                                : item.park ? (root.english ? "Park…" : "移出…")
+                                : item.restore ? (root.english ? "Restore…" : "恢复…")
+                                : (root.english ? "Uninstall…" : "卸载…");
                             enabled: root.ready && !root.inventory-pending && item.op != "";
                             clicked => { root.preview(item.op, false, item.name); }
                         }
@@ -486,101 +664,26 @@ export component Toolbox inherits Window {
             accent: root.theme-colors.accent;
             preview(op, version) => { root.preview(op, false, version); }
         }
-        if !root.about && root.page == 11 : VerticalLayout {
+        if !root.about && root.page == 11 : TaskCenter {
             vertical-stretch: 1;
-            spacing: 8px;
-            property <[TaskRow]> rows: root.filter-tasks(root.task-rows, root.task-filter);
-            HorizontalLayout {
-                height: root.touch ? 44px : 32px;
-                spacing: 6px;
-                for caption[i] in (root.english ? ["All", "Not completed", "Done", "Cancel requested"] : ["全部", "未完成", "已完成", "已请求取消"]) : Button {
-                    text: caption;
-                    enabled: root.ready;
-                    primary: root.task-filter == i;
-                    clicked => { root.task-filter = i; }
-                }
-            }
-            if !root.compact : Text {
-                text: root.english ? "Last 50 tasks on this device. Opening a page never repeats an action." : "仅在本机保留最近 50 条任务。打开相关页面不会重复执行操作。";
-                color: root.theme-colors.muted;
-                wrap: word-wrap;
-            }
-            tasks := ScrollView {
-                vertical-stretch: 1;
-                viewport-width: self.width;
-                mouse-drag-pan-enabled: true;
-                property <int> selected: root.task-filter;
-                changed selected => { self.viewport-y = 0px; }
-                VerticalLayout {
-                    width: tasks.viewport-width;
-                    padding-right: 15px;
-                    alignment: start;
-                    spacing: 6px;
-                    if root.busy || root.history-failed || rows.length == 0 : Text {
-                        text: root.busy ? (root.english ? "Reading…" : "正在读取……")
-                            : root.history-failed ? (root.english ? "Cannot read local history. Check file permissions and refresh." : "无法读取本机任务记录，请检查文件权限后刷新。")
-                            : root.task-rows.length == 0 ? (root.english ? "No tasks yet." : "暂无任务记录。")
-                            : (root.english ? "No matching tasks." : "没有符合条件的任务。");
-                        color: root.theme-colors.muted;
-                        wrap: word-wrap;
-                        horizontal-alignment: center;
-                        min-height: 60px;
-                    }
-                    for task in rows : Rectangle {
-                        height: max(76px, task-info.preferred-height + 22px);
-                        background: root.theme-colors.muted.with-alpha(0.085);
-                        border-radius: 8px;
-                        HorizontalLayout {
-                            padding: 10px;
-                            spacing: 10px;
-                            Rectangle {
-                                width: 4px;
-                                border-radius: 2px;
-                                background: task.success ? root.theme-colors.muted.with-alpha(0.38) : root.theme-colors.accent;
-                            }
-                            task-info := VerticalLayout {
-                                spacing: 4px;
-                                horizontal-stretch: 1;
-                                Text {
-                                    text: root.english ? task.en : task.zh;
-                                    color: root.theme-colors.title;
-                                    font-weight: 700;
-                                    wrap: word-wrap;
-                                }
-                                Text {
-                                    text: task.stamp + "   ·   " + (root.english ? task.status-en : task.status-zh);
-                                    color: task.success ? root.theme-colors.muted : root.theme-colors.accent;
-                                    wrap: word-wrap;
-                                }
-                                if !task.success : Text {
-                                    text: root.english ? task.hint-en : task.hint-zh;
-                                    color: root.theme-colors.title;
-                                    wrap: word-wrap;
-                                }
-                            }
-                            if task.page > 0 && (!root.limited-architecture || task.page == 12) : Button {
-                                width: root.narrow ? 110px : 154px;
-                                height: root.touch ? 44px : 34px;
-                                text: task.page == 10 ? (root.english ? "Backups" : "查看备份")
-                                    : task.page == 12 ? (root.english ? "Software" : "软件中心")
-                                    : task.page == 9 ? (root.english ? "Game data" : "游戏管理")
-                                    : task.page == 13 ? "Proton"
-                                    : task.page == 7 ? "Clover"
-                                    : task.page == 5 ? (root.english ? "Platforms" : "游戏平台")
-                                    : (root.english ? "Tools" : "查看工具");
-                                enabled: root.ready;
-                                clicked => {
-                                    if task.page == 4 { root.system-group = task.group; }
-                                    if task.page == 5 { root.gaming-group = task.group; }
-                                    if task.page == 12 { root.software-tab = task.group; }
-                                    root.load(task.page);
-                                    if task.page == 13 { root.manage-proton = true; }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            english: root.english;
+            compact: root.compact;
+            touch: root.touch;
+            limited: root.limited-architecture;
+            enabled: root.ready;
+            reading: root.busy;
+            failed: root.history-failed;
+            title: root.theme-colors.title;
+            muted: root.theme-colors.muted;
+            accent: root.theme-colors.accent;
+            items: root.task-rows;
+            query <=> root.task-query;
+            selected <=> root.task-filter;
+            search(items, query) => { return root.search-tasks(items, query); }
+            filter(items, index) => { return root.filter-tasks(items, index); }
+            open(task) => { root.open-task(task); }
+            clear => { root.clear-task-filters(); }
+            retry => { root.load(11); }
         }
         if !root.about && root.page == 10 && root.purge-open : VerticalLayout {
             property <bool> saves: root.purge-row.op == "compat-restore";
@@ -624,7 +727,7 @@ export component Toolbox inherits Window {
                     clicked => { root.purge-open = false; }
                 }
                 Button {
-                    text: root.english ? "Review deletion" : "预览永久删除";
+                    text: root.english ? "Review deletion" : "核对永久删除";
                     enabled: root.ready && !refreshing && (!saves || ack.text == "#DELETE-SAVES");
                     clicked => {
                         root.preview-purge(root.purge-row, ack.text);
@@ -668,9 +771,9 @@ export component Toolbox inherits Window {
                     clicked => { root.load(13); }
                 }
                 if !restoring && !root.sidebar : Button {
-                    text: root.narrow ? "Decky" : root.english ? "Platforms & Decky" : "平台与 Decky";
+                    text: root.english ? "Plugins" : "插件相关";
                     enabled: root.ready;
-                    clicked => { if root.narrow { root.gaming-group = 3; } root.load(5); }
+                    clicked => { root.load(15); }
                 }
                 Button {
                     text: restoring ? (root.english ? "Game data" : "游戏管理") : (root.english ? "Backups" : "查看备份");
@@ -754,7 +857,7 @@ export component Toolbox inherits Window {
                                 clicked => { root.purge-row = row; root.purge-open = true; }
                             }
                             Button {
-                                text: restoring ? (root.english ? "Preview restore" : "预览恢复") : (root.english ? "Preview backup" : "预览备份");
+                                text: restoring ? (root.english ? "Restore…" : "恢复…") : (root.english ? "Back up…" : "备份…");
                                 enabled: root.ready && !root.inventory-pending && !root.measuring;
                                 clicked => { root.preview(row.op, false, row.target); }
                             }
@@ -766,7 +869,10 @@ export component Toolbox inherits Window {
         if !root.about && root.page == 12 : VerticalLayout {
             spacing: 8px;
             vertical-stretch: 1;
-            HorizontalLayout {
+            // A focused button can keep a detached ScrollView alive while its
+            // change handlers drain. On Back, do not mount the generic controls
+            // into that old tree when from-directory and software-tab reset.
+            if root.page == 12 && !root.from-directory : HorizontalLayout {
                 spacing: 6px;
                 height: root.touch ? 44px : 34px;
                 for label[i] in (root.english ? ["Discover", "Installed", "Sources", "Tools"] : ["软件库", "已安装", "软件源", "专用工具"]) : Button {
@@ -781,9 +887,10 @@ export component Toolbox inherits Window {
                     }
                 }
             }
-            if root.software-tab < 2 : AppList {
+            if root.page == 12 && root.software-tab < 2 : AppList {
                 vertical-stretch: 1;
                 installed: root.software-tab == 1;
+                show-updates: root.from-directory && root.initial-choice == 1;
                 items: self.installed ? root.installed-rows : root.catalog-rows;
                 online-items: root.online-rows;
                 online-query: root.online-query;
@@ -803,12 +910,14 @@ export component Toolbox inherits Window {
                 preview(op, system, id) => { root.preview(op, system, id); }
                 search(system, query) => { root.online-search(system, query); }
                 filter(model, query, scope, category) => { return root.filter-apps(model, query, scope, category); }
+                selected-apps(model, ids, installed, system) => { return root.selected-apps(model, ids, installed, system); }
+                retry => { root.load(root.page); }
                 contains(ids, id) => { return root.catalog-contains(ids, id); }
                 toggle(ids, id, selected) => { return root.catalog-toggle(ids, id, selected); }
                 count(ids) => { return root.catalog-count(ids); }
                 dismiss => { root.dismiss-notice(); }
             }
-            if root.software-tab >= 2 : ScrollView {
+            if root.page == 12 && root.software-tab >= 2 : ScrollView {
                 vertical-stretch: 1;
                 viewport-width: self.width;
                 mouse-drag-pan-enabled: true;
@@ -819,7 +928,7 @@ export component Toolbox inherits Window {
                     padding-right: 14px;
                     alignment: start;
                     spacing: 12px;
-                    if root.software-tab == 2 : VerticalLayout {
+                    if root.page == 12 && root.software-tab == 2 : VerticalLayout {
                         spacing: 12px;
                         Text {
                             text: root.english ? "Choose the installation location to configure" : "选择要配置的软件安装位置";
@@ -850,7 +959,7 @@ export component Toolbox inherits Window {
                         }
                         Button {
                             height: 44px;
-                            text: root.english ? "Preview adding Flathub" : "预览添加 Flathub";
+                            text: root.english ? "Add Flathub…" : "添加 Flathub…";
                             enabled: root.ready;
                             clicked => { root.preview("flathub", root.install-system, ""); }
                         }
@@ -871,14 +980,14 @@ export component Toolbox inherits Window {
                             }
                             Button {
                                 enabled: root.ready;
-                                text: root.english ? "Preview change" : "预览换源";
+                                text: root.english ? "Change source…" : "更换软件源…";
                                 clicked => { root.preview("flathub-mirror", root.install-system, ["official", "ustc", "ustc-unicom", "ustc-mobile", "cernet"][mirror.current-index]); }
                             }
                         }
                     }
-                    if root.software-tab == 3 : VerticalLayout {
+                    if root.page == 12 && root.software-tab == 3 : VerticalLayout {
                         spacing: 12px;
-                        if !root.limited-architecture : VerticalLayout {
+                        if !root.limited-architecture && (root.product == "" || root.product == "watt") : VerticalLayout {
                             spacing: 10px;
                             Text {
                                 text: root.english ? "Watt Toolkit" : "Watt Toolkit · 网络工具";
@@ -888,17 +997,38 @@ export component Toolbox inherits Window {
                             HorizontalLayout {
                                 height: 44px;
                                 spacing: 8px;
-                                watt := ComboBox {
+                                watt := TranslatedChoice {
                                     horizontal-stretch: 1;
-                                    model: root.menu-labels(root.watt-choices, root.english);
+                                    english: root.english;
+                                    en: root.menu-labels(root.watt-choices, true);
+                                    zh: root.menu-labels(root.watt-choices, false);
+                                    index: root.initial-choice;
                                     enabled: root.ready;
                                 }
                                 Button {
-                                    text: root.english ? "Preview" : "预览操作";
+                                    text: root.english ? "Review & run" : "核对并执行";
                                     enabled: root.ready;
-                                    clicked => { root.preview(root.watt-choices[watt.current-index].op, false, ""); }
+                                    clicked => { root.preview(root.watt-choices[watt.index].op, false, ""); }
                                 }
                             }
+                        }
+                        if !root.limited-architecture && root.from-directory && root.product != "desktop" && root.product != "watt" : VerticalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: root.english ? root.feature.hint-en : root.feature.hint-zh;
+                                color: root.theme-colors.muted;
+                                wrap: word-wrap;
+                            }
+                            for slot in Directory.product-slots(root.product, root.feature.choice == 1) : Button {
+                                height: 44px;
+                                property <CommandChoice> command: root.remote-choices[slot];
+                                text: (root.english ? command.en : command.zh) + "…";
+                                enabled: root.ready && root.remote-available(slot);
+                                clicked => { root.preview(command.op, false, command.target); }
+                            }
+                        }
+                        if root.page == 12 && !root.limited-architecture && !root.from-directory : VerticalLayout {
+                            spacing: 10px;
                             Text {
                                 text: root.english ? "Remote desktop and publisher guides" : "远程桌面与厂商指南";
                                 color: root.theme-colors.title;
@@ -913,27 +1043,60 @@ export component Toolbox inherits Window {
                                     enabled: root.ready;
                                 }
                                 Button {
-                                    text: root.english ? "Preview" : "预览操作";
+                                    text: root.remote-choices[remote.current-index].op == "vendor-guide" ? (root.english ? "Open guide…" : "打开指南…")
+                                        : root.remote-choices[remote.current-index].op == "asklink-stage" ? (root.english ? "Stage only…" : "仅暂存…")
+                                        : (root.english ? "Review & run" : "核对并执行");
                                     enabled: root.ready && root.remote-available(remote.current-index);
                                     clicked => { root.preview(root.remote-choices[remote.current-index].op, false, root.remote-choices[remote.current-index].target); }
                                 }
                             }
+                        }
+                        if !root.limited-architecture && (root.product == "" || root.product == "asklink" || root.product == "watt") : Text {
+                            text: root.english ? root.summary-en : root.summary-zh;
+                            color: root.theme-colors.muted;
+                            wrap: word-wrap;
+                        }
+                        if root.product == "" || root.product == "desktop" : VerticalLayout {
+                            spacing: 12px;
                             Text {
-                                text: root.english ? root.summary-en : root.summary-zh;
-                                color: root.theme-colors.muted;
-                                wrap: word-wrap;
+                                text: root.english ? "Desktop & migration" : "桌面与旧版迁移";
+                                color: root.theme-colors.title;
+                                font-weight: 700;
                             }
-                        }
-                        Text {
-                            text: root.english ? "Desktop shortcuts" : "桌面快捷方式";
-                            color: root.theme-colors.title;
-                            font-weight: 700;
-                        }
-                        Button {
-                            height: 44px;
-                            text: root.english ? "Add Toolbox desktop shortcut" : "添加工具箱桌面快捷方式";
-                            enabled: root.ready;
-                            clicked => { root.preview("toolbox-desktop-shortcut", false, ""); }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                height: 44px;
+                                Button {
+                                    text: root.english ? "Add Toolbox shortcut…" : "添加工具箱快捷方式…";
+                                    enabled: root.ready;
+                                    clicked => { root.preview("toolbox-desktop-shortcut", false, ""); }
+                                }
+                                Button {
+                                    text: root.english ? "Register window icons…" : "添加窗口图标…";
+                                    enabled: root.ready;
+                                    clicked => { root.preview("toolbox-register-icons", false, ""); }
+                                }
+                            }
+                            Button {
+                                height: 44px;
+                                text: root.english ? "Import legacy language and theme…" : "导入旧版语言和主题…";
+                                enabled: root.ready;
+                                clicked => { root.preview("toolbox-import-preferences", false, ""); }
+                            }
+                            if !root.limited-architecture : HorizontalLayout {
+                                spacing: 8px;
+                                height: 44px;
+                                Button {
+                                    text: root.english ? "Park old shortcut…" : "移出旧版快捷方式…";
+                                    enabled: root.ready;
+                                    clicked => { root.preview("toolbox-legacy-park", false, ""); }
+                                }
+                                Button {
+                                    text: root.english ? "Restore old shortcut…" : "恢复旧版快捷方式…";
+                                    enabled: root.ready;
+                                    clicked => { root.preview("toolbox-legacy-restore", false, ""); }
+                                }
+                            }
                         }
                     }
                 }
@@ -1019,18 +1182,18 @@ export component Toolbox inherits Window {
                     placeholder-text: manual-store.checked ? "ID@VERSION#FOLDER" : root.english ? "Plugin folder name" : "插件目录名";
                 }
                 Button {
-                    text: root.english ? "Preview install" : "预览安装";
+                    text: root.english ? "Install…" : "安装…";
                     enabled: store-ready;
                     clicked => { root.preview("decky-store-install", false, store-target); }
                 }
                 Button {
-                    text: root.english ? "Preview update" : "预览更新";
+                    text: root.english ? "Update…" : "更新…";
                     enabled: store-ready;
                     clicked => { root.preview("decky-store-update", false, store-target); }
                 }
             }
         }
-        if !root.about && !root.clover-only && (root.page == 7 || root.page == 8 || (root.page == 2 && !root.limited-architecture)) : HorizontalLayout {
+        if !root.about && !root.from-directory && !root.clover-only && (root.page == 7 || root.page == 8 || (root.page == 2 && !root.limited-architecture)) : HorizontalLayout {
             height: root.touch ? 40px : 32px;
             Button {
                 enabled: root.can-navigate;
@@ -1042,18 +1205,19 @@ export component Toolbox inherits Window {
         if !root.about && root.page <= 8 && root.page != 0 && root.page != 6 && root.height >= 450px : Text {
             text: root.busy
                 ? (root.operation-running ? (root.english ? "Applying confirmed action…" : "正在执行已确认的操作……") : (root.english ? "Reading locally…" : "正在读取本机数据……"))
+                : root.from-directory ? (root.english ? root.feature.hint-en : root.feature.hint-zh)
                 : (root.page == 0 ? (root.english ? "SYSTEM OVERVIEW" : "系统概览")
                   : root.page == 1 ? (root.english ? "INSTALLED APPLICATIONS" : "已安装应用")
                   : root.page == 2 ? (root.english ? "LIBRARY SIZE PREVIEW" : "游戏库占用预览")
                   : root.page == 4 ? (root.english ? "System tools" : "系统工具")
                   : root.page == 7 ? (root.english ? "CLOVER SETTINGS" : "Clover 引导设置")
-                  : root.page == 8 ? (root.english ? "DEVICE & HOSTS TOOLS" : "设备与 Hosts 工具")
+                  : root.page == 8 ? (root.english ? "DEVICE & RECOVERY" : "设备与恢复工具")
                   : (root.english ? "Game platforms & Decky" : "游戏平台与 Decky"));
             color: root.theme-colors.accent;
             font-size: 15px;
             font-weight: 700;
         }
-        if !root.about && !root.reviewing && root.grouped : ToolGroups {
+        if !root.about && !root.from-directory && !root.reviewing && root.grouped : ToolGroups {
             height: root.touch ? 44px : 32px;
             english: root.english;
             compact: root.compact;
@@ -1089,7 +1253,7 @@ export component Toolbox inherits Window {
                 height: self.min-height;
                 padding-right: 14px;
                 spacing: root.compact ? 6px : 9px;
-                if root.page == 5 && root.gaming-group == 3 && !root.limited-architecture : HorizontalLayout {
+                if root.page == 5 && root.gaming-group == 3 && !root.limited-architecture && (root.product == "" || root.product == "loader") : HorizontalLayout {
                     spacing: 8px;
                     Button {
                         text: root.english ? "Official Decky catalogue (online)" : "官方 Decky 目录（联网）";
@@ -1111,7 +1275,7 @@ export component Toolbox inherits Window {
                         horizontal-stretch: 1;
                     }
                     Button {
-                        text: root.english ? (root.narrow ? "Preview" : "Preview graphics layer") : "预览图形扩展操作";
+                        text: root.english ? "Review & run" : "核对并执行";
                         enabled: !root.busy && !root.confirming;
                         clicked => { root.preview(root.graphics-choices[lsfg-operation.current-index].op, false,
                             root.graphics-choices[lsfg-operation.current-index].target); }
@@ -1124,37 +1288,43 @@ export component Toolbox inherits Window {
                         enabled: !root.busy && !root.confirming;
                         model: ["Ubisoft Connect", "Epic Games", "Battle.net"];
                     }
-                    launcher-op := ComboBox {
+                    launcher-op := TranslatedChoice {
                         horizontal-stretch: 1;
                         enabled: !root.busy && !root.confirming;
-                        model: root.english ? ["Install official launcher", "Open launcher", "Park prefix", "Restore prefix", "Download EXE only (Bottles)"]
-                                             : ["安装官方启动器", "打开启动器", "移出前缀", "恢复前缀", "只下载 EXE（Bottles）"];
+                        english: root.english;
+                        en: ["Install official launcher", "Open launcher", "Park prefix", "Restore prefix", "Download EXE only (Bottles)"];
+                        zh: ["安装官方启动器", "打开启动器", "移出前缀", "恢复前缀", "只下载 EXE（Bottles）"];
+                        index: root.initial-choice;
                     }
                     Button {
-                        text: root.english ? (root.narrow ? "Preview" : "Preview launcher action") : "预览启动器操作";
+                        text: root.english ? "Review & run" : "核对并执行";
                         enabled: !root.busy && !root.confirming;
-                        clicked => { root.preview(launcher-vendor.current-index == 0 ? ["ubisoft-install", "ubisoft-launch", "ubisoft-remove", "ubisoft-restore", "ubisoft-export-installer"][launcher-op.current-index]
-                            : launcher-vendor.current-index == 1 ? ["epic-install", "epic-launch", "epic-remove", "epic-restore", "epic-export-installer"][launcher-op.current-index]
-                            : ["battlenet-install", "battlenet-launch", "battlenet-remove", "battlenet-restore", "battlenet-export-installer"][launcher-op.current-index], false, ""); }
+                        clicked => { root.preview(launcher-vendor.current-index == 0 ? ["ubisoft-install", "ubisoft-launch", "ubisoft-remove", "ubisoft-restore", "ubisoft-export-installer"][launcher-op.index]
+                            : launcher-vendor.current-index == 1 ? ["epic-install", "epic-launch", "epic-remove", "epic-restore", "epic-export-installer"][launcher-op.index]
+                            : ["battlenet-install", "battlenet-launch", "battlenet-remove", "battlenet-restore", "battlenet-export-installer"][launcher-op.index], false, ""); }
                     }
                 }
-                if root.page == 5 && root.gaming-group == 3 && root.decky-service-supported && !root.limited-architecture : HorizontalLayout {
+                if root.page == 5 && root.gaming-group == 3 && root.decky-service-supported && !root.limited-architecture && (root.product == "" || root.product == "loader") : HorizontalLayout {
                     spacing: 8px;
-                    loader-op := ComboBox {
+                    loader-op := TranslatedChoice {
                         horizontal-stretch: 1;
                         enabled: !root.busy && !root.confirming;
-                        model: root.menu-labels(root.service-choices, root.english);
+                        english: root.english;
+                        en: root.menu-labels(root.service-choices, true);
+                        zh: root.menu-labels(root.service-choices, false);
+                        index: root.initial-choice;
                     }
                     Button {
-                        text: root.english ? (root.narrow ? "Preview" : "Preview service action") : "预览服务操作";
+                        text: root.english ? "Review & run" : "核对并执行";
                         enabled: !root.busy && !root.confirming;
-                        clicked => { root.preview(root.decky-service-action(loader-op.current-index), false, ""); }
+                        clicked => { root.preview(root.decky-service-action(loader-op.index), false, ""); }
                     }
                 }
                 if root.page == 5 && root.gaming-group == 0 && !root.limited-architecture : VerticalLayout {
                     spacing: 6px;
                     property <string> client-key: ["epic", "ubisoft", "battlenet", "lossless"][platform.current-index];
                     platform := ComboBox {
+                        current-index: root.initial-choice;
                         model: ["Heroic · Epic Games", "Lutris · Ubisoft Connect", "Lutris · Battle.net", "Steam · Lossless Scaling"];
                         enabled: root.ready;
                     }
@@ -1179,14 +1349,28 @@ export component Toolbox inherits Window {
                         }
                     }
                 }
-                if root.page == 5 && root.gaming-group == 3 : PluginSetup {
+                if root.page == 5 && root.gaming-group == 3 && root.product != "loader" : PluginSetup {
                     english: root.english;
+                    initial-mode: root.product == "" ? 0 : root.feature.choice;
+                    initial-vendor: root.product == "framegen" ? 1 : 0;
                     enabled: root.ready;
-                    operations: root.menu-labels(root.plugins-choices, root.english);
+                    operations-en: root.menu-labels(root.plugins-choices, true);
+                    operations-zh: root.menu-labels(root.plugins-choices, false);
                     active: root.menu-labels(root.plugin-active, root.english);
                     saved: root.menu-labels(root.plugin-saved, root.english);
                     valid-folder(name) => { return root.valid-plugin-folder(name); }
                     preview(index, target) => { root.preview(root.plugins-choices[index].op, false, target); }
+                }
+                if root.page == 5 && root.gaming-group == 3 && root.product == "" && !root.limited-architecture : DeckyData {
+                    english: root.english;
+                    enabled: root.ready;
+                    recent: root.decky-backup-id;
+                    preview(op, target) => { root.preview(op, false, target); }
+                }
+                if !root.limited-architecture && root.page == 4 && root.system-group == 0 : MemoryChanges {
+                    english: root.english;
+                    enabled: root.ready;
+                    preview(op, target) => { root.preview(op, true, target); }
                 }
                 if !root.limited-architecture && root.page == 4 && root.system-group == 0 : HorizontalLayout {
                     spacing: 8px;
@@ -1196,7 +1380,7 @@ export component Toolbox inherits Window {
                         horizontal-stretch: 1;
                     }
                     Button {
-                        text: root.english ? (root.narrow ? "Preview" : "Preview export") : "预览导出";
+                        text: root.english ? "Export draft…" : "导出草稿…";
                         enabled: !root.busy && !root.confirming;
                         clicked => { root.preview("zram-export", false, profile.current-index == 0 ? "conservative" : "balanced"); }
                     }
@@ -1214,12 +1398,12 @@ export component Toolbox inherits Window {
                     HorizontalLayout {
                         spacing: 8px;
                         Button {
-                            text: root.english ? "Preview ZRAM pause" : "预览暂停 ZRAM";
+                            text: root.english ? "Pause ZRAM…" : "暂停 ZRAM…";
                             enabled: root.ready && device != "" && action == "zram-pause";
                             clicked => { root.preview("zram-pause", false, device); }
                         }
                         Button {
-                            text: root.english ? "Preview ZRAM resume" : "预览恢复 ZRAM";
+                            text: root.english ? "Resume ZRAM…" : "恢复 ZRAM…";
                             enabled: root.ready && device != "" && action == "zram-resume";
                             clicked => { root.preview("zram-resume", false, device); }
                         }
@@ -1229,6 +1413,7 @@ export component Toolbox inherits Window {
                     spacing: 7px;
                     property <string> op: root.disk-choices[ntfs-operation.current-index].op;
                     property <bool> folder: op == "ntfs-rollback";
+                    property <bool> copy-only: StorageReview.ntfs-copy(op);
                     property <bool> gpt: op == "ntfs-boot-capture" || op == "ntfs-windows-recovery";
                     property <[CommandChoice]> devices: gpt ? root.ntfs-partitions : root.ntfs-volumes;
                     property <bool> loading: root.busy;
@@ -1237,11 +1422,13 @@ export component Toolbox inherits Window {
                     property <bool> picked: ntfs-picker.current-index >= 2 && ntfs-picker.current-index < devices.length;
                     property <bool> needs-offline: op != "ntfs-unmount" && op != "ntfs-hibernation" && op != "ntfs-windows-recovery";
                     property <bool> mounted: picked && devices[ntfs-picker.current-index].op == "mounted";
-                    property <bool> blocked: picked && (needs-offline ? mounted : !mounted && op != "ntfs-windows-recovery");
-                    property <string> target: folder || manual ? ntfs-input.text : picked ? devices[ntfs-picker.current-index].target : "";
+                    property <bool> blocked: !copy-only && picked && (needs-offline ? mounted : !mounted && op != "ntfs-windows-recovery");
+                    property <string> target: copy-only ? StorageReview.target(op, "", ntfs-input.text, ntfs-image.text)
+                        : folder || manual ? ntfs-input.text : picked ? devices[ntfs-picker.current-index].target : "";
                     function clear-target() {
                         ntfs-picker.current-index = 0;
                         ntfs-input.text = "";
+                        ntfs-image.text = "";
                     }
                     changed loading => { self.clear-target(); }
                     changed mode => { ntfs-operation.current-index = 0; self.clear-target(); }
@@ -1252,16 +1439,29 @@ export component Toolbox inherits Window {
                         model: root.menu-labels(root.disk-choices, root.english);
                     }
                     ntfs-picker := ComboBox {
-                        visible: !folder;
-                        height: folder ? 0px : 38px;
+                        visible: !folder && !copy-only;
+                        height: folder || copy-only ? 0px : 38px;
                         enabled: root.ready && devices.length > 1;
                         accessible-label: root.english ? "NTFS partition" : "NTFS 分区";
                         model: root.menu-labels(devices, root.english);
                         selected(_) => { ntfs-input.text = ""; }
                     }
+                    if copy-only : Text {
+                        color: root.theme-colors.muted;
+                        wrap: word-wrap;
+                        text: root.english ? "Enter a 16-digit NTFS UUID and a .img file up to 2 GiB. Repair creates a private copy only. No device writes."
+                            : "输入 16 位 NTFS UUID 和不超过 2 GiB 的 .img 镜像路径。仅修复新建的私有副本，不写入设备。";
+                    }
+                    ntfs-image := LineEdit {
+                        visible: copy-only;
+                        height: copy-only ? 38px : 0px;
+                        enabled: root.ready && copy-only;
+                        accessible-label: root.english ? "NTFS image file" : "NTFS 镜像文件";
+                        placeholder-text: "/home/deck/Downloads/NTFS.img";
+                    }
                     HorizontalLayout {
                         spacing: 8px;
-                        if !folder && !manual : Text {
+                        if !folder && !manual && !copy-only : Text {
                             color: blocked ? root.theme-colors.accent : root.theme-colors.muted;
                             horizontal-stretch: 1;
                             wrap: word-wrap;
@@ -1275,74 +1475,66 @@ export component Toolbox inherits Window {
                                 : (root.english ? "Use an unmounted NTFS volume. Existing entries are preserved." : "选择未挂载的 NTFS 分区。保留已有挂载配置，不强制改成读写。");
                         }
                         ntfs-input := LineEdit {
-                            visible: folder || manual;
+                            visible: folder || manual || copy-only;
                             min-width: 90px;
                             horizontal-stretch: 1;
                             enabled: root.ready;
                             placeholder-text: folder ? (root.english ? "Draft folder name" : "草稿目录名") : gpt ? "GPT-PARTUUID|NTFS-UUID" : "NTFS UUID";
                         }
                         Button {
-                            text: root.english ? "Preview" : "预览操作";
+                            text: copy-only ? (root.english ? "Repair a copy…" : "修复副本…")
+                                : op == "ntfs-windows-recovery" ? (root.english ? "Export script…" : "导出脚本…")
+                                : op == "ntfs-draft" ? (root.english ? "Export draft" : "导出草稿")
+                                : root.english ? "Review & run" : "核对并执行";
                             enabled: root.ready && op != "" && target != "" && !blocked;
                             clicked => { root.preview(op, false, target); }
                         }
                     }
                 }
-                if !root.limited-architecture && ((root.page == 4 && root.system-group == 2) || (root.page == 7 && root.clover-only)) : VerticalLayout {
-                    spacing: 6px;
-                    property <string> action: root.esp-choices[esp-operation.current-index].op;
-                    property <bool> verify: action == "clover-esp-verify";
-                    property <bool> migrate: action == "clover-upstream-migrate" || action == "clover-upstream-migrate-display";
-                    property <bool> paired: verify || migrate;
-                    esp-operation := ComboBox {
-                        enabled: root.ready;
-                        model: root.menu-labels(root.esp-choices, root.english);
-                        selected(_) => { esp-input.text = ""; esp-backup.text = ""; }
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        esp-input := LineEdit {
-                            min-width: 110px;
-                            horizontal-stretch: 1;
-                            enabled: root.ready;
-                            placeholder-text: migrate || action == "clover-upstream-candidate" ? "/path/CloverV2-5176.zip"
-                                : action == "clover-release-stage" ? "/path/CLOVERX64.efi.zip"
-                                : action == "clover-release-rehearse" || action == "clover-release-verify" ? "clover-release-…"
-                                : action == "clover-esp-rehearse" ? "esp-files-…"
-                                : action == "clover-rehearse" ? "clover-…" : "/esp, /efi, /boot/efi";
-                        }
-                        esp-backup := LineEdit {
-                            visible: paired;
-                            width: paired ? 165px : 0px;
-                            enabled: root.ready && paired;
-                            placeholder-text: verify ? "esp-files-…" : "clover-…";
-                        }
-                        Button {
-                            text: root.english ? "Preview" : "预览操作";
-                            enabled: root.ready && esp-input.text != "" && (!paired || esp-backup.text != "");
-                            clicked => { root.preview(action, false, esp-input.text + (paired ? "|" + esp-backup.text : "")); }
-                        }
-                    }
+                if !root.limited-architecture && ((root.page == 4 && root.system-group == 2) || root.page == 7) : StorageActions {
+                    enabled: root.ready;
+                    loading: root.busy || root.inventory-pending;
+                    english: root.english;
+                    allow-writes: root.page == 7;
+                    file-mounts: root.clover-install-mounts;
+                    secondary-mounts: root.clover-vendor-mounts;
+                    primary-targets: root.clover-primary-targets;
+                    muted: root.theme-colors.muted;
+                    accent: root.theme-colors.accent;
+                    show-clover => { root.load(7); }
+                    preview(op, target) => { root.preview(op, false, target); }
                 }
                 if root.page == 8 : VerticalLayout {
                     spacing: 6px;
                     HorizontalLayout {
                         spacing: 8px;
-                        if root.calibrate-sticks : Button {
+                        if root.calibrate-sticks && (root.device-panel == 0 || root.device-panel == 2) : Button {
                             text: root.english ? "Calibrate Deck thumbsticks" : "校准 Deck 摇杆";
                             enabled: !root.busy && !root.confirming;
                             clicked => { root.preview("deck-calibrate-sticks", false, ""); }
                         }
-                        if root.calibrate-triggers : Button {
+                        if root.calibrate-triggers && (root.device-panel == 0 || root.device-panel == 3) : Button {
                             text: root.english ? "Calibrate Deck triggers" : "校准 Deck 扳机";
                             enabled: !root.busy && !root.confirming;
                             clicked => { root.preview("deck-calibrate-triggers", false, ""); }
                         }
                     }
-                    HorizontalLayout {
+                    if !root.limited-architecture && (root.device-panel == 0 || root.device-panel == 4) : RecoveryTools {
+                        initial-selection: root.device-panel == 4 ? root.feature.choice : 0;
+                        enabled: root.ready;
+                        english: root.english;
+                        muted: root.theme-colors.muted;
+                        preview(op) => { root.preview(op, false, ""); }
+                    }
+                    if !root.limited-architecture && root.device-panel <= 1 : HostChanges {
+                        english: root.english;
+                        enabled: root.ready;
+                        preview(op, target) => { root.preview(op, true, target); }
+                    }
+                    if root.device-panel <= 1 : HorizontalLayout {
                         spacing: 8px;
                         Button {
-                            text: root.english ? "Preview Steam hosts cleanup draft" : "预览 Steam hosts 清理草稿";
+                            text: root.english ? "Export Steam Hosts draft only…" : "仅导出 Steam Hosts 清理草稿…";
                             enabled: !root.busy && !root.confirming;
                             clicked => { root.preview("hosts-steam-draft", false, ""); }
                         }
@@ -1382,7 +1574,7 @@ export component Toolbox inherits Window {
                             placeholder-text: root.english ? "Theme or -" : "主题或 -";
                         }
                         Button {
-                            text: root.english ? (root.narrow ? "Preview" : "Preview settings draft") : "预览配置草稿";
+                            text: root.english ? "Export draft" : "导出配置草稿";
                             enabled: !root.busy && !root.confirming;
                             clicked => { root.preview("clover-settings-draft", false, settings-source.text + "|" + (seconds.text == "" ? "-" : seconds.text) + "|" + (default-volume.text == "" ? "-" : default-volume.text) + "|" + (theme.text == "" ? "-" : theme.text) + "|" + (resolution.current-index <= 0 ? "-" : resolution.current-value)); }
                         }
@@ -1395,40 +1587,6 @@ export component Toolbox inherits Window {
                         clicked => { root.preview("clover-settings-shortcut", false, ""); }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                }
-                if root.clover-vendor-available : VerticalLayout {
-                    spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        vendor-efi-mount := ComboBox {
-                            model: root.clover-vendor-mounts;
-                            enabled: !root.busy && !root.confirming;
-                        }
-                        vendor-tree-id := LineEdit {
-                            min-width: 90px;
-                            horizontal-stretch: 1;
-                            enabled: !root.busy && !root.confirming;
-                            placeholder-text: root.vendor-choices[vendor-efi-operation.current-index].op == "clover-vendor-install-new" ? "clover-vendor-ID" : "clover-vinstall-ID";
-                        }
-                        vendor-backup-id := LineEdit {
-                            min-width: 90px;
-                            horizontal-stretch: 1;
-                            enabled: !root.busy && !root.confirming && root.vendor-choices[vendor-efi-operation.current-index].op == "clover-vendor-install-new";
-                            placeholder-text: root.vendor-choices[vendor-efi-operation.current-index].op == "clover-vendor-install-new" ? "esp-files-ID" : "";
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        vendor-efi-operation := ComboBox {
-                            enabled: !root.busy && !root.confirming;
-                            model: root.menu-labels(root.vendor-choices, root.english);
-                        }
-                        Button {
-                            text: root.english ? "Preview secondary EFI" : "预览次要 EFI 操作";
-                            enabled: !root.busy && !root.confirming && vendor-efi-mount.current-index > 0 && vendor-tree-id.text != "" && (root.vendor-choices[vendor-efi-operation.current-index].op == "clover-vendor-install-park" || vendor-backup-id.text != "");
-                            clicked => { root.preview(root.vendor-choices[vendor-efi-operation.current-index].op, false, vendor-efi-mount.current-value + "|" + vendor-tree-id.text + (root.vendor-choices[vendor-efi-operation.current-index].op == "clover-vendor-install-new" ? "|" + vendor-backup-id.text : "")); }
-                        }
-                    }
                 }
                 if root.clover-live-available : VerticalLayout {
                     spacing: 6px;
@@ -1449,12 +1607,12 @@ export component Toolbox inherits Window {
                     HorizontalLayout {
                         spacing: 8px;
                         Button {
-                            text: root.english ? "Preview EFI apply" : "预览应用到 EFI";
+                            text: root.english ? "Apply to EFI…" : "应用到 EFI…";
                             enabled: !root.busy && !root.confirming && live-draft.text != "" && efi-mount.current-index > 0;
                             clicked => { root.preview("clover-settings-apply", false, efi-mount.current-value + "|" + live-draft.text); }
                         }
                         Button {
-                            text: root.english ? "Preview rollback" : "预览撤销";
+                            text: root.english ? "Roll back…" : "撤销改动…";
                             enabled: !root.busy && !root.confirming && live-draft.text != "" && efi-mount.current-index > 0;
                             clicked => { root.preview("clover-settings-rollback", false, efi-mount.current-value + "|" + live-draft.text); }
                         }
@@ -1571,11 +1729,10 @@ export component Toolbox inherits Window {
                 spacing: root.compact ? 10px : 16px;
                 Text {
                     text: root.blocked ? (root.english ? "Cannot continue" : "无法继续")
-                        : root.page == 13 && !root.manage-proton ? (root.english ? "4   Review installation" : "4   核对安装方案")
-                        : root.page == 9 ? (root.english ? "2   Review backup and location" : "2   核对备份内容和位置")
-                        : root.page == 10 && root.purge-preview ? (root.english ? "Permanent deletion" : "永久删除备份")
-                        : root.page == 10 ? (root.english ? "2   Review restore target" : "2   核对恢复目标")
+                        : root.purge-preview ? (root.english ? "Permanent deletion" : "永久删除")
+                        : root.task-title-en != "" ? (root.english ? "Review · " + root.task-title-en : "核对 · " + root.task-title-zh)
                         : (root.english ? "Review changes" : "核对操作");
+                    overflow: elide;
                     color: root.theme-colors.accent;
                     font-size: root.compact ? 18px : 22px;
                     font-weight: 700;
@@ -1593,12 +1750,8 @@ export component Toolbox inherits Window {
                     spacing: 12px;
                     if !root.blocked : Button {
                         enabled: !root.busy;
-                        text: root.page == 9 ? (root.english ? "Back up" : "确认备份")
-                            : root.page == 10 && root.purge-preview ? (root.english ? "Delete permanently" : "确认永久删除")
-                            : root.page == 10 ? (root.english ? "Restore" : "确认恢复")
-                            : root.page == 13 && !root.manage-proton ? (root.english ? "Install" : "确认安装")
-                            : (root.english ? "Apply" : "确认执行");
-                        primary: !(root.page == 10 && root.purge-preview);
+                        text: root.english ? root.accept-en : root.accept-zh;
+                        primary: !root.purge-preview;
                         clicked => { root.confirm(); }
                     }
                     Button {

@@ -40,10 +40,10 @@ def title():
         x.XDestroyImage(image)
 
 
-def change(page, y, timeout=4):
+def change(page, y, timeout=4, *, xpos=87):
     before = title()
     start = time.monotonic()
-    xt.XTestFakeMotionEvent(display, 0, 87, y, 0)
+    xt.XTestFakeMotionEvent(display, 0, xpos, y, 0)
     xt.XTestFakeButtonEvent(display, 1, 1, 0)
     xt.XTestFakeButtonEvent(display, 1, 0, 0)
     x.XFlush(display)
@@ -56,8 +56,8 @@ def change(page, y, timeout=4):
 
 time.sleep(1.6)
 samples = []
-for page, y in [("software", 164), ("games", 222), ("proton", 280), ("gaming", 342),
-                ("restore", 400), ("history", 458), ("advanced", 515), ("home", 105)] * 3:
+for page, y in [("system", 165), ("plugins", 225), ("software", 285),
+                ("network", 345), ("update", 405), ("history", 461), ("home", 108)] * 3:
     ms = change(page, y)
     print(page, ms, flush=True)
     samples.append(ms)
@@ -67,14 +67,15 @@ print("median_ms", statistics.median(samples), "max_ms", max(samples), flush=Tru
 # Hold the Flatpak inventory open and verify navigation still works. Release it
 # after leaving the software page and make sure the old page cannot take over.
 (home / "hold-list").touch()
-change("software", 164)
+change("software", 285)
+change("flatpak catalog", 308, xpos=400)
 for _ in range(200):
     if (home / "reading").exists():
         break
     time.sleep(.01)
 else:
     raise SystemExit("Flatpak inventory did not start")
-print("history_during_inventory_ms", change("history", 458, 2))
+print("history_during_inventory_ms", change("history", 461, 2))
 current = title()
 (home / "hold-list").unlink()
 time.sleep(.6)

@@ -1,4 +1,4 @@
-import { Button } from "std-widgets.slint";
+import { Directory } from "./feature-directory.slint";
 import { ActionTile } from "./action-tile.slint";
 
 export component Navigation inherits Rectangle {
@@ -14,27 +14,28 @@ export component Navigation inherits Rectangle {
     in property <color> accent;
     callback navigate(int);
     callback refresh();
-    private property <[float]> pages: root.limited ? [0,12,2,11,4] :
-        root.side ? [0,12,9,13,5,10,11,4] : [0,12,9,10,11,4];
-    private property <int> section: root.page == 1 || root.page == 3 ? 12
-        : root.page == 7 || root.page == 8 ? 4
-        : root.page == 6 ? (root.side ? 5 : 9)
-        : !root.side && (root.page == 5 || root.page == 13) ? 9
-        : root.page == 2 && !root.limited ? 9 : root.page;
-    private property <length> step: min(59px, (root.height - 119px) / 8);
+    // Compact navigation has the same order and reach as the side rail.
+    private property <[float]> pages: root.limited ? [0,14,16,18,11] : [0,14,15,16,17,18,11];
+    // Focus moves independently from the current page. Only activation loads data.
+    private property <int> focus-next: -1;
+    private property <length> step: min(59px, (root.height - 119px) / root.pages.length);
     private property <length> column: (root.width - 78px) / root.pages.length;
     pure function label(index: int) -> string {
-        return index == 0 ? (root.english ? "Home" : "首页")
-            : index == 12 ? (root.english ? (root.narrow ? "Apps" : "Software") : root.narrow ? "软件" : "软件中心")
-            : index == 9 || index == 2 ? (root.english ? "Games" : root.narrow ? "游戏" : "游戏管理")
-            : index == 13 ? "Proton"
-            : index == 5 ? (root.english ? "Platforms" : "游戏平台")
-            : index == 10 ? (root.english ? "Restore" : root.side ? "恢复备份" : "恢复")
-            : index == 11 ? (root.english ? "Tasks" : root.narrow ? "任务" : "任务中心")
-            : (root.english ? "Tools" : root.narrow ? "高级" : "高级工具");
+        if index == 0 { return root.english ? "Home" : "首页"; }
+        if index == 11 { return root.english ? "Tasks" : root.narrow ? "任务" : "任务中心"; }
+        if root.side && !root.english { return Directory.label(index, false); }
+        if root.english {
+            return index == 14 ? "System" : index == 15 ? "Plugins" : index == 16 ? "Apps"
+                : index == 17 ? (root.narrow ? "Net" : "Network") : root.narrow ? "Update" : "Manage";
+        }
+        if index == 18 { return root.column < 146px ? "更新卸载" : "更新和卸载软件"; }
+        return root.narrow ? (index == 14 ? "系统" : index == 15 ? "插件" : index == 16 ? "软件" : "网络")
+            : Directory.label(index, false);
     }
     background: root.side ? root.muted.with-alpha(0.065) : transparent;
     border-radius: 14px;
+    border-width: root.side ? 1px : 0px;
+    border-color: root.muted.with-alpha(0.13);
     if root.side : Image {
         source: @image-url("icons/toolbox.svg");
         width: 32px;
@@ -45,14 +46,35 @@ export component Navigation inherits Rectangle {
     if root.side : Text {
         text: "SteamOS";
         x: 52px;
-        y: 0px;
-        height: 60px;
+        y: 7px;
+        height: 28px;
         color: root.title;
-        font-size: 19px;
+        font-size: 17px;
         font-weight: 700;
         vertical-alignment: center;
     }
+    if root.side : Text {
+        text: "TOOLBOX";
+        x: 53px;
+        y: 32px;
+        height: 17px;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 2px;
+        color: root.muted;
+    }
     for index[i] in root.pages : ActionTile {
+        navigable: true;
+        property <bool> focus-requested: root.focus-next == i;
+        changed focus-requested => {
+            if self.focus-requested {
+                if root.enabled { self.focus(); }
+                root.focus-next = -1;
+            }
+        }
+        step-focus(delta) => {
+            root.focus-next = mod(i + delta + root.pages.length, root.pages.length);
+        }
         x: root.side ? 8px : root.column * i;
         y: root.side ? 60px + root.step * i : 0px;
         width: root.side ? root.width - 16px : root.column - 4px;
@@ -63,24 +85,31 @@ export component Navigation inherits Rectangle {
         muted: root.muted;
         accent: root.accent;
         enabled: root.enabled;
-        active: root.section == index;
+        active: root.page == index;
         label: root.label(index);
         glyph: index == 0 ? @image-url("icons/home.svg")
-             : index == 12 ? @image-url("icons/library.svg")
-             : index == 13 ? @image-url("icons/proton.svg")
-             : index == 5 ? @image-url("icons/platform.svg")
-             : index == 10 ? @image-url("icons/restore.svg")
-             : index == 11 ? @image-url("icons/history.svg")
-             : index == 4 ? @image-url("icons/tools.svg") : @image-url("icons/game.svg");
+             : index == 14 ? @image-url("icons/tools.svg")
+             : index == 15 ? @image-url("icons/game.svg")
+             : index == 16 ? @image-url("icons/library.svg")
+             : index == 17 ? @image-url("icons/web.svg")
+             : index == 18 ? @image-url("icons/restore.svg") : @image-url("icons/history.svg");
         activated => { root.navigate(index); }
     }
-    Button {
+    ActionTile {
+        tab: true;
+        side: root.side;
+        accent: root.accent;
+        title: root.title;
+        muted: root.muted;
+        glyph: @image-url("icons/refresh-page.svg");
+        rest: root.muted.with-alpha(0.10);
         x: root.side ? 10px : root.width - self.width;
         y: root.height - self.height - (root.side ? 10px : 0px);
         width: root.side ? root.width - 20px : 76px;
         height: root.side ? 42px : root.height;
-        text: root.english ? "Refresh" : "刷新";
+        label: root.refreshing ? (root.english ? (root.side ? "Refreshing…" : "Loading…") : "刷新中…")
+            : root.english ? "Refresh" : "刷新";
         enabled: root.enabled && !root.refreshing;
-        clicked => { root.refresh(); }
+        activated => { root.refresh(); }
     }
 }

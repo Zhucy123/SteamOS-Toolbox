@@ -25,9 +25,10 @@ export component WindowActions inherits Rectangle {
         border-radius: 7px;
         property <bool> available: i != 2 || root.can-close;
         property <color> hover: i == 2 ? #ce344b : root.accent.with-alpha(0.16);
-        background: hit.pressed ? self.hover.darker(15%) : hit.has-hover && self.available ? self.hover : transparent;
+        background: !self.available ? transparent : hit.pressed ? self.hover.darker(15%)
+            : hit.has-hover ? self.hover : focus.has-focus ? root.accent.with-alpha(0.1) : transparent;
         animate background { duration: 90ms; }
-        border-width: focus.has-focus ? 2px : 0px;
+        border-width: self.available && focus.has-focus ? 2px : 0px;
         border-color: root.accent;
         accessible-role: button;
         accessible-label: i == 0 ? (root.english ? "Minimize" : "最小化")
@@ -49,7 +50,7 @@ export component WindowActions inherits Rectangle {
                 : i == 2 ? @image-url("icons/close.svg")
                 : root.maximized ? @image-url("icons/unmaximize.svg") : @image-url("icons/maximize.svg");
             colorize: !parent.available ? root.ink.with-alpha(0.32)
-                : hit.has-hover ? (i == 2 ? white : root.accent) : root.ink;
+                : hit.has-hover ? (i == 2 ? white : root.accent) : focus.has-focus ? root.accent : root.ink;
         }
         forward-focus: focus;
         focus := FocusScope {
@@ -64,7 +65,8 @@ export component WindowActions inherits Rectangle {
         }
         hit := TouchArea {
             enabled: parent.available;
-            clicked => { parent.activate(); }
+            mouse-cursor: pointer;
+            clicked => { focus.focus(); parent.activate(); }
         }
     }
 }

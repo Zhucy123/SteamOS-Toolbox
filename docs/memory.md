@@ -1,5 +1,14 @@
 # ZRAM 与 Swap
 
+## 桌面操作
+
+在「系统优化 → 调整虚拟内存」选择类别和操作，再点「核对并应用」。确认后使用[独立部署的系统助手与桌面授权](desktop.md#桌面系统操作)。磁盘容量仅提供 1、2、16 GiB，不支持旧版 4、8、32 GiB 或自定义容量；ZRAM 采用半数内存及 2、4 GiB 上限，不是固定容量。下方的导出草稿、暂停和恢复是独立操作，不替代开机配置。内存菜单不自动重启、不停止正在运行的 Swap、不安装内核组件。
+
+- **ZRAM**：已有受管的 zram0 选「设置已有的 zram0」，没有配置且系统已有生成器时选「首次配置 zram0」。核对方案上限。可撤销并保留一份备份，再从工具箱备份恢复。
+- **磁盘 Swap**：按实际文件系统选 ext4、专用 Btrfs 卷或已挂载的 Btrfs 子卷，选 1、2 或 16 GiB。第一步完整创建文件，第二步单独选择「登记开机启用」并再次确认。撤销只移除启动登记，不删除文件，不释放占用空间。Btrfs 所需的预挂载与持久登记请参阅下文。
+- **Cryo**：核对五项 VM 参数和风险后保存，或只撤销尚未被修改的本工具配置。
+- **重置**：先检查三项，再按顺序撤销本工具的 Swap 启动登记、ZRAM 配置、Cryo 参数。不是单一原子操作；若中途停止，请先核对已完成的项目。
+
 ## 会话操作与下次启动配置
 
 ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不创建交换区、不改启动配置。暂停要求该设备完全未使用，且可用内存不少于 512 MiB 或总内存的 10%（取较高者）。权限不足会直接拒绝，避免在检查后等待授权而使判断过时。恢复仅接受本次会话由工具箱暂停的同一单元。系统或内存状态变化时不会自动重试。
@@ -8,7 +17,7 @@ ZRAM 会话操作只针对由系统生成、未改动的相应交换单元，不
 
 ## 初次配置 ZRAM
 
-系统已有发行版提供的 zram-generator、且没有其他 ZRAM 配置或已初始化设备时（内核预建但初始化状态和容量均为零的单个 zram0 不算已使用），可用 `steamos-toolbox-admin zram bootstrap conservative|balanced` 查看计划。只在手动以管理员身份传入 `--apply` 时写入用于未来启动的配置：分别以 2 GiB 或 4 GiB 为上限，且不超过总内存的一半。不安装系统包、不加载模块、不改变当前交换空间。已有 ZRAM 的系统仍用 `zram set`；如遇其他生成器配置、服务、掩码或内核参数则拒绝。
+系统已有发行版提供的 zram-generator、且没有其他 ZRAM 配置或已初始化设备时（内核预建但初始化状态和容量均为零的单个 zram0 不算已使用），可用 `steamos-toolbox-admin zram bootstrap conservative|balanced` 查看计划。只在助手获得管理员权限并传入 `--apply` 时写入用于未来启动的配置：分别以 2 GiB 或 4 GiB 为上限，且不超过总内存的一半。不安装系统包、不加载模块、不改变当前交换空间。已有 ZRAM 的系统仍用 `zram set`；如遇其他生成器配置、服务、掩码或内核参数则拒绝。
 
 优先使用发行版的 [zram-generator](https://github.com/systemd/zram-generator) 与配套单元。若两者均缺失、无冲突配置或活动设备，可预览管理员助手的 `zram install-generator`。此离线选项限 x86_64 SteamOS、glibc 2.39 及以上。执行时标准输入只接受从已验证签名的 [Arch 1.2.1-1 归档](https://archive.archlinux.org/packages/z/zram-generator/zram-generator-1.2.1-1-x86_64.pkg.tar.zst) 提取的 `usr/lib/systemd/system-generators/zram-generator`，SHA-256 为 `ec52309aa99a2cf7f428a1ee8d043d49ab50009a9a30c1ff52d25cd25c3dd316`。只在 `/etc/systemd` 下安装生成器及固定服务单元。配置需另行执行 `zram bootstrap`。撤销配置并确认无活动设备后，才可用 `zram remove-generator` 移除工具箱组件。系统更新后若发行版新增组件，请先核对重叠配置。
 

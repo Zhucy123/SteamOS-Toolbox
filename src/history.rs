@@ -253,6 +253,8 @@ impl Issue {
 pub(super) fn destination(op: &str, success: bool) -> i32 {
     let op = op.strip_suffix("-flatpak").unwrap_or(op);
     match op {
+        _ if op.starts_with("admin-hosts-") => 8,
+        _ if op.starts_with("admin-") => 4,
         "shader-backup"
         | "compat-backup"
         | "proton-external-park"
@@ -296,16 +298,27 @@ pub(super) fn destination(op: &str, success: bool) -> i32 {
         | "flatpak-launch"
         | "flathub"
         | "flathub-mirror"
+        | "toolbox-register-icons"
+        | "toolbox-import-preferences"
+        | "toolbox-legacy-park"
+        | "toolbox-legacy-restore"
         | "toolbox-desktop-shortcut"
         | "vendor-guide" => 12,
         "shader-purge" | "compat-purge" => 10,
-        "clover-vendor-install-new"
-        | "clover-vendor-install-park"
-        | "clover-settings-apply"
+        _ if super::menus::is_clover_write(op) => 7,
+        "clover-settings-apply"
         | "clover-settings-rollback"
+        | "clover-settings-shortcut"
         | "clover-settings-draft" => 7,
+        "steam-cache-reset"
+        | "steam-cache-restore"
+        | "steam-config-reset"
+        | "steam-config-restore"
+        | "gamescope-reset"
+        | "gamescope-restore" => 8,
         "deck-calibrate-sticks" | "deck-calibrate-triggers" | "hosts-steam-draft" => 8,
-        "game-install" | "game-launch" | "game-guide" => 5,
+        "game-install" | "game-launch" | "game-guide" | "game-steam-install"
+        | "game-steam-launch" => 5,
         _ if ["asklink-", "watt-", "anydesk-", "krdc-"]
             .iter()
             .any(|prefix| op.starts_with(prefix)) =>
@@ -334,8 +347,7 @@ pub(super) fn destination(op: &str, success: bool) -> i32 {
 fn row(entry: &Entry) -> super::TaskRow {
     let render = |en| {
         let mut status = match (entry.success, en) {
-            (true, true) => "Done",
-            (true, false) => "已完成",
+            (true, _) => super::executor::Effect::for_op(&entry.op).status(en),
             (false, true) => "Not completed",
             (false, false) => "未完成",
         }
@@ -383,6 +395,14 @@ fn row(entry: &Entry) -> super::TaskRow {
         requested: entry.cancel_requested,
         page: destination(&entry.op, entry.success),
         group: match entry.op.split('-').next().unwrap_or_default() {
+            // Failed installs return to discovery; successful removals do not
+            // send users looking for a product in the installed list.
+            "catalog" | "online" | "install" if !entry.success => 0,
+            "uninstall" if entry.success => 0,
+            "proton" | "ge" | "dw" | "cachy" => {
+                let op = entry.op.strip_suffix("-flatpak").unwrap_or(&entry.op);
+                i32::from(entry.success || !(op.ends_with("-install") || op == "proton-offline"))
+            }
             "flathub" => 2,
             "watt" | "asklink" | "anydesk" | "krdc" | "toolbox" | "vendor" => 3,
             "flatpak" | "install" | "catalog" | "online" | "uninstall" | "update" => 1,
@@ -393,6 +413,24 @@ fn row(entry: &Entry) -> super::TaskRow {
             _ => 0,
         },
     }
+}
+
+/// Search only the already-sanitized display fields. Switching languages
+/// should not invalidate a search or expose raw command output or targets.
+pub(super) fn matches_query(row: &super::TaskRow, query: &str) -> bool {
+    let fields = [
+        &row.zh,
+        &row.en,
+        &row.stamp,
+        &row.status_zh,
+        &row.status_en,
+        &row.hint_zh,
+        &row.hint_en,
+    ]
+    .map(|value| value.to_lowercase());
+    query
+        .split_whitespace()
+        .all(|word| fields.iter().any(|field| field.contains(word)))
 }
 
 pub(super) fn show(app: &Toolbox, entries: io::Result<Vec<Entry>>) {
@@ -428,7 +466,17 @@ mod tests {
             ("flathub-mirror", 12, 2),
             ("watt-install", 12, 3),
             ("asklink-stage", 12, 3),
+            ("toolbox-legacy-restore", 12, 3),
+            ("admin-hosts-clean", 8, 0),
+            ("admin-zram-set", 4, 0),
+            ("toolbox-import-preferences", 12, 3),
+            ("game-steam-install", 5, 0),
             ("clover-vendor-install-park", 7, 2),
+            ("clover-primary-reinstall", 7, 2),
+            ("clover-tree-recover", 7, 2),
+            ("clover-loader-update", 7, 2),
+            ("esp-image-rehearse", 4, 2),
+            ("ntfs-image-boot-rehearse", 4, 3),
             ("shader-purge", 10, 0),
         ] {
             let item = row(&Entry {
@@ -441,6 +489,33 @@ mod tests {
                 issue: None,
             });
             assert_eq!((item.page, item.group), (page, group), "{op}");
+        }
+    }
+
+    #[test]
+    fn task_links_account_for_outcome_and_flatpak_steam() {
+        for (op, success, expected) in [
+            ("catalog-install", false, (12, 0)),
+            ("online-install", true, (12, 1)),
+            ("uninstall", true, (12, 0)),
+            ("uninstall", false, (12, 1)),
+            ("ge-install-flatpak", false, (13, 0)),
+            ("dw-install", true, (13, 1)),
+            ("cachy-remove", false, (13, 1)),
+            ("proton-offline", false, (13, 0)),
+            ("proton-external-restore", true, (13, 1)),
+            ("ntfs-check", false, (4, 3)),
+        ] {
+            let item = row(&Entry {
+                op: op.into(),
+                at: 1,
+                system: false,
+                success,
+                cancel_requested: false,
+                elapsed_ms: None,
+                issue: None,
+            });
+            assert_eq!((item.page, item.group), expected, "{op}");
         }
     }
 

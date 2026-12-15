@@ -1,5 +1,23 @@
 use std::{ffi::CString, fs, io, os::unix::ffi::OsStrExt, path::Path};
 
+/// Image reviews show this exact path. Reject ambiguous display controls and
+/// special paths before review; the worker must still validate the opened file.
+pub(crate) fn reviewable_image_path(value: &str) -> bool {
+    let path = Path::new(value);
+    value.len() < 4096
+        && value.trim() == value
+        && path.is_absolute()
+        && path.file_name().is_some()
+        && !value.ends_with('/')
+        && !value.ends_with("/.")
+        && !["/dev", "/sys", "/proc"].iter().any(|p| path.starts_with(p))
+        && !path.components().any(|c| c == std::path::Component::ParentDir)
+        && !value.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '|' | '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+        })
+}
+
 pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     rename_with(from, to, libc::RENAME_NOREPLACE)
 }

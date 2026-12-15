@@ -34,7 +34,7 @@ export component ToolGroups inherits HorizontalLayout {
         clicked => { root.gaming-group = 3; }
     }
     if !root.gaming : Button {
-        text: "ZRAM";
+        text: root.english ? "Memory" : "内存";
         enabled: root.enabled;
         primary: root.system-group == 0;
         clicked => { root.system-group = 0; }
@@ -63,7 +63,7 @@ export component ToolGroups inherits HorizontalLayout {
         clicked => { root.navigate(7); }
     }
     if !root.gaming : Button {
-        text: root.compact ? (root.english ? "Device" : "设备") : root.english ? "Device & Hosts" : "设备与 Hosts";
+        text: root.compact ? (root.english ? "Device" : "设备") : root.english ? "Device & recovery" : "设备与恢复";
         enabled: root.enabled;
         clicked => { root.navigate(8); }
     }

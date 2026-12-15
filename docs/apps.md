@@ -1,4 +1,4 @@
-# 软件中心与远程工具
+# 软件安装、更新与网络工具
 
 ## Flatpak 安装、搜索与快捷方式
 
@@ -12,7 +12,20 @@
 
 旧工具箱安装的 AnyDesk 用户便携版，可在远程工具菜单确认后原样移出或恢复。先退出 AnyDesk；仅当原目录、旧桌面快捷方式和命令链接形状一致时才移出，不运行或删除程序文件，不覆盖其他安装。快捷方式与命令链接本身不修改，移出期间会暂时失效。Flatpak、系统包、个人设置不受影响。旧便携版由单独入口管理。远程工具也可单独暂存 AskLink 4.4.2.6 的 x86_64 官方程序和资源（由工具箱核对固定下载的 SHA-256，不是厂商签名）。暂存不使用包管理器或提权，不改系统、不创建服务或自启，不会打开应用。运行所需的音频和 X11 库及 SteamOS 兼容性尚待实机确认。若厂商下载在当前网络不可用，先从官方站点取得固定版本的 DEB，再用 `--action asklink-stage /绝对路径/AskLink-4.4.2.6-x86_64.deb --apply` 离线暂存；两条路径验证同一 SHA-256。
 
-「软件中心 → 专用工具」按目录状态提供 AskLink 操作。发现目录只表示存在，请先退出应用，再选择校验、移出或恢复。命令行默认预览，加 `--apply` 执行。
+在「软件安装 → AskLink 远程」选择 **下载并安装 AskLink**，核对后确认即可安装当前用户的程序文件和应用菜单入口，不用先暂存。只支持默认的用户数据目录。安装成功会校验程序、资源和菜单入口，不代表已在这台机器上运行或连通过。不会执行 DEB 内的安装脚本，也不修改旧版 /opt 安装、服务、自启项或个人配置。
+
+退出客户端后，**卸载 AskLink（可恢复）** 会撤下工具箱创建的菜单，并把程序移到保留目录，不释放空间。选择 **离线恢复安装 AskLink** 可同时恢复程序和菜单。若只需释放已移出程序占用的空间，另选 **永久删除 AskLink 程序文件**。核验不通过或存在其他同名文件时，工具箱会拒绝操作；请先检查现有文件，不要反复安装。
+
+以下命令默认只显示计划，确认后追加 `--apply`。前两行是二选一的安装方式；离线包也必须匹配同一版本和 SHA-256。
+
+```sh
+./steamos-toolbox --action asklink-setup
+./steamos-toolbox --action asklink-setup /绝对路径/AskLink-4.4.2.6-x86_64.deb
+./steamos-toolbox --action asklink-uninstall
+./steamos-toolbox --action asklink-reinstall
+```
+
+如果想分步管理，仍可单独操作暂存文件。发现目录只表示存在，请先退出应用，再选择校验、移出或恢复。
 
 ```sh
 ./steamos-toolbox --inspect manage
@@ -33,7 +46,9 @@
 
 ## Watt Toolkit
 
-「软件中心 → 专用工具」的 Watt Toolkit 入口使用 [官方 Linux x86_64 Native AOT 包](https://github.com/BeyondDimension/SteamTools/releases/tag/3.4.0)。也可用 `--action watt-install /绝对路径/官方归档.tgz` 预览离线安装，仍校验同一官方摘要。安装只把校验通过的程序文件放进用户私有目录，不运行包内安装脚本，不自动启动。移出和恢复只处理工具箱自己的安装，不覆盖其他版本，不删除设置。打开客户端需当前桌面会话；客户端不是沙盒，工具箱不会替你开代理或安装证书。
+「网络工具 → Watt Toolkit」的安装入口使用 [官方 Linux x86_64 Native AOT 包](https://github.com/BeyondDimension/SteamTools/releases/tag/3.4.0)。也可用 `--action watt-install /绝对路径/官方归档.tgz` 预览离线安装，仍校验同一官方摘要。安装只把校验通过的程序文件放进用户私有目录，不运行包内安装脚本，不自动启动。移出和恢复只处理工具箱自己的安装，不覆盖其他版本，不删除设置。打开客户端需当前桌面会话；客户端不是沙盒，工具箱不会替你开代理或安装证书。
+
+安装后可在同一菜单选择 **创建 Watt Toolkit 桌面快捷方式**（命令行：`--action watt-desktop-shortcut --apply`）。先校验安装文件，在当前用户的 XDG 桌面创建独立入口，不覆盖旧版图标。点击时会通过工具箱再次核验并启动客户端，请保留工具箱程序的位置。程序移出期间需先恢复，快捷方式才能启动应用。**移除 Watt Toolkit 桌面快捷方式**（`--action watt-desktop-remove --apply`）仅删除仍与本工具箱匹配的入口，不卸载程序、不清除设置。
 
 **旧版 Watt Toolkit 证书清理**
 
@@ -43,7 +58,7 @@
 
 ## 第三方工具：官方支持入口
 
-在「软件中心 → 专用工具」选择厂商官方支持或下载页，预览将打开的网址和已知限制，确认后才交给默认浏览器。命令行同样可用，例如 `./steamos-toolbox --action vendor-guide anydesk`；确认打开时加 `--apply`。工具箱不下载安装、不发起远程会话，也不修改系统。厂商说支持 Linux、Arch 或 Steam Deck，不代表所有 SteamOS 设备都能使用。
+在「软件安装」或「网络工具」找到相应厂商的指南入口，预览将打开的网址和已知限制，确认后才交给默认浏览器。命令行同样可用，例如 `./steamos-toolbox --action vendor-guide anydesk`；确认打开时加 `--apply`。工具箱不下载安装、不发起远程会话，也不修改系统。厂商说支持 Linux、Arch 或 Steam Deck，不代表所有 SteamOS 设备都能使用。
 
 | 工具 | 官方页面与已知范围 |
 |---|---|
@@ -57,6 +72,6 @@
 
 ## Steam Hosts 清理（可撤销）
 
-先用普通工具导出草稿，或运行 `steamos-toolbox-admin hosts clean` 看操作计划。只有显式以管理员身份执行 `steamos-toolbox-admin hosts clean --apply` 才会改动 `/etc/hosts`。只移除旧工具指定的 Steam 别名；不添加映射、保留其他别名和注释、不清 DNS 缓存。
+可从[桌面系统操作](desktop.md#桌面系统操作)核对并授权清理或恢复。桌面只调用下列已部署的助手操作，不直接写系统文件。也可以先用普通工具导出草稿，或运行 `steamos-toolbox-admin hosts clean` 看操作计划。只有显式以管理员身份执行 `steamos-toolbox-admin hosts clean --apply` 才会改动 `/etc/hosts`。只移除旧工具指定的 Steam 别名；不添加映射、保留其他别名和注释、不清 DNS 缓存。
 
 `steamos-toolbox-admin hosts rollback --apply` 只在当前文件仍与工具保存的结果完全相同时，才还原原文件。事务文件仅管理员可读，保留一组原始/清理状态；不吸收之后的外部编辑，也不处理链接、容器绑定的 hosts、含扩展属性的文件或只读文件系统。

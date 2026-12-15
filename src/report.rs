@@ -26,6 +26,8 @@ pub(super) enum View {
     Software,
     #[cfg(feature = "gui")]
     ProtonSetup,
+    #[cfg(feature = "gui")]
+    Directory,
 }
 
 impl View {
@@ -45,6 +47,7 @@ impl View {
             11 => Self::History,
             12 => Self::Software,
             13 => Self::ProtonSetup,
+            14..=18 => Self::Directory,
             _ => Self::System,
         }
     }
@@ -105,6 +108,10 @@ pub(super) struct Report {
     pub(super) clover_mounts: Vec<&'static str>,
     #[cfg(feature = "gui")]
     pub(super) clover_vendor_mounts: Vec<&'static str>,
+    #[cfg(feature = "gui")]
+    pub(super) clover_install_mounts: Vec<&'static str>,
+    #[cfg(feature = "gui")]
+    pub(super) clover_primary_targets: Vec<String>,
 }
 
 impl Report {
@@ -136,6 +143,10 @@ impl Report {
             clover_mounts: vec!["[ EFI ]"],
             #[cfg(feature = "gui")]
             clover_vendor_mounts: vec!["[ EFI ]"],
+            #[cfg(feature = "gui")]
+            clover_install_mounts: vec!["[ EFI ]"],
+            #[cfg(feature = "gui")]
+            clover_primary_targets: vec!["[ EFI · PARTUUID ]".into()],
         }
     }
     fn section(&mut self, tab: Tab) {
@@ -278,7 +289,7 @@ pub(super) fn report(view: View) -> Report {
     }
     match view {
         #[cfg(feature = "gui")]
-        View::Library | View::Recovery | View::History | View::ProtonSetup => {}
+        View::Library | View::Recovery | View::History | View::ProtonSetup | View::Directory => {}
         #[cfg(feature = "gui")]
         View::Software => report_special_tools(&mut out),
         View::System => {
@@ -517,15 +528,23 @@ pub(super) fn report(view: View) -> Report {
                 out.line("Valve 的内置校准仅适用于运行 SteamOS 的 Steam Deck。", "Valve’s built-in calibration is only available on a Steam Deck running SteamOS.");
             }
             out.line(
-                "Hosts 操作只导出备份和建议，不改系统文件或 DNS。",
-                "Hosts tools export a backup and proposal. System files and DNS are not changed.",
+                "系统 hosts 清理和恢复需核对并通过系统授权。导出草稿不改系统文件。不清理 DNS 缓存。",
+                "System hosts cleanup and restore require review and system authorization. Draft export leaves the file alone. Neither flushes DNS.",
             );
         }
         View::Clover => {
             out.line("Clover 引导设置", "Clover boot settings");
             #[cfg(feature = "gui")]
-            out.clover_vendor_mounts
-                .extend(clover::vendor_install_mounts());
+            for target in clover::install_targets() {
+                out.clover_install_mounts.push(target.mount);
+                if target.secondary {
+                    out.clover_vendor_mounts.push(target.mount);
+                }
+                if let Some(partition) = target.primary_partition {
+                    out.clover_primary_targets
+                        .push(format!("{}|{partition}", target.mount));
+                }
+            }
             match clover::inspect() {
                 Ok(items) if !items.is_empty() => for item in items {
                     let (zh, en) = if item.settings_writable {
@@ -541,7 +560,7 @@ pub(super) fn report(view: View) -> Report {
                 },
                 _ => out.line("未识别可访问的标准 VFAT 挂载点。也可使用已验证的 clover- 备份。", "No accessible standard VFAT mount. An existing verified clover- backup can also be used."),
             }
-            out.line("可导出超时、默认卷和主题草稿。仅在可写的 EFI 上可预览应用和撤销；未确认不改动。", "Export a timeout, default volume and theme draft. Preview apply and rollback only on writable EFI. Nothing changes without confirmation.");
+            out.line("安装前请先备份 EFI 文件。只在已验证的可写分区上安装、更新或撤销 Clover，确认后才执行。", "Back up EFI files first. Install, update or undo Clover only on a verified writable target, after confirmation.");
             out.line(
                 "UEFI 启动顺序（只读；未验证能否启动）",
                 "UEFI boot order (read-only; bootability not verified)",
@@ -627,10 +646,9 @@ pub(super) fn report(view: View) -> Report {
                     for device in devices {
                         let op = device.preview(memory.as_ref());
                         let (zh, en) = match (device.used_kib, op) {
-                            (Some(0), Some("zram-pause")) => (
-                                "未使用，可预览暂停".into(),
-                                "Unused, pause available".into(),
-                            ),
+                            (Some(0), Some("zram-pause")) => {
+                                ("未使用，可以暂停".into(), "Unused, pause available".into())
+                            }
                             (Some(0), _) => (
                                 "内存不足或状态未知，无法暂停".into(),
                                 "Low or unknown RAM, pause unavailable".into(),
@@ -667,8 +685,12 @@ pub(super) fn report(view: View) -> Report {
             let low = zram::Profile::Conservative.cap_mib() / 1024;
             let high = zram::Profile::Balanced.cap_mib() / 1024;
             out.line(
-                format!("ZRAM 草稿取内存的一半，保守上限 {low} GiB，均衡上限 {high} GiB。导出不会修改当前设置。"),
-                format!("ZRAM drafts use half of RAM, capped at {low} GiB (conservative) or {high} GiB (balanced). Export leaves current settings unchanged."),
+                format!("ZRAM 取内存的一半，保守上限 {low} GiB，均衡上限 {high} GiB。导出草稿不会修改设置。"),
+                format!("ZRAM uses half of RAM, capped at {low} GiB (conservative) or {high} GiB (balanced). Draft export changes no settings."),
+            );
+            out.line(
+                "开机配置需系统授权。磁盘 Swap 先准备文件，再单独登记开机启用。不会自动重启。",
+                "Boot settings require system authorization. Prepare disk swap first and register it separately. No automatic reboot.",
             );
             out.section(Tab::Efi);
             let windows = dualboot::inspect();

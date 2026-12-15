@@ -1,3 +1,4 @@
+import { TranslatedChoice } from "./translated-choice.slint";
 import { Button, CheckBox, ComboBox, LineEdit } from "std-widgets.slint";
 
 // Keep the local ZIP fields independent. Only the final preview uses the CLI
@@ -5,13 +6,16 @@ import { Button, CheckBox, ComboBox, LineEdit } from "std-widgets.slint";
 export component PluginSetup inherits VerticalLayout {
     in property <bool> english;
     in property <bool> enabled;
-    in property <[string]> operations;
+    in property <[string]> operations-en;
+    in property <[string]> operations-zh;
+    in property <int> initial-mode;
+    in property <int> initial-vendor;
     in property <[string]> active;
     in property <[string]> saved;
     pure callback valid-folder(string) -> bool;
     callback preview(int, string);
 
-    private property <int> mode: operation.current-index;
+    private property <int> mode: root.initial-mode;
     private property <bool> pinned: root.mode >= 4;
     private property <bool> package: root.pinned || root.mode < 2;
     private property <[string]> choices: root.mode == 3 ? root.saved : root.active;
@@ -23,7 +27,7 @@ export component PluginSetup inherits VerticalLayout {
         ? (root.selected-index > 0 ? root.choices[root.selected-index] : "") : root.typed;
     private property <string> path;
     private property <string> digest;
-    private property <int> vendor;
+    private property <int> vendor: root.initial-vendor;
     private property <string> target: root.pinned ? (root.vendor == 0 ? "lsfg@" : "framegen@") + root.path
         : root.package ? root.folder + "@" + root.path + "#" + root.digest : root.folder;
     function reset() {
@@ -32,16 +36,19 @@ export component PluginSetup inherits VerticalLayout {
         root.typed = "";
         root.path = "";
         root.digest = "";
-        root.vendor = 0;
+        root.vendor = root.initial-vendor;
     }
     changed mode => { root.reset(); }
     changed choices => { root.reset(); }
     spacing: 6px;
     HorizontalLayout {
         spacing: 8px;
-        operation := ComboBox {
+        TranslatedChoice {
             enabled: root.enabled;
-            model: root.operations;
+            index <=> root.mode;
+            english: root.english;
+            en: root.operations-en;
+            zh: root.operations-zh;
             horizontal-stretch: 1;
         }
         if root.can-pick : CheckBox {
@@ -51,7 +58,7 @@ export component PluginSetup inherits VerticalLayout {
             toggled => { root.selected-index = 0; root.typed = ""; }
         }
         Button {
-            text: root.english ? "Review plugin" : "预览插件操作";
+            text: root.english ? "Review & run" : "核对并执行";
             enabled: root.enabled && (root.pinned || root.valid-folder(root.folder))
                 && (!root.package || root.path != "") && (root.mode >= 2 || root.digest != "");
             clicked => { root.preview(root.mode, root.target); }

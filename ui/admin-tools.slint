@@ -1,0 +1,87 @@
+import { Button, ComboBox } from "std-widgets.slint";
+
+// These controls only issue typed review requests. Applying is a separate,
+// explicit dialog action, followed by the operating system's authorization.
+export component HostChanges inherits HorizontalLayout {
+    in property <bool> english;
+    in property <bool> enabled;
+    callback preview(string, string);
+    spacing: 8px;
+    Button {
+        text: root.english ? "Review hosts cleanup" : "核对并清理 Steam hosts";
+        enabled: root.enabled;
+        clicked => { root.preview("admin-hosts-clean", ""); }
+    }
+    Button {
+        text: root.english ? "Review hosts restore" : "核对并恢复系统 hosts";
+        enabled: root.enabled;
+        clicked => { root.preview("admin-hosts-rollback", ""); }
+    }
+}
+
+export component MemoryChanges inherits VerticalLayout {
+    in property <bool> english;
+    in property <bool> enabled;
+    callback preview(string, string);
+
+    private property <int> family: group.current-index;
+    private property <int> step;
+    private property <int> option;
+    private property <[string]> ids: root.family == 0 ?
+        ["admin-zram-set", "admin-zram-bootstrap", "admin-zram-rollback", "admin-zram-restore"]
+        : root.family == 1 ?
+        ["admin-swap-prepare", "admin-swap-prepare-btrfs", "admin-swap-prepare-subvolume", "admin-swap-arm", "admin-swap-rollback"]
+        : root.family == 2 ? ["admin-cryo-stage", "admin-cryo-rollback"] : ["admin-memory-reset"];
+    private property <[string]> names-en: root.family == 0 ?
+        ["Set existing zram0", "Set up first zram0", "Roll back profile", "Restore saved profile"]
+        : root.family == 1 ?
+        ["1 · Prepare on ext4", "1 · Dedicated Btrfs", "1 · Btrfs subvolume", "2 · Register at boot", "Undo registration"]
+        : root.family == 2 ? ["Save VM settings", "Roll back VM settings"] : ["Undo boot settings"];
+    private property <[string]> names-zh: root.family == 0 ?
+        ["设置已有的 zram0", "首次配置 zram0", "撤销配置并保留备份", "从备份恢复配置"]
+        : root.family == 1 ?
+        ["1 · 准备 ext4 文件", "1 · 准备专用 Btrfs 卷", "1 · 准备 Btrfs 子卷", "2 · 登记开机启用", "撤销开机登记"]
+        : root.family == 2 ? ["保存内存配置", "撤销内存配置"] : ["撤销工具箱开机配置"];
+    private property <bool> profile: root.family == 0 && root.step < 2;
+    private property <bool> allocate: root.family == 1 && root.step < 3;
+    private property <string> target: root.profile ? (root.option == 0 ? "conservative" : "balanced")
+        : root.allocate ? (root.option == 0 ? "1g" : root.option == 1 ? "2g" : "16g") : "";
+    changed family => { root.step = 0; root.option = 0; }
+    changed step => { root.option = 0; }
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 8px;
+        group := ComboBox {
+            model: root.english ? ["ZRAM", "Disk swap", "Cryo", "Reset"] : ["ZRAM", "磁盘 Swap", "Cryo", "重置"];
+            enabled: root.enabled;
+            accessible-label: root.english ? "Memory settings" : "内存设置";
+        }
+        ComboBox {
+            horizontal-stretch: 1;
+            model: root.english ? root.names-en : root.names-zh;
+            current-index <=> root.step;
+            enabled: root.enabled && root.ids.length > 1;
+            accessible-label: root.english ? "System change" : "系统操作";
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        if root.profile || root.allocate : ComboBox {
+            horizontal-stretch: 1;
+            model: root.profile ?
+                (root.english ? ["Conservative · 2 GiB cap", "Balanced · 4 GiB cap"] : ["保守 · 上限 2 GiB", "均衡 · 上限 4 GiB"])
+                : ["1 GiB", "2 GiB", "16 GiB"];
+            current-index <=> root.option;
+            enabled: root.enabled;
+            accessible-label: root.profile ? (root.english ? "ZRAM profile" : "ZRAM 配置") : (root.english ? "Swap size" : "Swap 大小");
+        }
+        Button {
+            text: root.english ? "Review & apply" : "核对并应用";
+            enabled: root.enabled && root.family >= 0 && root.family < 4
+                && root.step >= 0 && root.step < root.ids.length
+                && (!root.profile || (root.option >= 0 && root.option < 2))
+                && (!root.allocate || (root.option >= 0 && root.option < 3));
+            clicked => { root.preview(root.ids[root.step], root.target); }
+        }
+    }
+}

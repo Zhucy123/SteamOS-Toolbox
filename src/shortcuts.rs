@@ -327,6 +327,90 @@ pub fn create_toolbox_shortcut(clover: bool) -> io::Result<PathBuf> {
     write_entry(&home, &desktop, name, &entry)
 }
 
+// Opening this shortcut goes through the same payload checks and private
+// profile as the in-app launch. Do not point at a vendor script or DLL.
+pub(crate) fn watt_desktop(remove: bool) -> io::Result<PathBuf> {
+    use std::os::fd::AsRawFd;
+    const NAME: &str = "org.steamos_toolbox.WattToolkit.desktop";
+    let (home, desktop) = user_desktop()?;
+    let program = env::current_exe()?;
+    canonical_program(&program)?;
+    let program = safe_exec_path(&program)?;
+    let icon = home.join(".local/share/steamos-toolbox/watt/active/Icons/Watt-Toolkit.png");
+    let icon = safe_exec_path(&icon)?;
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName=Watt Toolkit (Steam++)\nExec=\"{program}\" --action watt-launch --apply\nIcon={icon}\nTerminal=false\nCategories=Network;Game;\n"
+    );
+    let dir = pin_directory(&home, &desktop, false)?;
+    if unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(io::Error::other(
+            "Another Desktop operation is in progress.",
+        ));
+    }
+    if !remove {
+        write_pinned(&dir, NAME, &entry, 0o700)?;
+        dir.sync_all()?;
+        return Ok(desktop.join(NAME));
+    }
+    let checked = |path: &Path| -> io::Result<(u64, u64)> {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        let m = file.metadata()?;
+        let mut contents = Vec::new();
+        if !m.is_file()
+            || m.uid() != unsafe { libc::geteuid() }
+            || m.nlink() != 1
+            || m.mode() & 0o7777 != 0o700
+            || m.len() != entry.len() as u64
+        {
+            return Err(io::Error::other("Not an owned Watt Toolkit shortcut."));
+        }
+        file.take(m.len() + 1).read_to_end(&mut contents)?;
+        if contents != entry.as_bytes() {
+            return Err(io::Error::other(
+                "Watt Toolkit shortcut changed; keeping it.",
+            ));
+        }
+        Ok((m.dev(), m.ino()))
+    };
+    let pinned = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+    let destination = pinned.join(NAME);
+    let identity = checked(&destination)?;
+    let archive = tempfile::Builder::new()
+        .prefix(".watt-shortcut-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(&pinned)?
+        .keep();
+    let file = archive.join("shortcut");
+    if let Err(err) = crate::safe_fs::rename_new(&destination, &file) {
+        let _ = fs::remove_dir(&archive);
+        return Err(err);
+    }
+    let deleted = checked(&file).and_then(|current| {
+        if current != identity {
+            return Err(io::Error::other(
+                "Watt Toolkit shortcut changed during removal.",
+            ));
+        }
+        fs::remove_file(&file)
+    });
+    if let Err(err) = deleted {
+        if let Err(problem) = crate::safe_fs::rename_new(&file, &destination) {
+            return Err(io::Error::other(format!(
+                "{err} Restore failed: {problem}. Check {:?} on your Desktop.",
+                archive.file_name().unwrap()
+            )));
+        }
+        fs::remove_dir(archive)?;
+        return Err(err);
+    }
+    fs::remove_dir(archive)?;
+    dir.sync_all()?;
+    Ok(desktop.join(NAME))
+}
+
 pub fn managed_shortcut(store: &Path, key: &str, apply: bool) -> io::Result<PathBuf> {
     const NAME: &str = "org.steamos_toolbox.ManagedToolbox.desktop";
     let (home, desktop) = user_desktop()?;

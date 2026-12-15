@@ -1,6 +1,11 @@
 //! Confirmation, cancellation, and completion run on the GUI thread.
 //! Only the immutable confirmed action crosses into the worker.
+mod effect;
+mod request;
+
 use super::{Toolbox, View, clover_target_available, refresh::Refresh};
+pub(super) use effect::Effect;
+use request::{Desktop, Request};
 use slint::ComponentHandle;
 use std::sync::{
     Arc,
@@ -31,11 +36,46 @@ fn preview_text(app: &Toolbox, action: &Action, english: bool) -> String {
     })
 }
 
+// Never turn a disabled or obsolete device control into an executable request.
+// The backends separately revalidate hardware, ownership and runtime state at apply.
+fn device_available(app: &Toolbox, op: &str, target: &str) -> bool {
+    use slint::Model;
+    let supported = !app.get_limited_architecture();
+    match op {
+        "deck-calibrate-sticks" | "deck-calibrate-triggers" => {
+            supported
+                && app.get_page() == 8
+                && app.get_steam_deck()
+                && if op == "deck-calibrate-sticks" {
+                    app.get_calibrate_sticks()
+                } else {
+                    app.get_calibrate_triggers()
+                }
+        }
+        "zram-pause" | "zram-resume" => {
+            supported
+                && app.get_page() == 4
+                && app.get_system_group() == 0
+                && app
+                    .get_swap_devices()
+                    .iter()
+                    .any(|row| row.op == op && row.target == target)
+        }
+        _ if op.starts_with("decky-service-") || op.starts_with("decky-user-") => {
+            supported
+                && app.get_page() == 5
+                && app.get_gaming_group() == 3
+                && app.get_decky_service_supported()
+        }
+        _ => true,
+    }
+}
+
 pub(super) fn bind(app: &Toolbox, refresh: Refresh, search_epoch: Arc<AtomicU64>) {
     let started = std::rc::Rc::new(std::cell::Cell::new(std::time::Instant::now()));
     let clock = started.clone();
     app.on_task_seconds(move || clock.get().elapsed().as_secs().min(i32::MAX as u64) as i32);
-    let pending = std::rc::Rc::new(std::cell::RefCell::new(None::<(Action, String, bool)>));
+    let pending = std::rc::Rc::new(std::cell::RefCell::new(None::<(Request, String, bool)>));
     let cancel = Arc::new(AtomicBool::new(false));
     let weak = app.as_weak();
     let request = pending.clone();
@@ -48,11 +88,30 @@ pub(super) fn bind(app: &Toolbox, refresh: Refresh, search_epoch: Arc<AtomicU64>
         app.set_task_result(false);
         app.set_short_notice(false);
         let op = operation.as_str();
+        // Handing Steam a URI is not a completed install. Record only the
+        // operation kind in history, never an arbitrary target or path.
+        let task = match (op, target.as_str()) {
+            ("game-install", "lossless") => "game-steam-install",
+            ("game-launch", "lossless") => "game-steam-launch",
+            _ => op,
+        };
         let purge = matches!(op, "compat-purge" | "shader-purge");
-        app.set_purge_preview(purge);
+        app.set_purge_preview(purge || op == "asklink-purge");
+        let target_unavailable = || {
+            request.borrow_mut().take();
+            app.set_notice_zh("目标不可用。请刷新并重新选择，未作改动。".into());
+            app.set_notice_en("Target unavailable. Refresh and select it again. No changes made.".into());
+        };
+        if !device_available(&app, op, &target)
+            || !super::menus::storage_allowed(&app, op, system, &target)
+        {
+            target_unavailable();
+            return;
+        }
         if matches!(op, "clover-settings-apply" | "clover-settings-rollback")
             && !clover_target_available(app.get_page(), &app.get_clover_mounts(), &target)
         {
+            target_unavailable();
             return;
         }
         if matches!(
@@ -61,15 +120,22 @@ pub(super) fn bind(app: &Toolbox, refresh: Refresh, search_epoch: Arc<AtomicU64>
         ) && (system
             || !clover_target_available(app.get_page(), &app.get_clover_vendor_mounts(), &target))
         {
+            target_unavailable();
             return;
         }
-        let scope = if system {
-            flatpak::Scope::System
-        } else {
-            flatpak::Scope::User
-        };
-        match Action::parse(op, scope, target.as_str()) {
-            Ok(action) if !action.allowed_on(system::BuildArchitecture::current()) => {
+        if crate::admin_desktop::Operation::is_admin(op) {
+            let in_context = if op.starts_with("admin-hosts-") {
+                app.get_page() == 8
+            } else {
+                app.get_page() == 4 && app.get_system_group() == 0
+            };
+            if !in_context || app.get_limited_architecture() {
+                target_unavailable();
+                return;
+            }
+        }
+        match Request::parse(op, system, target.as_str()) {
+            Ok(action) if !action.allowed() => {
                 app.set_notice_zh("此构建架构暂不支持该操作，未作改动。".into());
                 app.set_notice_en(
                     "This action is unavailable on this build architecture. No changes made."
@@ -79,11 +145,12 @@ pub(super) fn bind(app: &Toolbox, refresh: Refresh, search_epoch: Arc<AtomicU64>
                 request.borrow_mut().take();
             }
             Ok(action) => {
+                Effect::prepare(&app, task);
                 app.set_blocked(false);
                 if matches!(
                     View::from_index(app.get_page()),
                     View::Library | View::Recovery
-                ) && let Action::SteamCache(cache) = &action
+                ) && let Request::Standard(Action::SteamCache(cache)) = &action
                 {
                     let cache = cache.clone();
                     preview_refresh.invalidate();
@@ -147,15 +214,26 @@ pub(super) fn bind(app: &Toolbox, refresh: Refresh, search_epoch: Arc<AtomicU64>
                             }
                         });
                     });
-                    *request.borrow_mut() = Some((action, op.to_owned(), system));
+                    *request.borrow_mut() = Some((action, task.to_owned(), system));
                     return;
                 }
-                app.set_notice_zh(preview_text(&app, &action,false).into());
-                app.set_notice_en(preview_text(&app, &action,true).into());
+                app.set_notice_zh(action.plan(&app, false).into());
+                app.set_notice_en(action.plan(&app, true).into());
                 app.set_confirming(true);
-                *request.borrow_mut() = Some((action, op.to_owned(), system));
+                if let Request::Admin(admin) = &action {
+                    if admin.blocked() {
+                        // A blocked review never creates a dispatchable action.
+                        request.borrow_mut().take();
+                        app.set_blocked(true);
+                        return;
+                    }
+                    app.set_accept_zh("确认并授权…".into());
+                    app.set_accept_en("Authorize…".into());
+                }
+                *request.borrow_mut() = Some((action, task.to_owned(), system));
             }
             Err(e) => {
+                request.borrow_mut().take();
                 app.set_notice_zh(format!("操作或目标无效：{e}").into());
                 app.set_notice_en(e.into());
                 app.set_confirming(false);
@@ -206,8 +284,6 @@ pub(super) fn bind(app: &Toolbox, refresh: Refresh, search_epoch: Arc<AtomicU64>
         app.set_busy(true);
         let start = std::time::Instant::now();
         started.set(start);
-        app.set_task_title_zh(super::menus::title(&op, false).into());
-        app.set_task_title_en(super::menus::title(&op, true).into());
         app.set_stopping(false);
         app.set_operation_running(true);
         app.set_cancellable(action.can_cancel());
@@ -218,10 +294,31 @@ pub(super) fn bind(app: &Toolbox, refresh: Refresh, search_epoch: Arc<AtomicU64>
         let refresh = refresh.clone();
         refresh.invalidate();
         std::thread::spawn(move || {
-            let drafted = matches!(&action, Action::Clover(clover::Request::Settings(_)));
+            let effect = Effect::for_op(&op);
+            let drafted = matches!(
+                &action,
+                Request::Standard(Action::Clover(clover::Request::Settings(_)))
+            );
             let result = action.execute(&cancel);
+            let decky_backup = op == "decky-state-backup";
+            let imported =
+                matches!(&action, Request::Desktop(Desktop::ImportPreferences)) && result.is_ok();
+            // Current-user desktop files do not affect the application list.
+            let refresh_inventory = !matches!(
+                &action,
+                Request::Desktop(_)
+                    | Request::Standard(
+                        Action::ToolboxShortcut
+                            | Action::CloverSettingsShortcut
+                            | Action::Shortcut(..)
+                    )
+            );
             let elapsed = start.elapsed();
-            let requested = cancel.load(std::sync::atomic::Ordering::Relaxed);
+            let requested = cancel.load(std::sync::atomic::Ordering::Relaxed)
+                || (matches!(action, Request::Admin(_))
+                    && result
+                        .as_ref()
+                        .is_err_and(|error| error.starts_with("Authorization cancelled.")));
             let issue = result
                 .as_ref()
                 .err()
@@ -238,7 +335,19 @@ pub(super) fn bind(app: &Toolbox, refresh: Refresh, search_epoch: Arc<AtomicU64>
             .is_ok();
             let _ = weak.upgrade_in_event_loop(move |app| {
                 app.set_offer_restore(restore);
-                finish(&app, drafted, result, elapsed, requested, issue);
+                if decky_backup
+                    && let Ok(Some(path)) = &result
+                    && let Some(id) = std::path::Path::new(path)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                    && clover::valid_decky_state_id(id)
+                {
+                    app.set_decky_backup_id(id.into());
+                }
+                if imported {
+                    super::apply_preferences(&app, steamdeck_toolbox::preferences::read());
+                }
+                finish(&app, effect, drafted, result, elapsed, requested, issue);
                 if !saved {
                     app.set_short_notice(false);
                     app.set_notice_zh(
@@ -249,7 +358,9 @@ pub(super) fn bind(app: &Toolbox, refresh: Refresh, search_epoch: Arc<AtomicU64>
                     );
                 }
                 // The store lists upstream versions, not local installation state.
-                if !matches!(View::from_index(app.get_page()), View::DeckyStore) {
+                if refresh_inventory
+                    && !matches!(View::from_index(app.get_page()), View::DeckyStore)
+                {
                     refresh.start(&app);
                 }
             });
@@ -276,6 +387,7 @@ pub(super) fn bind(app: &Toolbox, refresh: Refresh, search_epoch: Arc<AtomicU64>
 
 pub(super) fn finish(
     app: &Toolbox,
+    effect: Effect,
     drafted: bool,
     result: Result<Option<String>, String>,
     elapsed: std::time::Duration,
@@ -298,19 +410,23 @@ pub(super) fn finish(
     let (zh, en) = match result {
         Ok(detail) => {
             let text = detail.map(|s| format!("\n{s}")).unwrap_or_default();
-            let (zh, en) = if requested {
+            let (zh, en) = if requested && effect == Effect::Apply {
                 (
                     "已请求取消，任务仍已完成",
                     "Completed despite cancellation request",
                 )
             } else {
-                ("已完成", "Done")
+                (effect.status(false), effect.status(true))
             };
             (
                 format!("{zh} · {title_zh} · {duration:.1} 秒{text}"),
                 format!("{en} · {title_en} · {duration:.1} s{text}"),
             )
         }
+        Err(detail) if requested && detail.starts_with("Authorization cancelled.") => (
+            format!("系统授权已取消，未执行 · {title_zh}"),
+            format!("Authorization cancelled, not run · {title_en}"),
+        ),
         Err(detail) => {
             let (zh, en) = issue.unwrap_or(super::history::Issue::Other).hint();
             let (state, status) = if requested {
@@ -327,6 +443,7 @@ pub(super) fn finish(
     app.set_notice_zh(zh.into());
     app.set_notice_en(en.into());
     app.set_cancellable(false);
+    app.set_stopping(false);
     app.set_operation_running(false);
     app.set_busy(false);
 }

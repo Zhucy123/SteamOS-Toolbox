@@ -28,6 +28,8 @@ export component AppList inherits VerticalLayout {
     callback search(bool, string);
     callback preview(string, bool, string);
     callback dismiss();
+    callback retry();
+    pure callback selected-apps([CatalogRow], string, bool, bool) -> [CatalogRow];
     pure callback filter([CatalogRow], string, int, int) -> [CatalogRow];
     pure callback contains(string, string) -> bool;
     pure callback count(string) -> int;
@@ -39,32 +41,76 @@ export component AppList inherits VerticalLayout {
     private property <bool> batch;
     private property <string> selection;
     private property <bool> batch-system;
+    private property <bool> selection-view;
+    private property <bool> has-filters: root.query != "" || root.category != 0 || (root.installed && root.location != 0);
+    private property <bool> selection-scope: root.installed ? root.batch-system : root.system;
     private property <string> expanded;
-    private property <bool> updates;
+    in property <bool> show-updates;
+    private property <bool> updates: root.installed && root.show-updates;
     private property <bool> online;
     private property <int> selected: root.count(root.selection);
     private property <bool> known: root.user-known && root.system-known;
     private property <bool> enabled: root.ready && !root.reading;
     private property <bool> web: !root.installed && root.online && root.query == root.online-query && root.system == root.online-system && root.online-state > 0;
-    private property <[CatalogRow]> results: root.web ? root.online-items : root.filter(root.items, root.query, root.installed ? root.location : 0, root.category);
+    private property <[CatalogRow]> matches: root.web ? root.online-items : root.filter(root.items, root.query, root.installed ? root.location : 0, root.category);
+    // Filtering never changes what the batch will do. If any choices are
+    // hidden, the first action brings the entire selection back into view.
+    private property <[CatalogRow]> choices: root.selected-apps(root.items, root.selection, root.installed, root.selection-scope);
+    private property <bool> stale: root.selected > 0 && root.choices.length != root.selected;
+    private property <int> hidden-count: root.selected == 0 || root.selection-view || !root.has-filters ? 0
+        : root.selected - root.selected-apps(root.matches, root.selection, root.installed, root.selection-scope).length;
+    private property <[CatalogRow]> results: root.selection-view ? root.choices : root.matches;
     private property <[string]> categories-en: ["All", "Chat", "Web", "Media", "Office", "Games", "Tools", "Other"];
     private property <[string]> categories-zh: ["全部分类", "通讯", "浏览器", "影音创作", "办公", "游戏", "工具", "其他"];
 
     private property <[string]> categories: root.english ? root.categories-en : root.categories-zh;
 
+    function clear-filters() {
+        root.query = "";
+        root.category = 0;
+        root.location = 0;
+        root.expanded = "";
+        root.online = false;
+    }
     function reset() {
         root.selection = "";
         root.batch = false;
+        root.selection-view = false;
         root.updates = false;
         root.online = false;
         root.expanded = "";
     }
-    changed installed => { root.reset(); root.query = ""; root.category = 0; root.location = 0; }
+    changed installed => { root.reset(); root.clear-filters(); }
+    changed selection => { if root.selection == "" { root.selection-view = false; } }
+    changed category => { root.expanded = ""; }
+    changed location => { root.expanded = ""; }
     changed reading => { if root.reading { root.reset(); } }
     changed query => { root.online = false; root.expanded = ""; }
     changed system => { root.reset(); }
     spacing: 6px;
-    HorizontalLayout {
+    if root.selection-view : HorizontalLayout {
+        height: root.touch ? 44px : 34px;
+        spacing: 8px;
+        Button {
+            text: root.english ? "Back to list" : "返回列表";
+            enabled: root.enabled;
+            clicked => { root.selection-view = false; }
+        }
+        Text {
+            text: root.english ? "All selected apps" : "全部已选应用";
+            font-weight: 600;
+            color: root.title;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Button {
+            text: root.english ? "Cancel selection" : "取消选择";
+            enabled: root.enabled;
+            clicked => { root.reset(); }
+        }
+    }
+    if !root.selection-view : HorizontalLayout {
         height: root.touch ? 44px : 34px;
         spacing: 6px;
         TranslatedChoice {
@@ -109,11 +155,11 @@ export component AppList inherits VerticalLayout {
         if root.installed && !root.batch : Button {
             text: root.updates ? (root.english ? "Back" : "返回") : (root.english ? "Update" : "更新");
             enabled: root.enabled;
-            clicked => { root.updates = !root.updates; root.dismiss(); }
+            clicked => { root.updates = !root.updates; root.expanded = ""; root.dismiss(); }
         }
         if !root.web && !root.updates : Button {
             text: root.batch ? (root.english ? "Cancel" : "取消选择") : root.narrow ? (root.english ? "Select" : "多选") : (root.english ? "Select apps" : "批量选择");
-            enabled: root.enabled && (root.installed || root.known);
+            enabled: root.enabled && (root.batch || (root.installed ? root.items.length > 0 : root.known));
             clicked => { root.batch = !root.batch; root.selection = ""; root.expanded = ""; root.dismiss(); }
         }
     }
@@ -131,41 +177,53 @@ export component AppList inherits VerticalLayout {
             clicked => { root.preview("update", true, ""); }
         }
     }
-    if !root.installed && !root.batch && root.query != "" : HorizontalLayout {
+    // One compact status row, including on a partial inventory. Do not
+    // describe an unreadable scope as empty or offer an unverified install.
+    if !root.selection-view && (root.reading || !root.known || root.has-filters || root.results.length == 0) : HorizontalLayout {
         height: root.touch ? 40px : 32px;
-        spacing: 8px;
+        spacing: 6px;
         Text {
-            text: !root.web ? (root.english ? "Built-in catalog" : "内置软件库")
-                : root.online-state == 1 ? (root.english ? "Searching Flathub…" : "正在搜索 Flathub……")
-                : root.online-state == 4 ? (root.english ? "Check the source and search term." : "搜索失败，请检查软件源和关键词。")
-                : root.online-state == 3 ? (root.english ? "No stable matches" : "未找到稳定版")
-                : (root.english ? "Flathub results" : "Flathub 搜索结果");
-            color: root.muted;
+            text: root.reading ? (root.english ? "Reading inventory…" : "正在读取清单……")
+                : root.web && root.online-state == 1 ? (root.english ? "Searching Flathub…" : "正在搜索 Flathub……")
+                : root.web && root.online-state == 4 ? (root.english ? "Check Flathub and the search term." : "搜索失败，请检查软件源和关键词。")
+                : root.web && root.online-state == 3 ? (root.english ? "No stable matches" : "未找到稳定版")
+                : !root.user-known && !root.system-known ? (root.english ? "Flatpak inventory unavailable" : "无法读取 Flatpak 清单")
+                : !root.system-known ? (root.english ? "System inventory unavailable" : "无法读取系统范围清单")
+                : !root.user-known ? (root.english ? "User inventory unavailable" : "无法读取用户范围清单")
+                : root.web ? (root.english ? "Flathub results: " : "Flathub 搜索结果：") + root.results.length
+                : root.results.length == 0 ? (root.has-filters ? (root.english ? "No matches" : "没有匹配的应用") : (root.english ? "No apps installed" : "没有已安装应用"))
+                : (root.installed ? (root.english ? "Installed: " : "已安装：") : (root.english ? "Built-in catalog: " : "内置软件库：")) + root.results.length;
+            color: root.known || root.reading ? root.muted : root.title;
             overflow: elide;
             vertical-alignment: center;
             horizontal-stretch: 1;
+            min-width: 0px;
         }
-        Button {
-            enabled: root.enabled;
-            text: root.web ? (root.english ? "Back to catalog" : "返回软件库") : (root.english ? "Search Flathub" : "联网搜索 Flathub");
+        if !root.reading && !root.known : Button {
+            text: root.english ? "Retry" : "刷新重试";
+            enabled: root.enabled && !root.batch;
+            clicked => { root.retry(); }
+        }
+        if root.has-filters : Button {
+            text: root.narrow ? (root.english ? "Reset" : "重置") : (root.english ? "Reset filters" : "重置条件");
+            enabled: root.ready;
+            clicked => { root.clear-filters(); }
+        }
+        if !root.installed && !root.batch && root.query != "" : Button {
+            enabled: root.enabled && (root.web || (root.query.character-count >= 2 && root.query.character-count <= 80));
+            text: root.web ? (root.english ? "Back to catalog" : "返回软件库")
+                : root.query.character-count < 2 || root.query.character-count > 80 ? (root.english ? "Flathub: 2–80 chars" : "Flathub：2–80 个字符")
+                : (root.english ? "Search Flathub" : "联网搜索 Flathub");
             clicked => {
+                root.expanded = "";
                 if root.web { root.online = false; }
                 else { root.search(root.system, root.query); root.online = true; }
             }
         }
     }
-    if root.reading || !root.known || (!root.web && root.results.length == 0) : Text {
-        text: root.reading ? (root.english ? "Reading…" : "正在读取……")
-            : !root.user-known && !root.system-known ? (root.english ? "Flatpak inventory unavailable. Refresh to retry." : "无法读取 Flatpak 清单，请刷新。")
-            : !root.system-known ? (root.english ? "System inventory unavailable. Refresh to retry." : "无法读取系统范围清单，请刷新。")
-            : !root.user-known ? (root.english ? "User inventory unavailable. Refresh to retry." : "无法读取用户范围清单，请刷新。")
-            : root.query != "" || root.category != 0 ? (root.english ? "No matches" : "没有匹配的应用") : (root.english ? "No apps installed in this scope." : "当前范围没有已安装应用。");
-        color: root.muted;
-        wrap: word-wrap;
-    }
     list := ListView {
         vertical-stretch: 1;
-        property <string> key: root.query + ":" + root.category + ":" + root.location + (root.installed ? "i" : root.web ? "w" : "c");
+        property <string> key: root.query + ":" + root.category + ":" + root.location + (root.selection-view ? "s" : root.installed ? "i" : root.web ? "w" : "c");
         changed key => { self.viewport-y = 0px; }
         mouse-drag-pan-enabled: true;
         for item in root.results : Rectangle {
@@ -207,7 +265,7 @@ export component AppList inherits VerticalLayout {
                                 overflow: elide;
                             }
                             Text {
-                                text: (root.web ? "Flathub" : root.categories[item.category])
+                                text: root.selection-view ? item.id : (root.web ? "Flathub" : root.categories[item.category])
                                     + (item.version == "" ? "" : "   ·   " + item.version)
                                     + (!card.present ? "" : item.user && item.system ? (root.english ? "   ·   User + system" : "   ·   用户和系统") : item.system ? (root.english ? "   ·   System" : "   ·   系统范围") : (root.english ? "   ·   User" : "   ·   当前用户"));
                                 color: root.muted;
@@ -245,8 +303,12 @@ export component AppList inherits VerticalLayout {
                         }
                         if root.batch && (root.installed || (!card.present && root.known)) : Button {
                             enabled: root.enabled && card.allowed;
-                            primary: card.chosen;
-                            text: !card.same-scope ? (root.english ? "Other location" : "不同范围") : card.chosen ? (root.english ? "Selected" : "已选择") : (root.english ? "Select" : "选择");
+                            primary: card.chosen && !root.selection-view;
+                            text: root.selection-view ? (root.english ? "Deselect" : "取消选择")
+                                : !card.same-scope ? (root.english ? "Other location" : "不同范围")
+                                : card.chosen ? (root.english ? "Selected" : "已选择")
+                                : root.selected >= 40 ? (root.english ? "Limit: 40" : "上限 40")
+                                : (root.english ? "Select" : "选择");
                             clicked => {
                                 if root.selected == 0 { root.batch-system = item.system; }
                                 root.selection = root.toggle(root.selection, item.id, !card.chosen);
@@ -274,15 +336,23 @@ export component AppList inherits VerticalLayout {
     }
     if root.batch : HorizontalLayout {
         height: root.touch ? 48px : 36px;
-        spacing: 8px;
+        spacing: 6px;
         Text {
             horizontal-stretch: 1;
+            min-width: 0px;
             vertical-alignment: center;
-            color: root.accent;
+            color: root.stale ? root.title : root.accent;
             overflow: elide;
-            text: (root.english ? "Selected " : "已选 ") + root.selected + " / 40"
-                + (root.installed && root.selected == 0 ? (root.english ? "   ·   One location per batch" : "   ·   每次选择同一范围的应用")
-                : (root.installed ? root.batch-system : root.system) ? (root.english ? "   ·   System" : "   ·   系统范围") : (root.english ? "   ·   User" : "   ·   当前用户"));
+            text: root.stale ? (root.english ? "Selection changed. Clear and retry." : "选择已失效，请清空后重试。")
+                : (root.english ? "Selected " : "已选 ") + root.selected + " / 40"
+                + (root.hidden-count > 0 ? (root.english ? "  ·  Hidden: " : "  ·  未显示：") + root.hidden-count : "")
+                + (root.installed && root.selected == 0 ? (root.english ? "  ·  One location per batch" : "  ·  每次选择同一范围的应用")
+                : root.selection-scope ? (root.english ? "  ·  System" : "  ·  系统范围") : (root.english ? "  ·  User" : "  ·  当前用户"));
+        }
+        if !root.selection-view && root.selected > 0 && root.hidden-count == 0 && !root.stale : Button {
+            text: root.english ? "Selected only" : "查看已选";
+            enabled: root.enabled;
+            clicked => { root.selection-view = true; }
         }
         Button {
             text: root.english ? "Clear" : "清空";
@@ -291,9 +361,20 @@ export component AppList inherits VerticalLayout {
         }
         Button {
             primary: true;
-            text: root.installed ? (root.english ? "Review uninstall" : "预览卸载") : (root.english ? "Review install" : "预览安装");
-            enabled: root.enabled && root.selected > 0;
-            clicked => { root.preview(root.installed ? "uninstall" : "catalog-install", root.installed ? root.batch-system : root.system, root.selection); }
+            // Keep the review target under a thumb when a hidden selection
+            // becomes visible. The next tap must not hit Clear instead.
+            min-width: root.touch ? 112px : 88px;
+            text: root.hidden-count > 0 ? (root.english ? "Show all selected" : "查看全部已选")
+                : root.installed ? (root.english ? "Review uninstall" : "卸载已选") : (root.english ? "Review install" : "安装已选");
+            enabled: root.enabled && root.selected > 0 && !root.stale
+                && (root.installed ? (root.batch-system ? root.system-known : root.user-known) : root.known);
+            clicked => {
+                if root.hidden-count > 0 {
+                    root.selection-view = true;
+                } else {
+                    root.preview(root.installed ? "uninstall" : "catalog-install", root.selection-scope, root.selection);
+                }
+            }
         }
     }
 }

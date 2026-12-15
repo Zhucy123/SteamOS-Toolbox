@@ -1,4 +1,6 @@
 #[cfg(feature = "gui")]
+mod admin_desktop;
+#[cfg(feature = "gui")]
 mod desktop;
 #[cfg(feature = "gui")]
 mod display;
@@ -51,6 +53,14 @@ fn apply_theme(app: &Toolbox, theme: steamdeck_toolbox::preferences::Theme) {
 }
 
 #[cfg(feature = "gui")]
+fn apply_preferences(app: &Toolbox, prefs: steamdeck_toolbox::preferences::Preferences) {
+    app.set_english(prefs.language.english());
+    app.set_language_index(prefs.language.index());
+    app.set_theme_index(prefs.theme.index());
+    apply_theme(app, prefs.theme);
+}
+
+#[cfg(feature = "gui")]
 fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
     use slint::ComponentHandle;
     let app = menus::create()?;
@@ -97,10 +107,7 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
     };
     app.set_themes_en(labels(true));
     app.set_themes_zh(labels(false));
-    app.set_english(prefs.language.english());
-    app.set_language_index(prefs.language.index());
-    app.set_theme_index(prefs.theme.index());
-    apply_theme(&app, prefs.theme);
+    apply_preferences(&app, prefs);
     let weak_theme = app.as_weak();
     app.on_save_preferences(move |language, index| {
         let (Some(app), Some(language), Some(theme)) = (
@@ -127,7 +134,7 @@ fn gui(clover_only: bool) -> Result<(), slint::PlatformError> {
         // or an executing action still owns the current page until it finishes.
         if app.get_operation_running()
             || app.get_confirming()
-            || (app.get_busy() && app.get_page() == index)
+            || ((app.get_busy() || app.get_inventory_pending()) && app.get_page() == index)
         {
             return;
         }
@@ -344,7 +351,7 @@ fn main() -> ExitCode {
     }
     match command {
         Some("--help" | "-h") => println!(
-            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n  --register-desktop-icons --apply    Register window icons for the current user\nProton actions accept a -flatpak suffix to select Flatpak Steam.\n--import-legacy-preferences [--apply]\n--prepare-release-manifest ARCHIVE\n--install-release-feed PRIVATE_FEED --public-key HEX --to NEW_ABSOLUTE_DIR [--apply]\n--stage-release-feed ARCHIVE MANIFEST SIGNATURE --public-key HEX --to NEW_ABSOLUTE_DIR [--apply]\n--verify-release ARCHIVE MANIFEST SIGNATURE --public-key HEX\n--stage-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to NEW_ABSOLUTE_DIR\n--check-watt-legacy-trust DER_SHA256\n--legacy-desktop park|restore [--apply]\n--check-startup-cache\n--check-startup-https\n--managed-release init|upgrade ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR [--apply]\n--managed-release status|rollback --public-key HEX --to PRIVATE_DIR [--apply only for rollback]\n--managed-release launch --public-key HEX --to PRIVATE_DIR [--version]\n--managed-release shortcut --public-key HEX --to PRIVATE_DIR [--apply]\n--managed-release fetch HTTPS_DIRECTORY --public-key HEX --to PRIVATE_DIR [--apply]\n--check-cached-update CACHE --public-key HEX --to PRIVATE_DIR --current ARCHIVE MANIFEST SIGNATURE\n--upgrade-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR --replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE [--apply]\n--select-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR [--replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE]\n--decky-state-backup [--apply]\n--decky-state-rehearse decky-state-ID [--apply]\n--decky-state-restore|--decky-state-park|--decky-state-reapply decky-state-ID settings|data [--apply]\n--clover-settings opens the standalone settings window.\n--clover-order-plan MOUNT previews a verified existing Clover entry first, read only.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store|decky-services|decky-retirement|decky-user-retirement|watt-legacy-anchor|clover|device [--en]\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-launch|flatpak-shortcut|uninstall|update|ge-install|ge-remove|proton-offline|proton-external-park|proton-external-restore|cachy-install|cachy-remove|dw-install|dw-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|vendor-guide|zram-export|zram-pause|zram-resume|deck-calibrate-sticks|deck-calibrate-triggers|hosts-steam-draft|ntfs-image-boot-rehearse|ntfs-image-backup-boot-rehearse|ntfs-image-zeroed-primary-rehearse|ntfs-image-zeroed-backup-rehearse|ntfs-draft|ntfs-rollback|ntfs-mount-ro|ntfs-unmount|ntfs-check|ntfs-flags|ntfs-hibernation|ntfs-windows-recovery|ntfs-boot-capture|ntfs-register-ro|ntfs-unregister|clover-backup|clover-rehearse|clover-esp-backup|clover-esp-rehearse|clover-esp-verify|esp-image-capture|esp-image-import|esp-image-verify|esp-image-rehearse|clover-upstream-stage|clover-upstream-candidate|clover-upstream-migrate|clover-upstream-migrate-display|clover-release-stage|clover-release-verify|clover-release-rehearse|clover-restore-missing|clover-restore-park|clover-install-new|clover-vendor-install-new|clover-vendor-install-park|clover-install-rollback|clover-primary-reinstall|clover-primary-rollback|clover-tree-replace|clover-tree-rollback|clover-tree-recover|clover-loader-update|clover-loader-rollback|clover-settings-draft|clover-settings-apply|clover-settings-rollback|clover-settings-shortcut|toolbox-desktop-shortcut|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-vendor-install|decky-vendor-update|decky-store-install|decky-store-update|decky-user-park|decky-user-restore|decky-service-install|decky-service-install-stopped|decky-service-update|decky-service-rollback-update|decky-service-activate|decky-service-remove|decky-service-start|decky-service-stop|lsfg-flatpak-install|lsfg-flatpak-remove|lsfg-native-install|lsfg-native-remove|lsfg-native-restore|ubisoft-export-installer|epic-export-installer|battlenet-export-installer|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore|asklink-stage|asklink-verify|asklink-park|asklink-restore|anydesk-install|anydesk-update|anydesk-launch|anydesk-remove|krdc-update|asklink-install|asklink-launch|asklink-remove|asklink-purge|anydesk-legacy-park|anydesk-legacy-restore|krdc-install|krdc-launch|krdc-remove|watt-install|watt-launch|watt-remove|watt-restore [target] [--user|--system] [--apply]"
+            "SteamOS Toolbox\n\nRun without arguments for the desktop app.\n  --register-desktop-icons --apply    Register window icons for the current user\nProton actions accept a -flatpak suffix to select Flatpak Steam.\n--import-legacy-preferences [--apply]\n--prepare-release-manifest ARCHIVE\n--install-release-feed PRIVATE_FEED --public-key HEX --to NEW_ABSOLUTE_DIR [--apply]\n--stage-release-feed ARCHIVE MANIFEST SIGNATURE --public-key HEX --to NEW_ABSOLUTE_DIR [--apply]\n--verify-release ARCHIVE MANIFEST SIGNATURE --public-key HEX\n--stage-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to NEW_ABSOLUTE_DIR\n--check-watt-legacy-trust DER_SHA256\n--legacy-desktop park|restore [--apply]\n--check-startup-cache\n--check-startup-https\n--managed-release init|upgrade ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR [--apply]\n--managed-release status|rollback --public-key HEX --to PRIVATE_DIR [--apply only for rollback]\n--managed-release launch --public-key HEX --to PRIVATE_DIR [--version]\n--managed-release shortcut --public-key HEX --to PRIVATE_DIR [--apply]\n--managed-release fetch HTTPS_DIRECTORY --public-key HEX --to PRIVATE_DIR [--apply]\n--check-cached-update CACHE --public-key HEX --to PRIVATE_DIR --current ARCHIVE MANIFEST SIGNATURE\n--upgrade-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR --replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE [--apply]\n--select-release ARCHIVE MANIFEST SIGNATURE --public-key HEX --to PRIVATE_DIR [--replace CURRENT_ARCHIVE CURRENT_MANIFEST CURRENT_SIGNATURE]\n--decky-state-backup [--apply]\n--decky-state-rehearse decky-state-ID [--apply]\n--decky-state-restore|--decky-state-park|--decky-state-reapply decky-state-ID settings|data [--apply]\n--clover-settings opens the standalone settings window.\n--clover-order-plan MOUNT previews a verified existing Clover entry first, read only.\n--search-flathub QUERY [--user|--system]\n--inspect system|flatpak|caches|manage|advanced|gaming|decky-store|decky-services|decky-retirement|decky-user-retirement|watt-legacy-anchor|clover|device [--en]\n--action steam-cache-reset|steam-cache-restore|steam-config-reset|steam-config-restore|gamescope-reset|gamescope-restore [--apply] (Steam actions also accept a -flatpak suffix; quit Steam and Gamescope first)\n--action flathub|flathub-mirror|install|catalog-install|online-install|flatpak-launch|flatpak-shortcut|uninstall|update|ge-install|ge-remove|proton-offline|proton-external-park|proton-external-restore|cachy-install|cachy-remove|dw-install|dw-remove|shader-backup|shader-restore|shader-purge|compat-backup|compat-restore|compat-purge|game-install|game-launch|game-guide|vendor-guide|zram-export|zram-pause|zram-resume|deck-calibrate-sticks|deck-calibrate-triggers|hosts-steam-draft|ntfs-image-boot-rehearse|ntfs-image-backup-boot-rehearse|ntfs-image-zeroed-primary-rehearse|ntfs-image-zeroed-backup-rehearse|ntfs-draft|ntfs-rollback|ntfs-mount-ro|ntfs-unmount|ntfs-check|ntfs-flags|ntfs-hibernation|ntfs-windows-recovery|ntfs-boot-capture|ntfs-register-ro|ntfs-unregister|clover-backup|clover-rehearse|clover-esp-backup|clover-esp-rehearse|clover-esp-verify|esp-image-capture|esp-image-import|esp-image-verify|esp-image-rehearse|clover-upstream-stage|clover-upstream-candidate|clover-upstream-migrate|clover-upstream-migrate-display|clover-release-stage|clover-release-verify|clover-release-rehearse|clover-restore-missing|clover-restore-park|clover-install-new|clover-vendor-install-new|clover-vendor-install-park|clover-install-rollback|clover-primary-reinstall|clover-primary-rollback|clover-tree-replace|clover-tree-rollback|clover-tree-recover|clover-loader-update|clover-loader-rollback|clover-settings-draft|clover-settings-apply|clover-settings-rollback|clover-settings-shortcut|toolbox-desktop-shortcut|decky-plugin-install|decky-plugin-update|decky-plugin-remove|decky-plugin-restore|decky-vendor-install|decky-vendor-update|decky-store-install|decky-store-update|decky-user-park|decky-user-restore|decky-service-install|decky-service-install-stopped|decky-service-update|decky-service-rollback-update|decky-service-activate|decky-service-remove|decky-service-start|decky-service-stop|lsfg-flatpak-install|lsfg-flatpak-remove|lsfg-native-install|lsfg-native-remove|lsfg-native-restore|ubisoft-export-installer|epic-export-installer|battlenet-export-installer|ubisoft-install|ubisoft-launch|ubisoft-remove|ubisoft-restore|epic-install|epic-launch|epic-remove|epic-restore|battlenet-install|battlenet-launch|battlenet-remove|battlenet-restore|asklink-stage|asklink-setup|asklink-uninstall|asklink-reinstall|asklink-verify|asklink-park|asklink-restore|anydesk-install|anydesk-update|anydesk-launch|anydesk-remove|krdc-update|asklink-install|asklink-launch|asklink-remove|asklink-purge|anydesk-legacy-park|anydesk-legacy-restore|krdc-install|krdc-launch|krdc-remove|watt-install|watt-launch|watt-remove|watt-restore [target] [--user|--system] [--apply]"
         ),
         Some("--version" | "-V") => println!("SteamOS Toolbox {}", env!("CARGO_PKG_VERSION")),
         Some("--register-desktop-icons") if args.len() == 2 && args[1] == "--apply" => {
@@ -953,6 +960,10 @@ fn run_gui(clover_only: bool) -> ExitCode {
 }
 
 #[cfg(all(test, feature = "gui"))]
+#[path = "../tests/gui/deck_flow.rs"]
+mod deck_flow;
+
+#[cfg(all(test, feature = "gui"))]
 mod render_tests {
     use super::*;
     use slint::{
@@ -1083,6 +1094,7 @@ mod render_tests {
         }
         executor::finish(
             &gui,
+            executor::Effect::Apply,
             false,
             Ok(None),
             std::time::Duration::from_secs(2),
@@ -1097,6 +1109,118 @@ mod render_tests {
     }
 
     #[test]
+    fn task_search_combines_dates_languages_and_independent_status_filters() {
+        use slint::Model;
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        assert!(set_platform(Box::new(Headless(window))).is_ok());
+        let gui = menus::create().unwrap();
+        let tasks = slint::ModelRc::new(slint::VecModel::from(vec![
+            TaskRow {
+                zh: "备份着色器".into(),
+                en: "Back up shaders".into(),
+                stamp: "2026-12-01  11:53".into(),
+                hint_en: "Check free space".into(),
+                requested: true,
+                ..Default::default()
+            },
+            TaskRow {
+                en: "Restore shaders".into(),
+                stamp: "2026-11-01  11:53".into(),
+                success: true,
+                ..Default::default()
+            },
+        ]));
+        for (query, count) in [
+            ("   ", 2),
+            ("sHaDerS", 2),
+            (" SHADERS   备份  2026-12 ", 1),
+            ("space 备份", 1),
+            ("space restore", 0),
+            ("/home/deck", 0),
+        ] {
+            let found = gui.invoke_search_tasks(tasks.clone(), query.into());
+            assert_eq!(found.row_count(), count, "{query}");
+        }
+        let found = gui.invoke_search_tasks(tasks, "space".into());
+        for (filter, count) in [(0, 1), (1, 1), (2, 0), (3, 1)] {
+            assert_eq!(
+                gui.invoke_filter_tasks(found.clone(), filter).row_count(),
+                count
+            );
+        }
+    }
+
+    #[test]
+    fn task_back_preserves_search_and_never_applies_or_interrupts_actions() {
+        use slint::platform::{Key, WindowEvent};
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        assert!(set_platform(Box::new(Headless(window.clone()))).is_ok());
+        let gui = menus::create().unwrap();
+        gui.show().unwrap();
+        window.set_size(PhysicalSize::new(1096, 664));
+        let weak = gui.as_weak();
+        gui.on_load(move |index| weak.upgrade().unwrap().set_page(index));
+        gui.on_preview(|_, _, _| panic!("history links must not invoke previews"));
+        gui.on_confirm(|| panic!("Escape must not confirm"));
+        gui.on_cancel_operation(|| panic!("Escape must not stop a running task"));
+        let weak = gui.as_weak();
+        gui.on_reject(move || weak.upgrade().unwrap().set_confirming(false));
+        let escape = || {
+            window.dispatch_event(WindowEvent::KeyPressed {
+                text: Key::Escape.into(),
+            });
+            window.dispatch_event(WindowEvent::KeyReleased {
+                text: Key::Escape.into(),
+            });
+        };
+        let link = TaskRow {
+            page: 4,
+            group: 3,
+            ..Default::default()
+        };
+        gui.set_page(11);
+        gui.set_task_filter(1);
+        gui.set_task_query("ntfs".into());
+        gui.set_limited_architecture(true);
+        gui.invoke_open_task(link.clone());
+        assert_eq!(gui.get_page(), 11);
+        gui.set_limited_architecture(false);
+        gui.set_busy(true);
+        gui.invoke_open_task(link.clone());
+        assert_eq!(gui.get_page(), 11);
+        gui.set_busy(false);
+        gui.invoke_open_task(link);
+        assert_eq!((gui.get_page(), gui.get_system_group()), (4, 3));
+        gui.set_operation_running(true);
+        escape();
+        assert!(gui.get_operation_running());
+        assert_eq!(gui.get_page(), 4);
+        gui.set_operation_running(false);
+        gui.set_confirming(true);
+        gui.set_busy(true);
+        escape();
+        assert!(gui.get_confirming());
+        gui.set_busy(false);
+        escape();
+        assert!(!gui.get_confirming());
+        assert_eq!(gui.get_page(), 4);
+        window.dispatch_event(WindowEvent::KeyPressRepeated {
+            text: Key::Escape.into(),
+        });
+        assert_eq!(gui.get_page(), 4);
+        escape();
+        assert_eq!(gui.get_page(), 11);
+        assert_eq!(gui.get_task_query(), "ntfs");
+        assert_eq!(gui.get_task_filter(), 1);
+        escape();
+        assert_eq!(gui.get_page(), 11);
+        assert!(gui.get_task_query().is_empty());
+        assert_eq!(gui.get_task_filter(), 0);
+        escape();
+        assert_eq!(gui.get_page(), 0);
+    }
+
+    #[test]
     fn completion_releases_controls_without_waiting_for_another_read() {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
         assert!(set_platform(Box::new(Headless(window))).is_ok());
@@ -1106,7 +1230,15 @@ mod render_tests {
             gui.set_operation_running(true);
             gui.set_cancellable(true);
             let success = result.is_ok();
-            executor::finish(&gui, false, result, std::time::Duration::ZERO, false, None);
+            executor::finish(
+                &gui,
+                executor::Effect::Apply,
+                false,
+                result,
+                std::time::Duration::ZERO,
+                false,
+                None,
+            );
             assert!(!gui.get_busy() && !gui.get_operation_running() && !gui.get_cancellable());
             assert!(
                 gui.get_notice_en()
@@ -1155,16 +1287,16 @@ mod render_tests {
         gui.show().unwrap();
         window.set_size(PhysicalSize::new(930, 610));
         for (state, allowed) in [
-            ("empty", vec![12]),
+            ("empty", vec![12, 25]),
             ("staged", vec![13, 14, 21, 24]),
-            ("installed", vec![13, 22, 23]),
-            ("parked", vec![13, 15, 24]),
+            ("installed", vec![13, 22, 23, 26]),
+            ("parked", vec![13, 15, 24, 27]),
             ("unavailable", vec![]),
         ] {
             gui.set_asklink_state(state.into());
             let options = || {
                 (12..=15)
-                    .chain(21..=24)
+                    .chain(21..=27)
                     .filter(|&i| gui.invoke_remote_available(i))
                     .collect::<Vec<_>>()
             };
@@ -1307,20 +1439,21 @@ mod render_tests {
                     &gui,
                     steamdeck_toolbox::preferences::Theme::from_id(theme).unwrap(),
                 );
-                for (page, confirming, group) in [0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
-                    .into_iter()
-                    .flat_map(|page| [(page, false), (page, true)])
-                    .filter(|&(page, confirming)| page != 0 || !confirming)
-                    .flat_map(|(page, confirming)| {
-                        let groups = match page {
-                            4 => 4,
-                            5 => 4,
-                            12 => 4,
-                            13 => 2,
-                            _ => 1,
-                        };
-                        (0..groups).map(move |group| (page, confirming, group))
-                    })
+                for (page, confirming, group) in
+                    [0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+                        .into_iter()
+                        .flat_map(|page| [(page, false), (page, true)])
+                        .filter(|&(page, confirming)| page != 0 || !confirming)
+                        .flat_map(|(page, confirming)| {
+                            let groups = match page {
+                                4 => 4,
+                                5 => 4,
+                                12 => 4,
+                                13 => 2,
+                                _ => 1,
+                            };
+                            (0..groups).map(move |group| (page, confirming, group))
+                        })
                 {
                     gui.set_page(page);
                     gui.set_software_tab(if page == 12 { group } else { 0 });

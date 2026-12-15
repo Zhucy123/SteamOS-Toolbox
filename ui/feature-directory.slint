@@ -1,0 +1,156 @@
+import { Button, LineEdit, ScrollView } from "std-widgets.slint";
+import { ActionSurface } from "./action-tile.slint";
+
+export struct FeatureRow {
+    key: string, section: int, group: bool, child: bool, available: bool,
+    zh: string, en: string, hint-zh: string, hint-en: string,
+    page: int, panel: int, choice: int, product: string,
+}
+
+export global Directory {
+    pure callback label(int, bool) -> string;
+    pure callback rows(int, string, string, bool, bool, bool, bool) -> [FeatureRow];
+    pure callback product-slots(string, bool) -> [int];
+    pure callback adjacent([FeatureRow], int, int) -> int;
+}
+
+// The window owns the search and open group so Back can restore the exact
+// list. Filtering is entirely local; only opening a tool can request a read.
+export component FeatureDirectory inherits VerticalLayout {
+    in property <bool> english;
+    in property <bool> touch;
+    in property <bool> enabled;
+    in property <bool> sidebar;
+    in property <int> section;
+    in property <color> title;
+    in property <color> muted;
+    in property <color> accent;
+    in property <[FeatureRow]> rows;
+    in-out property <string> query;
+    in-out property <string> expanded;
+    in-out property <length> scroll;
+    callback open(FeatureRow);
+
+    private property <length> step: root.touch ? 54px : 46px;
+    private property <int> focus-next: -1;
+    spacing: root.touch ? 10px : 6px;
+    HorizontalLayout {
+        height: root.touch ? 44px : 34px;
+        spacing: 8px;
+        if !root.sidebar : Text {
+            text: Directory.label(root.section, root.english);
+            color: root.title;
+            font-size: 16px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        LineEdit {
+            min-width: 0px;
+            horizontal-stretch: 1;
+            enabled: root.enabled;
+            accessible-label: root.english ? "Search all categories" : "跨分类搜索";
+            placeholder-text: root.english ? "Search all categories" : "搜索全部分类中的功能";
+            text <=> root.query;
+            edited(_) => { list.viewport-y = 0px; }
+        }
+        if root.query != "" : Button {
+            text: root.english ? "Clear" : "清空";
+            enabled: root.enabled;
+            clicked => { root.query = ""; list.viewport-y = 0px; }
+        }
+    }
+    if root.rows.length == 0 : Text {
+        text: root.english ? "No matches. Try a different name." : "未找到匹配的功能，请换个关键词。";
+        color: root.muted;
+        vertical-stretch: 1;
+        horizontal-alignment: center;
+    }
+    list := ScrollView {
+        vertical-stretch: 1;
+        min-height: 0px;
+        viewport-width: self.width;
+        viewport-height: root.step * root.rows.length;
+        viewport-y <=> root.scroll;
+        mouse-drag-pan-enabled: true;
+        for entry[pos] in root.rows : ActionSurface {
+            x: entry.child ? 22px : 0px;
+            y: root.step * pos;
+            width: parent.viewport-width - self.x - 16px;
+            height: root.step - 5px;
+            title: root.title;
+            muted: root.muted;
+            accent: root.accent;
+            rest: entry.child ? root.muted.with-alpha(0.035) : root.muted.with-alpha(0.075);
+            label: root.english ? entry.en : entry.zh;
+            description: root.english ? entry.hint-en : entry.hint-zh;
+            enabled: root.enabled && entry.available;
+            active: entry.group && entry.key == root.expanded;
+            side: true;
+            navigable: true;
+            property <bool> focus-requested: root.focus-next == pos;
+            property <bool> stacked: self.width < 670px;
+            changed focus-requested => {
+                if self.focus-requested {
+                    root.focus-next = -1;
+                    if self.enabled { self.focus(); }
+                }
+            }
+            received-focus => {
+                list.viewport-y = min(-self.y, max(list.viewport-y, list.height - self.y - root.step));
+            }
+            step-focus(delta) => { root.focus-next = Directory.adjacent(root.rows, pos, delta); }
+            changed active => {
+                if self.active {
+                    // Make the first two children visible even when expanding
+                    // the last group of a short, scaled handheld window.
+                    list.viewport-y = min(-self.y, max(list.viewport-y, list.height - self.y - 3 * root.step));
+                }
+            }
+            activated => {
+                if entry.group {
+                    root.expanded = self.active ? "" : entry.key;
+                } else {
+                    root.open(entry);
+                }
+            }
+            if entry.child : Rectangle {
+                x: -14px;
+                width: 2px;
+                height: parent.height;
+                background: root.accent.with-alpha(0.32);
+            }
+            Text {
+                x: 14px;
+                y: 0px;
+                height: parent.stacked ? parent.height * 0.54 : parent.height;
+                width: parent.stacked ? parent.width - 54px : parent.width * 0.48 - 14px;
+                text: parent.label;
+                color: !parent.enabled ? root.muted : parent.active || parent.highlighted ? root.accent : root.title;
+                font-size: parent.stacked ? 14px : 15px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                x: parent.stacked ? 14px : parent.width * 0.48;
+                y: parent.stacked ? parent.height * 0.52 : 0px;
+                height: parent.height - self.y;
+                width: parent.width - self.x - 40px;
+                text: parent.description;
+                color: root.muted;
+                font-size: parent.stacked ? 12px : 13px;
+                vertical-alignment: center;
+                horizontal-alignment: parent.stacked ? left : right;
+                overflow: elide;
+            }
+            if entry.available : Image {
+                width: 19px;
+                height: 19px;
+                x: parent.width - 30px;
+                y: (parent.height - self.height) / 2;
+                source: parent.active ? @image-url("icons/expanded.svg") : @image-url("icons/open-page.svg");
+                colorize: entry.group || parent.highlighted ? root.accent : root.muted;
+            }
+        }
+    }
+}

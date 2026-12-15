@@ -297,3 +297,21 @@ fn decky_system_only_accepts_known_actions_and_local_names() {
         Some(2)
     );
 }
+
+#[test]
+fn desktop_admin_protocol_is_a_standalone_read_only_probe() {
+    let bin = env!("CARGO_BIN_EXE_steamos-toolbox-admin");
+    let probe = Command::new(bin)
+        .arg("--desktop-admin-protocol")
+        .output()
+        .unwrap();
+    assert!(probe.status.success() && probe.stderr.is_empty());
+    assert_eq!(probe.stdout, b"steamos-toolbox-desktop-admin/1\n");
+    for extra in ["--version", "hosts", "--help"] {
+        let invalid = Command::new(bin)
+            .args(["--desktop-admin-protocol", extra])
+            .output()
+            .unwrap();
+        assert!(!invalid.status.success() && invalid.stdout.is_empty());
+    }
+}

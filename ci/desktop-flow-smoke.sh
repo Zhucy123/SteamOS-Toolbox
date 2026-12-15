@@ -77,8 +77,9 @@ if [[ ${2:-} == --latency ]]; then
     python3 "$(dirname "$0")/desktop-latency.py" "$id" "$work/display"
     exit
 fi
-# Software center: preview, cancel, install, update, remove.
-click 84 160
+# Use the Home shortcut to keep the multi-tab software view for this flow.
+# Category-to-form navigation is covered separately by the directory tests.
+click 285 445
 wait_for grep -q -- '--system list' "$HOME/log"
 sleep .5
 click 1028 201
@@ -158,7 +159,9 @@ mkdir -p "$lib/shadercache/14"
 echo '"AppState" { "appid" "14" "name" "A Different Game" }' >"$lib/appmanifest_14.acf"
 echo x >"$lib/shadercache/14/cache"
 echo sample >"$lib/shadercache/23/cache"
-click 90 222
+click 84 108 # Home
+sleep .4
+click 510 445 # Backup game data
 sleep 1
 click 1000 138
 sleep .8
@@ -169,13 +172,19 @@ click 347 506
 wait_for test -f "$lib/.steamos-toolbox-shader-backups/23/cache"
 grep -Fxq x "$lib/shadercache/14/cache"
 sleep .7
-# Open the successful backup from Tasks. Navigation must not replay the move.
+# Search Tasks across UI languages and open the successful backup.
+# Following a history link must not replay the move or change the journal.
+wait_for grep -q '"op":"shader-backup"' "$history_file"
+cp -- "$history_file" "$work/before-navigation.json"
 click 80 460
 sleep 1
-click 721 92
+click 260 96
+xdotool type --delay 60 shader
+click 825 96
 sleep .5
-click 981 177
+click 981 183
 sleep 1
+cmp -- "$history_file" "$work/before-navigation.json"
 test ! -e "$lib/shadercache/23/cache"
 click 236 91
 xdotool type --delay 60 example
@@ -200,7 +209,9 @@ mkdir -p "$tool"
 echo sample >"$tool/proton"
 echo mock >"$tool/compatibilitytool.vdf"
 sleep .7
-click 83 282
+click 84 108 # Home
+sleep .4
+click 740 445 # Install Proton
 sleep 1
 click 823 91
 sleep .5

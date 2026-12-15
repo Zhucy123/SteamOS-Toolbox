@@ -7,6 +7,8 @@ use crate::{
 };
 use std::sync::atomic::AtomicBool;
 
+mod decky_data;
+
 #[derive(Debug, Clone)]
 pub enum Action {
     Flathub(Scope),
@@ -26,6 +28,7 @@ pub enum Action {
     ProtonRemove(proton::SteamTarget, String),
     ProtonExternal(proton::SteamTarget, proton::ExternalRequest),
     SteamCache(maintenance::Request),
+    ClientRecovery(crate::client_recovery::Request),
     Gaming(gaming::Request),
     VendorGuide(vendor_guides::Guide),
     ZramDraft(zram::Profile),
@@ -37,6 +40,7 @@ pub enum Action {
     RemoteDesktop(remote_desktop::Request),
     LegacyAnyDesk(legacy_anydesk::Request),
     AskLinkStage(Option<std::path::PathBuf>),
+    AskLinkSetup(Option<std::path::PathBuf>),
     AskLink(asklink::Request),
     Watt(watt::Request, Option<std::path::PathBuf>),
     NtfsDraft(ntfs::Selection),
@@ -48,12 +52,21 @@ pub enum Action {
     Clover(clover::Request),
     Decky(decky::Request),
     DeckyStore(decky_store::Request),
+    DeckyData(decky_data::Request),
     DeckyService(decky_service::Operation),
     LegacyDeckyUser(crate::decky_retirement::user::Change),
     Launcher(launchers::Request),
 }
 
 impl Action {
+    /// The CLI keeps its dedicated --decky-state-* grammar and no new --action aliases.
+    pub fn parse_desktop(op: &str, scope: Scope, target: &str) -> Result<Self, &'static str> {
+        if op.starts_with("decky-state-") {
+            return decky_data::Request::parse(op, scope, target).map(Self::DeckyData);
+        }
+        Self::parse(op, scope, target)
+    }
+
     pub fn parse(op: &str, scope: Scope, target: &str) -> Result<Self, &'static str> {
         let target = target.trim();
         let (proton_op, steam_target) = if let Some(raw) = op.strip_suffix("-flatpak") {
@@ -161,7 +174,8 @@ impl Action {
                 device_tools::Calibration::parse(op).map(Self::Calibration)
             }
             "asklink-verify" | "asklink-park" | "asklink-restore" | "asklink-install"
-            | "asklink-launch" | "asklink-remove" | "asklink-purge" => {
+            | "asklink-launch" | "asklink-remove" | "asklink-purge" | "asklink-uninstall"
+            | "asklink-reinstall" => {
                 if !matches!(scope, Scope::User) || !target.is_empty() {
                     return Err("AskLink stage management is user-only and accepts no target.");
                 }
@@ -169,23 +183,29 @@ impl Action {
                     "asklink-verify" => asklink::Request::Verify,
                     "asklink-park" => asklink::Request::Park,
                     "asklink-install" => asklink::Request::Install,
+                    "asklink-uninstall" => asklink::Request::Uninstall,
+                    "asklink-reinstall" => asklink::Request::Reinstall,
                     "asklink-launch" => asklink::Request::Launch,
                     "asklink-remove" => asklink::Request::Remove,
                     "asklink-purge" => asklink::Request::Purge,
                     _ => asklink::Request::Restore,
                 }))
             }
-            "asklink-stage" if matches!(scope, Scope::User) => {
+            "asklink-stage" | "asklink-setup" if matches!(scope, Scope::User) => {
                 let path = std::path::Path::new(target);
-                if target.is_empty() {
-                    Ok(Self::AskLinkStage(None))
-                } else if path.is_absolute() {
-                    Ok(Self::AskLinkStage(Some(path.into())))
-                } else {
-                    Err("Use an absolute path to the pinned AskLink package.")
+                if !target.is_empty()
+                    && (!path.is_absolute() || target.chars().any(char::is_control))
+                {
+                    return Err("Use an absolute path to the pinned AskLink package.");
                 }
+                let local = (!target.is_empty()).then(|| path.to_owned());
+                Ok(if op == "asklink-stage" {
+                    Self::AskLinkStage(local)
+                } else {
+                    Self::AskLinkSetup(local)
+                })
             }
-            "asklink-stage" => Err("AskLink staging only supports the current user."),
+            "asklink-stage" | "asklink-setup" => Err("AskLink only supports the current user."),
             "anydesk-legacy-park" | "anydesk-legacy-restore" => {
                 if !matches!(scope, Scope::User) || !target.is_empty() {
                     return Err(
@@ -205,7 +225,12 @@ impl Action {
                 }
                 remote_desktop::Request::parse(op).map(Self::RemoteDesktop)
             }
-            "watt-install" | "watt-launch" | "watt-remove" | "watt-restore"
+            "watt-install"
+            | "watt-launch"
+            | "watt-remove"
+            | "watt-restore"
+            | "watt-desktop-shortcut"
+            | "watt-desktop-remove"
                 if matches!(scope, Scope::User) =>
             {
                 let request = watt::Request::parse(op)?;
@@ -221,7 +246,12 @@ impl Action {
                     Err("Only Watt install accepts an optional absolute path to the official .tgz.")
                 }
             }
-            "watt-install" | "watt-launch" | "watt-remove" | "watt-restore" => {
+            "watt-install"
+            | "watt-launch"
+            | "watt-remove"
+            | "watt-restore"
+            | "watt-desktop-shortcut"
+            | "watt-desktop-remove" => {
                 Err("Watt Toolkit is managed only for the current desktop user.")
             }
             "lsfg-native-install" | "lsfg-native-remove" | "lsfg-native-restore"
@@ -430,6 +460,16 @@ impl Action {
                 }
                 launchers::Request::parse(action).map(Self::Launcher)
             }
+            action
+                if action.starts_with("steam-cache-")
+                    || action.starts_with("steam-config-")
+                    || action.starts_with("gamescope-") =>
+            {
+                if !matches!(scope, Scope::User) || !target.is_empty() {
+                    return Err("Client recovery uses fixed locations for the current user only.");
+                }
+                crate::client_recovery::Request::parse(action).map(Self::ClientRecovery)
+            }
             "shader-backup" | "shader-restore" | "shader-purge" | "compat-backup"
             | "compat-restore" | "compat-purge" => {
                 if !matches!(scope, Scope::User) {
@@ -477,6 +517,8 @@ impl Action {
                 | Self::ProtonInstall(_, _)
                 | Self::ProtonXzInstall(_, _, _)
                 | Self::ProtonOffline(_, _)
+                | Self::AskLinkSetup(_)
+                | Self::AskLinkStage(_)
                 | Self::NativeLsfg(lsfg_native::Request::Stage)
                 | Self::Watt(watt::Request::Install, _)
                 | Self::DeckyStore(_)
@@ -549,12 +591,13 @@ impl Action {
             ),
             (Self::Clover(request), _) => request.describe(en),
             (Self::Decky(request), _) => request.describe(en),
+            (Self::DeckyData(request), _) => request.describe(en),
             (Self::DeckyService(op), _) => op.describe(en),
             (Self::LegacyDeckyUser(op),_)=>op.describe(en).into(),
             (Self::Launcher(op), _) => op.describe(en),
             (Self::DeckyStore(request), _) => request.describe(en),
             (Self::Recovery(op),_)=>op.describe(en),
-            (Self::NtfsImage(op), _) => op.describe(en).into(),
+            (Self::NtfsImage(op), _) => op.describe(en),
             (Self::NtfsPersistent(op), _) => op.describe(en),
             (Self::NtfsSession(op), _) => op.describe(en),
             (Self::NtfsDraft(selection), true) => format!(
@@ -585,6 +628,7 @@ impl Action {
             (Self::RemoteDesktop(op), _) => op.describe(en),
             (Self::LegacyAnyDesk(op), _) => op.describe(en).into(),
             (Self::AskLink(op), _) => op.plan(en).into(),
+            (Self::AskLinkSetup(path), _) => asklink::setup_plan(path.as_deref(), en),
             (Self::AskLinkStage(None), _) => asklink::plan(en).into(),
             (Self::AskLinkStage(Some(path)), _) if en => format!("Verify the pinned local AskLink package {} and stage to a new private user directory, without downloading or running it.", path.display()),
             (Self::AskLinkStage(Some(path)), _) => format!("核对固定版本的本地 AskLink 包 {}，只暂存到当前用户新的私有目录，不下载或启动。", path.display()),
@@ -611,6 +655,7 @@ impl Action {
                 }
             }
             (Self::SteamCache(request), _) => request.describe(en),
+            (Self::ClientRecovery(request), _) => request.describe(en),
             (Self::Flathub(_), true) => "Add the official Flathub remote if missing.".to_owned(),
             (Self::Flathub(_), false) => "仅在缺失时添加官方 Flathub 软件源。".to_owned(),
             (Self::OnlineInstall(_, id), true) => format!(
@@ -660,14 +705,16 @@ impl Action {
             (Self::Update(_), false) => "更新此范围内所有 Flatpak 应用及运行库。".to_owned(),
             (Self::ProtonExternal(target, request), _) => request.describe(*target, en),
             (Self::ProtonOffline(target, request), true) => format!(
-                "Install {} into {} from a local archive matching the pinned publisher SHA-256. No network access and no overwrite.",
+                "Install {} into {}. Quit Steam first. After confirmation, verify the archive size and pinned publisher SHA-256. No network access and no overwrite. Restart Steam after installation.\n\nLocal archive\n{}",
                 request.tag(),
-                target.label(en)
+                target.label(en),
+                request.source_path().display()
             ),
             (Self::ProtonOffline(target, request), false) => format!(
-                "核对固定的发行包 SHA-256 后，将 {} 从本地安装到 {}；不联网、不覆盖。",
+                "将 {} 从本地安装到 {}。请先退出 Steam。确认后核对文件大小和固定的发行包 SHA-256，不联网、不覆盖。完成后重启 Steam。\n\n本地安装包\n{}",
                 request.tag(),
-                target.label(en)
+                target.label(en),
+                request.source_path().display()
             ),
             (Self::ProtonXzInstall(target, family, tag), true) => format!(
                 "Verify the publisher's stable x86_64 {} ({tag}) SHA-256 and install only for {}. Never touch the other Steam directory. Restart the selected Steam client.",
@@ -785,6 +832,12 @@ impl Action {
                     .map(|p| Some(p.display().to_string()))
                     .map_err(|e| e.to_string());
             }
+            Self::DeckyData(request) => {
+                return request
+                    .execute()
+                    .map(|p| Some(p.display().to_string()))
+                    .map_err(|e| e.to_string());
+            }
             Self::Decky(request) => {
                 return request
                     .execute()
@@ -825,8 +878,13 @@ impl Action {
             Self::Calibration(op) => return op.launch().map(Some).map_err(|e| e.to_string()),
             Self::RemoteDesktop(op) => return op.execute(cancel).map(Some),
             Self::AskLink(op) => return op.execute().map(Some).map_err(|e| e.to_string()),
+            Self::AskLinkSetup(path) => {
+                return asklink::setup(path.as_deref(), cancel)
+                    .map(Some)
+                    .map_err(|e| e.to_string());
+            }
             Self::AskLinkStage(path) => {
-                return asklink::stage(path.as_deref())
+                return asklink::stage_cancellable(path.as_deref(), cancel)
                     .map(Some)
                     .map_err(|e| e.to_string());
             }
@@ -847,6 +905,9 @@ impl Action {
                 return zram::export(*profile)
                     .map(|p| Some(p.display().to_string()))
                     .map_err(|e| e.to_string());
+            }
+            Self::ClientRecovery(request) => {
+                return request.execute().map(Some).map_err(|e| e.to_string());
             }
             Self::SteamCache(request) => {
                 return request
@@ -924,6 +985,11 @@ mod architecture_tests {
             ("anydesk-remove", "", false),
             ("krdc-update", "", false),
             ("asklink-install", "", false),
+            ("asklink-setup", "", false),
+            ("asklink-uninstall", "", false),
+            ("asklink-reinstall", "", false),
+            ("watt-desktop-shortcut", "", false),
+            ("watt-desktop-remove", "", false),
             ("asklink-launch", "", false),
             ("asklink-remove", "", false),
             ("asklink-purge", "", false),

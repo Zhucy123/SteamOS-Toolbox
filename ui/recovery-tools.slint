@@ -1,0 +1,49 @@
+import { Button, ComboBox } from "std-widgets.slint";
+
+export component RecoveryTools inherits VerticalLayout {
+    in property <bool> english;
+    in property <bool> enabled;
+    in property <color> muted;
+    callback preview(string);
+    in property <int> initial-selection;
+    private property <int> selection: root.initial-selection;
+    private property <string> group: root.selection == 2 ? "gamescope"
+        : root.selection == 1 || root.selection == 4 ? "steam-config" : "steam-cache";
+    private property <string> suffix: root.selection >= 3 ? "-flatpak" : "";
+
+    spacing: 6px;
+    Text {
+        color: root.muted;
+        wrap: word-wrap;
+        text: root.english
+            ? "Recovery · Quit Steam, games and Gamescope first. Only the selected items will move."
+            : "恢复工具 · 请先退出 Steam、游戏和 Gamescope。只移动所选内容。";
+    }
+    if root.english : ComboBox {
+        horizontal-stretch: 1;
+        enabled: root.enabled;
+        current-index <=> root.selection;
+        model: ["Native Steam · Web cache", "Native Steam · Client settings", "Gamescope · Session & settings",
+                "Flatpak Steam · Web cache", "Flatpak Steam · Client settings"];
+    }
+    if !root.english : ComboBox {
+        horizontal-stretch: 1;
+        enabled: root.enabled;
+        current-index <=> root.selection;
+        model: ["原生 Steam · 网页缓存", "原生 Steam · 客户端设置", "Gamescope · 会话与设置",
+                "Flatpak Steam · 网页缓存", "Flatpak Steam · 客户端设置"];
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Button {
+            text: root.english ? "Back up & reset…" : "备份并重置…";
+            enabled: root.enabled && root.selection >= 0 && root.selection < 5;
+            clicked => { root.preview(root.group + "-reset" + root.suffix); }
+        }
+        Button {
+            text: root.english ? "Restore backup…" : "恢复备份…";
+            enabled: root.enabled && root.selection >= 0 && root.selection < 5;
+            clicked => { root.preview(root.group + "-restore" + root.suffix); }
+        }
+    }
+}

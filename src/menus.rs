@@ -2,7 +2,10 @@
 use super::{CommandChoice, Toolbox};
 use slint::{Model, ModelRc, VecModel};
 
+mod directory;
 mod proton;
+mod storage;
+pub(super) use storage::{is_live as is_clover_write, storage_allowed};
 
 type Entry = (&'static str, &'static str, &'static str, &'static str);
 
@@ -23,6 +26,7 @@ fn choices(entries: &[Entry]) -> ModelRc<CommandChoice> {
 pub(super) fn create() -> Result<Toolbox, slint::PlatformError> {
     let app = Toolbox::new()?;
     super::desktop::bind(&app);
+    directory::bind(&app);
     proton::bind(&app);
     app.on_catalog_count(|ids| ids.split(',').filter(|s| !s.trim().is_empty()).count() as i32);
     app.on_catalog_contains(|selection, id| selection.split(',').any(|s| s.trim() == id.as_str()));
@@ -55,8 +59,7 @@ pub(super) fn create() -> Result<Toolbox, slint::PlatformError> {
     app.set_plugins_choices(choices(PLUGINS));
     app.set_ntfs_choices(choices(NTFS));
     app.set_repair_choices(choices(NTFS_REPAIR));
-    app.set_esp_choices(choices(ESP));
-    app.set_vendor_choices(choices(VENDOR));
+    storage::bind(&app);
     Ok(app)
 }
 
@@ -119,6 +122,18 @@ const WATT: &[Entry] = &[
         "",
         "恢复 Watt Toolkit",
         "Restore Watt Toolkit",
+    ),
+    (
+        "watt-desktop-shortcut",
+        "",
+        "创建 Watt Toolkit 桌面快捷方式",
+        "Create Watt Toolkit desktop shortcut",
+    ),
+    (
+        "watt-desktop-remove",
+        "",
+        "移除 Watt Toolkit 桌面快捷方式",
+        "Remove Watt Toolkit desktop shortcut",
     ),
 ];
 
@@ -252,6 +267,24 @@ const REMOTE: &[Entry] = &[
         "",
         "永久删除 AskLink 程序文件",
         "Delete AskLink files permanently",
+    ),
+    (
+        "asklink-setup",
+        "",
+        "下载并安装 AskLink",
+        "Download and install AskLink",
+    ),
+    (
+        "asklink-uninstall",
+        "",
+        "卸载 AskLink（可恢复）",
+        "Uninstall AskLink (reversible)",
+    ),
+    (
+        "asklink-reinstall",
+        "",
+        "离线恢复安装 AskLink",
+        "Reinstall AskLink offline",
     ),
 ];
 
@@ -436,91 +469,65 @@ const NTFS_REPAIR: &[Entry] = &[
         "备份引导扇区",
         "Back up boot sectors",
     ),
+    (
+        "ntfs-image-boot-rehearse",
+        "",
+        "镜像副本：恢复主引导标记",
+        "Image copy: primary boot trailer",
+    ),
+    (
+        "ntfs-image-backup-boot-rehearse",
+        "",
+        "镜像副本：恢复备份引导标记",
+        "Image copy: backup boot trailer",
+    ),
+    (
+        "ntfs-image-zeroed-primary-rehearse",
+        "",
+        "镜像副本：重建全零主引导扇区",
+        "Image copy: rebuild zeroed primary",
+    ),
+    (
+        "ntfs-image-zeroed-backup-rehearse",
+        "",
+        "镜像副本：重建全零备份引导扇区",
+        "Image copy: rebuild zeroed backup",
+    ),
 ];
 
 pub(super) fn is_ntfs_repair(op: &str) -> bool {
     NTFS_REPAIR.iter().any(|entry| entry.0 == op)
 }
 
-const ESP: &[Entry] = &[
-    ("clover-backup", "", "备份 Clover", "Back up Clover"),
-    (
-        "clover-rehearse",
-        "",
-        "演练恢复 Clover",
-        "Rehearse Clover restore",
-    ),
-    ("clover-esp-backup", "", "完整 EFI 备份", "Whole EFI backup"),
-    ("clover-esp-rehearse", "", "文件恢复演练", "Rehearse files"),
-    (
-        "clover-esp-verify",
-        "",
-        "校验 EFI 文件",
-        "Verify mounted EFI",
-    ),
-    (
-        "clover-release-stage",
-        "",
-        "保存 Clover 引导文件",
-        "Stage official Clover ZIP",
-    ),
-    (
-        "clover-release-verify",
-        "",
-        "校验 Clover 文件",
-        "Verify staged Clover",
-    ),
-    (
-        "clover-release-rehearse",
-        "",
-        "生成 Clover 演练文件",
-        "Prepare isolated Clover VM",
-    ),
-    (
-        "clover-upstream-candidate",
-        "",
-        "准备官方整套文件",
-        "Prepare full official tree",
-    ),
-    (
-        "clover-upstream-migrate",
-        "",
-        "迁移菜单偏好",
-        "Carry over menu settings",
-    ),
-    (
-        "clover-upstream-migrate-display",
-        "",
-        "迁移菜单和分辨率",
-        "Menu and resolution",
-    ),
-];
-
-const VENDOR: &[Entry] = &[
-    (
-        "clover-vendor-install-new",
-        "",
-        "首次整套安装",
-        "First full install",
-    ),
-    (
-        "clover-vendor-install-park",
-        "",
-        "撤回首次安装",
-        "Park initial install",
-    ),
-];
-
 pub(super) fn title(op: &str, english: bool) -> String {
+    if crate::admin_desktop::Operation::is_admin(op) {
+        return crate::admin_desktop::Operation::title(op, english).into();
+    }
+    if let Ok(request) = steamdeck_toolbox::launchers::Request::parse(op) {
+        return launcher_title(request, english);
+    }
     let pair = match op.strip_suffix("-flatpak").unwrap_or(op) {
         "install" => ("安装应用", "Install apps"),
         "flathub-mirror" => ("更换 Flathub 镜像", "Change Flathub mirror"),
+        "toolbox-register-icons" => ("添加窗口图标", "Register window icons"),
+        "toolbox-import-preferences" => ("导入旧版语言和主题", "Import language and theme"),
+        "toolbox-legacy-park" => ("移出旧版快捷方式", "Park legacy shortcut"),
+        "toolbox-legacy-restore" => ("恢复旧版快捷方式", "Restore legacy shortcut"),
+        "clover-settings-shortcut" => ("创建 Clover 快捷方式", "Create Clover shortcut"),
+        "game-steam-install" => ("Steam 安装入口", "Steam install prompt"),
+        "game-steam-launch" => ("Steam 启动入口", "Steam launch request"),
         "toolbox-desktop-shortcut" => ("创建工具箱快捷方式", "Create Toolbox shortcut"),
         "decky-store-install" => ("安装 Decky 插件", "Install Decky plugin"),
         "decky-store-update" => ("更新 Decky 插件", "Update Decky plugin"),
         "game-install" => ("安装游戏客户端", "Install game client"),
         "game-launch" => ("启动游戏客户端", "Open game client"),
         "game-guide" => ("打开游戏指南", "Open game guide"),
+        "steam-cache-reset" => ("重置 Steam 网页缓存", "Reset Steam web cache"),
+        "steam-cache-restore" => ("恢复 Steam 网页缓存", "Restore Steam web cache"),
+        "steam-config-reset" => ("重置 Steam 客户端设置", "Reset Steam settings"),
+        "steam-config-restore" => ("恢复 Steam 客户端设置", "Restore Steam settings"),
+        "gamescope-reset" => ("重置 Gamescope 设置", "Reset Gamescope state"),
+        "gamescope-restore" => ("恢复 Gamescope 设置", "Restore Gamescope state"),
         "deck-calibrate-sticks" => ("校准摇杆", "Calibrate thumbsticks"),
         "deck-calibrate-triggers" => ("校准扳机", "Calibrate triggers"),
         "hosts-steam-draft" => ("导出 Hosts 草稿", "Export Hosts draft"),
@@ -537,6 +544,11 @@ pub(super) fn title(op: &str, english: bool) -> String {
         "zram-export" => ("导出 ZRAM 草稿", "Export ZRAM draft"),
         "clover-backup" => ("备份 Clover", "Back up Clover"),
         "clover-settings-draft" => ("生成 Clover 草稿", "Create Clover draft"),
+        "decky-state-backup" => ("备份 Decky 数据", "Back up Decky data"),
+        "decky-state-rehearse" => ("演练 Decky 数据恢复", "Rehearse Decky data restore"),
+        "decky-state-restore" => ("恢复 Decky 数据", "Restore Decky data"),
+        "decky-state-park" => ("移出已恢复的 Decky 数据", "Park restored Decky data"),
+        "decky-state-reapply" => ("放回 Decky 数据", "Reapply Decky data"),
         "vendor-guide" => ("打开厂商指南", "Open publisher guide"),
         "online-install" => ("在线安装应用", "Install online app"),
         "flatpak-launch" => ("启动应用", "Launch app"),
@@ -555,13 +567,12 @@ pub(super) fn title(op: &str, english: bool) -> String {
             PLUGINS,
             NTFS,
             NTFS_REPAIR,
-            ESP,
-            VENDOR,
         ]
         .into_iter()
         .flatten()
         .find(|entry| entry.0 == op)
         .map(|e| (e.2, e.3))
+        .or_else(|| storage::title(op))
         .unwrap_or((op, op)),
     };
     let text = if english { pair.1 } else { pair.0 };
@@ -570,4 +581,20 @@ pub(super) fn title(op: &str, english: bool) -> String {
     } else {
         text.to_owned()
     }
+}
+
+fn launcher_title(request: steamdeck_toolbox::launchers::Request, english: bool) -> String {
+    use steamdeck_toolbox::launchers::Operation;
+    let (zh, en) = match request.op {
+        Operation::Export => ("仅导出安装包", "Export installer only"),
+        Operation::Install => ("安装启动器", "Install launcher"),
+        Operation::Launch => ("打开启动器", "Open launcher"),
+        Operation::Remove => ("移出前缀", "Park prefix"),
+        Operation::Restore => ("恢复前缀", "Restore prefix"),
+    };
+    format!(
+        "{} · {}",
+        request.vendor.name(),
+        if english { en } else { zh }
+    )
 }

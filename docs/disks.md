@@ -1,6 +1,6 @@
 # 互通盘与磁盘写入错误
 
-在 x86_64 桌面版打开「高级工具」。无需检测到 Windows 引导，就能看到「修复互通盘」与「修复磁盘写入错误」。建议先核对卷标、设备名、挂载模式和可用空间。写入错误也可能来自目录权限或空间不足。
+在 x86_64 桌面版打开「系统优化 → 修复磁盘写入错误」或「系统优化 → 引导与双系统 → 修复互通盘」。能看到入口不等于已经识别到可处理的分区。建议先核对卷标、设备名、挂载模式和可用空间。写入错误也可能来自目录权限或空间不足。
 
 ## 互通盘的只读挂载与登记
 
@@ -8,7 +8,7 @@ NTFS 会话挂载用系统 UDisks2 与桌面授权，不需要 sudo。工具箱�
 
 ## 检查 NTFS 卷状态
 
-在“高级工具”的“修复磁盘写入错误”中选择“检查 NTFS 脏标志”，或用 `steamos-toolbox --action ntfs-flags <16位UUID> --apply` 检查选定的未挂载分区。系统可能要求授权；工具只获取只读盘描述符，核对卷序号、分区末尾的备用引导扇区和两份卷记录后报告脏标志，不挂载、不修复、不写入分区，也不需要额外安装 ntfs-3g。当前只验证 512 字节逻辑扇区的 NTFS 3.1；遇到分区边界不匹配、备用引导扇区损坏或主/备信息不一致时，不给出判断。脏标志未设置并不代表 Windows 未休眠或可安全写入。若报告不一致或脏标志，先备份可读数据，再回到 Windows 确认正确卷后按 [Microsoft 的 CHKDSK 说明](https://learn.microsoft.com/windows-server/administration/windows-commands/chkdsk) 检查；本工具不执行或模拟 Windows 修复。
+在「系统优化 → 修复磁盘写入错误」中选择“检查 NTFS 脏标志”，或用 `steamos-toolbox --action ntfs-flags <16位UUID> --apply` 检查选定的未挂载分区。系统可能要求授权；工具只获取只读盘描述符，核对卷序号、分区末尾的备用引导扇区和两份卷记录后报告脏标志，不挂载、不修复、不写入分区，也不需要额外安装 ntfs-3g。当前只验证 512 字节逻辑扇区的 NTFS 3.1；遇到分区边界不匹配、备用引导扇区损坏或主/备信息不一致时，不给出判断。脏标志未设置并不代表 Windows 未休眠或可安全写入。若报告不一致或脏标志，先备份可读数据，再回到 Windows 确认正确卷后按 [Microsoft 的 CHKDSK 说明](https://learn.microsoft.com/windows-server/administration/windows-commands/chkdsk) 检查；本工具不执行或模拟 Windows 修复。
 
 在工具箱本次会话已为该 UUID 临时只读挂载后，可选择“检查休眠标记”，或运行 `steamos-toolbox --action ntfs-hibernation <16位UUID>` 查看预览，再加 `--apply` 执行只读检查。它只读取同一已验证挂载根下 `hiberfil.sys` 的前四个字节，报告已识别的 `hibr` / `HIBR`。没有标记或未识别不等于可写；不检查或清除其他休眠数据、不修复，仍应先在 Windows 正常完全关机。
 
@@ -17,6 +17,8 @@ NTFS 会话挂载用系统 UDisks2 与桌面授权，不需要 sudo。工具箱�
 **Windows 数据盘**。用 `--action ntfs-windows-recovery 'GPT-PARTUUID|NTFS-UUID'` 预览，确认导出时加 `--apply`。核对输出的 SHA-256 后在 Windows 审阅 `Check-DataVolume.ps1`。先恢复休眠的 Windows，备份数据，再用 Windows 管理员 PowerShell 运行。无参数时只核对唯一 GPT 数据分区和 NTFS 序列号。可单独用 `-Scan` 扫描。仅在关闭占用程序、确认可离线后才考虑 `-Repair`，还需输入完整序列号并确认 [Repair-Volume](https://learn.microsoft.com/en-us/powershell/module/storage/repair-volume?view=windowsserver2025-ps)。修复会使卷离线并写盘，无法由工具箱撤销。完成后完整关闭 Windows。SteamOS 不运行脚本、不写入目标分区、不删除休眠文件。
 
 ## NTFS 镜像引导扇区演练
+
+图形界面在「系统优化 → 修复磁盘写入错误」下提供四个「镜像副本」操作，分别对应主扇区或备份扇区的标记被清零、整个扇区被清零。此时不选择设备，而是输入原分区的 16 位 NTFS UUID 与用户拥有的普通 `.img` 分区镜像绝对路径（不超过 2 GiB）。按「修复副本…」核对并确认后，结果目录中会生成新的 `image-copy.img` 和带源、目标 SHA-512 的记录。源文件和实际磁盘保持不变。此流程不验证休眠，不解锁 Windows 卷，不能直接修复在线磁盘或游戏库写入故障。
 
 如果有已知非休眠、可丢弃的 NTFS 分区镜像，可以预览 `./steamos-toolbox --action ntfs-image-boot-rehearse 'NTFS-UUID|/绝对路径/image.img'`。必须提供该分区的真实十六进制 UUID。确认后加 `--apply`，仅当 512 字节主扇区的结尾恰好清零、其他字节与完整备份扇区一致且两份卷标志均为零时，才在私有目录生成只修改这两个字节的新镜像和 SHA-512 记录。仅支持不超过 2 GiB 的分区普通文件，不接受整盘或块设备，不会改源文件或挂载。工具不会确认 Windows 是否休眠、不能修复文件或替代 chkdsk，也不能用来判断是否能安全写入磁盘。镜像含有分区内的数据，不要分享。
 

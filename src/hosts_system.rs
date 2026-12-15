@@ -54,6 +54,38 @@ impl Operation {
     }
 }
 
+/// Non-privileged review. Never follows links or opens the private receipt.
+/// Equality also covers edits that would leave the alias count unchanged.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Review {
+    pub aliases: usize,
+    pub has_transaction: bool,
+    digest: [u8; 32],
+}
+
+pub fn review() -> io::Result<Review> {
+    review_at(Path::new("/etc"), 0)
+}
+
+fn review_at(etc: &Path, uid: u32) -> io::Result<Review> {
+    let parent = dir(etc, uid, false)?;
+    let (before, _, live_mount) = read(&etc.join("hosts"), uid, false)?;
+    if live_mount != mount_id(&parent)? {
+        return Err(unexpected());
+    }
+    let has_transaction = match fs::symlink_metadata(etc.join(STATE)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Ok(m) if m.is_dir() && m.uid() == uid && m.mode() & 0o7777 == 0o700 => true,
+        Ok(_) => return Err(unexpected()),
+        Err(e) => return Err(e),
+    };
+    Ok(Review {
+        aliases: hosts::checked_cleanup(&before)?.1,
+        has_transaction,
+        digest: sha(&before),
+    })
+}
+
 fn unexpected() -> io::Error {
     io::Error::other(
         "Unexpected hosts state, ownership, permissions or attributes. No external changes were adopted.",
@@ -315,6 +347,27 @@ mod tests {
         drop(first);
         let _next = DirectoryLock::acquire(&second).unwrap();
         drop(duplicate);
+    }
+
+    #[test]
+    fn review_is_read_only_and_detects_unrelated_edits_and_rollback_state() {
+        let d = tempfile::tempdir().unwrap();
+        let uid = unsafe { libc::geteuid() };
+        let file = d.path().join("hosts");
+        fs::write(&file, FIXTURE).unwrap();
+        let before = review_at(d.path(), uid).unwrap();
+        assert_eq!(before.aliases, 2);
+        assert!(!before.has_transaction);
+        assert!(!d.path().join(STATE).exists());
+        assert_eq!(fs::read(&file).unwrap(), FIXTURE);
+        fs::write(&file, [FIXTURE, b"# a new comment"].concat()).unwrap();
+        assert!(review_at(d.path(), uid).unwrap() != before);
+        assert!(run(d.path(), uid, Operation::Clean).unwrap());
+        let clean = review_at(d.path(), uid).unwrap();
+        assert_eq!(clean.aliases, 0);
+        assert!(clean.has_transaction);
+        assert!(run(d.path(), uid, Operation::Rollback).unwrap());
+        assert_eq!(review_at(d.path(), uid).unwrap().aliases, 2);
     }
 
     #[test]

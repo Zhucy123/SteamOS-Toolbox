@@ -14,11 +14,16 @@ Steam 缓存操作只在已识别、当前用户拥有的游戏库内执行，�
 
 如果 SteamOS 设备无法联网，在另一台设备从发行页获取支持的 x86-64 包：[GE-Proton 11-17](https://github.com/GloriousEggroll/proton-ge-custom/releases/tag/GE-Proton11-17)、[CachyOS Proton SLR 11.0](https://github.com/CachyOS/proton-cachyos/releases/tag/cachyos-11.0-20261015-slr) 或 [DW Proton 11.0-18](https://github.com/dawn-winery/dwproton-mirror/releases/tag/dwproton-11.0-18)。工具箱只接受这三份稳定包与发行记录完全一致的大小和 SHA-256，不接受自行提供的哈希、`latest` 或其他版本。
 
-把包复制到设备后，预览 `./steamos-toolbox --action proton-offline 'GE-Proton11-17|/绝对路径/GE-Proton11-17-x86_64.tar.gz'`。若使用 Flatpak Steam，改为 `proton-offline-flatpak`。确认后加 `--apply`。没有联网请求，不执行包内程序，不覆盖已有版本。退出 Steam 后再安装，并预留原压缩包大小及解压空间；完成后重启所选 Steam 客户端。
+把包复制到设备后，先退出 Steam，并预留原压缩包大小及解压空间。可用以下任一方式预览：
+
+- 桌面：进入「Proton → 安装版本」，选择 Steam 客户端和兼容层，点「本地安装包」。核对支持的文件名，输入安装包的绝对路径。若按原文件名放在 `~/Downloads`，可点同名按钮填入路径。点「核对安装方案」，检查客户端、版本和路径。
+- 命令行：运行 `./steamos-toolbox --action proton-offline 'GE-Proton11-17|/绝对路径/GE-Proton11-17-x86_64.tar.gz'`。若使用 Flatpak Steam，改为 `proton-offline-flatpak`。确认后加 `--apply`。
+
+预览不读取安装包。确认执行后才核对大小和 SHA-256，不联网、不执行包内程序、不覆盖已有版本。完成后重启所选 Steam 客户端。
 
 ## Windows 游戏启动器
 
-没有系统 Wine 时，在「游戏平台 → 官方启动器」选中厂商，再选「只下载 EXE（Bottles）」。确认后工具箱只保存厂商安装器与 SHA-256，显示完整文件路径，不启动安装器。可从软件库按用户安装 [Bottles Flatpak](https://flathub.org/apps/com.usebottles.bottles)，为每个平台新建一个独立容器，在容器内用「运行可执行文件」选择下载的 EXE。在文件选择器中可粘贴完整路径；不需要给 Flatpak 授权整个主目录。Bottles 自行管理兼容运行时和前缀，工具箱不会查看、覆盖或卸载这些容器。本流程不代表所有启动器已通过兼容性验收。
+没有系统 Wine 时，在「软件安装 → 第三方游戏平台 → 安装第三方游戏平台」选中厂商，再选「只下载 EXE（Bottles）」。确认后工具箱只保存厂商安装器与 SHA-256，显示完整文件路径，不启动安装器。可从软件库按用户安装 [Bottles Flatpak](https://flathub.org/apps/com.usebottles.bottles)，为每个平台新建一个独立容器，在容器内用「运行可执行文件」选择下载的 EXE。在文件选择器中可粘贴完整路径；不需要给 Flatpak 授权整个主目录。Bottles 自行管理兼容运行时和前缀，工具箱不会查看、覆盖或卸载这些容器。本流程不代表所有启动器已通过兼容性验收。
 
 由工具箱直接安装和管理这三个 Windows 启动器时，需要可用的本机 Wine 与桌面会话，下载源分别来自 [Ubisoft](https://www.ubisoft.com/en-us/ubisoft-connect)、[Epic Games](https://store.epicgames.com/en-US/download) 和 [Battle.net](https://download.battle.net/en-us/desktop)。工具箱只接受已核对的 HTTPS 分发地址、重定向和 Windows EXE 格式，记录实际下载的 SHA-256，不当作厂商签名。独立前缀只隔离配置，不是进程沙盒。卸载会移出并保留整个前缀，已有备份时不会覆盖；恢复也不会覆盖活动前缀。它不会代为登录、安装游戏或导入旧版预制前缀。安装器在云端完成下载检查，未执行，Wine 兼容性需实机验收。
 
@@ -38,6 +43,8 @@ Decky 插件本地管理仅支持已有、当前用户可维护的标准安装�
 
 `./steamos-toolbox --inspect decky-services` 只读检查系统和当前用户的 `plugin_loader.service`，以及工具箱自己的用户服务。报告加载、运行、启用、服务定义所在层、覆盖与待重载状态；管理器不可访问时不会误报为未安装。服务名称或定义位置不能证明加载器来自官方。诊断不会启动、停止或迁移服务。
 
+在「插件相关 → Decky 插件商店 → Decky 管理」的「备份 Decky 数据」菜单选择操作，核对目标并确认后才会执行。备份结果中的 `decky-state-…` 是原始编号；本次运行中可以直接选用刚创建的备份。演练只创建独立私有副本，不能用演练目录名替代原始编号。恢复、移出和放回需要明确选择设置（`settings`）或运行数据（`data`），且须满足下文的服务与目录检查。
+
 升级或迁移前，可以先用 `--decky-state-backup --apply` 备份当前用户 `~/homebrew/settings` 与 `~/homebrew/data`，再用 `--decky-state-rehearse decky-state-ID --apply` 核验并复制到另一个私有目录。建议先退出 Decky，避免配置在复制时变化。工具箱不复制服务、插件目录和日志，不改现有数据、不改变权限、不接管 root 程序。若旧安装的目录归 root 所有或包含不安全条目，备份会停止；不要用 sudo 运行桌面程序。
 
 迁移旧版前，可运行 `./steamos-toolbox --inspect decky-retirement`，仅核对 [官方 CLI 安装器](https://github.com/SteamDeckHomebrew/decky-installer/blob/main/cli/install_release.sh) 生成的稳定版或预发行版系统服务。检测已加载单元、无覆盖配置、已生效的内容、启用状态和进程；只能确认已停止且已禁用的标准服务是否适合规划退役。它不停止、不禁用、不卸载，也不运行钩子；不确认加载器二进制是否可信。需要同时用 `--inspect decky-services` 检查用户服务。系统总线不可用、服务已定制或状态不全时，不能把结果当作可迁移。
@@ -50,7 +57,7 @@ Decky 插件本地管理仅支持已有、当前用户可维护的标准安装�
 
 **旧用户单元**　[旧工具箱的卸载逻辑](https://github.com/Zhucy123/steamdeck_toolbox/blob/2bc3e2d20f17ad4603fdf8f309124cd237a64639/steamdeck_gui.py) 也处理 `~/.config/systemd/user/plugin_loader.service`。这一路径不能证明是官方安装。当前用户可先运行 `--inspect decky-user-retirement`。只接受 x86_64 SteamOS 上使用默认配置目录的普通本地账号，且单元必须已停止、已禁用、没有覆盖、关联启动或等候作业，当前系统旧服务和工具箱用户服务均不存在。只识别直接执行本人 `homebrew/services/PluginLoader` 的受限配置。自定义命令、额外参数、钩子和复杂启用关系会被拒绝。
 
-在「游戏平台」选择「移出旧版已禁用的用户服务」，或预览 `--action decky-user-park`，确认后加 `--apply`。服务文件原样移至同目录下私有的 `.steamos-toolbox-decky-user/`，文件名记录 inode、权限和 SHA-256。程序不会重载服务、删除加载器或更改插件。待用户服务管理器刷新后，再用 `--inspect decky-services` 确认旧单元已消失。若要回退，请先移除冲突的新服务，使用 `--action decky-user-restore` 预览并确认。只恢复未改动的单元到缺失位置，不启用或启动它。旧加载器内容和来源未在此步骤核验。
+在「插件相关 → Decky 插件商店 → Decky 管理」选择「移出旧版已禁用的用户服务」，或预览 `--action decky-user-park`，确认后加 `--apply`。服务文件原样移至同目录下私有的 `.steamos-toolbox-decky-user/`，文件名记录 inode、权限和 SHA-256。程序不会重载服务、删除加载器或更改插件。待用户服务管理器刷新后，再用 `--inspect decky-services` 确认旧单元已消失。若要回退，请先移除冲突的新服务，使用 `--action decky-user-restore` 预览并确认。只恢复未改动的单元到缺失位置，不启用或启动它。旧加载器内容和来源未在此步骤核验。
 
 退役旧系统和用户服务后，用 `--action decky-service-install-stopped --apply` 安装未启动、未启用的工具箱 Decky 用户服务。若已安装并停止该服务，可用 `--decky-state-restore decky-state-ID settings --apply`（或 `data`）把一类备份恢复到当前用户不存在的同名目录。不会合并或覆盖已有数据。需要撤销时用 `--decky-state-park decky-state-ID settings --apply`，只移回同一收据恢复且未改变的数据，放到私有备份中，不删除。若要重新放回已撤回的目录，使用 `--decky-state-reapply decky-state-ID settings` 或将最后一项换成 `data`。预览后加 `--apply`，只在目标缺失、备份和撤回目录仍与记录匹配时移动。首次恢复过程中若有其他程序创建了目标目录，请先检查保留的副本，不要强行覆盖。恢复、撤回和重新放回均不改变服务状态。恢复完成后，用 `--action decky-service-activate --apply` 验证此单元、启用并启动；若旧目录仍在，保留现有目录或用恢复演练查看，不要强行覆盖。两种安装都会为原生 Steam 创建本地调试标记，但迁移模式不会提前启动加载器。
 

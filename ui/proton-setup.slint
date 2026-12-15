@@ -1,5 +1,15 @@
 import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 
+// Keep the source mode across a cancelled review, which recreates the form.
+// Client, family and input still belong to the window and reset on page change.
+export global ProtonReview {
+    in-out property <bool> local;
+    pure callback archive-name(string) -> string;
+    pure callback offline-target(string, string) -> string;
+    pure callback exact-tag(string, string) -> bool;
+    callback download-path(string) -> string;
+}
+
 export component ProtonSetup inherits VerticalLayout {
     in property <bool> english;
     in property <bool> native-available;
@@ -20,6 +30,21 @@ export component ProtonSetup inherits VerticalLayout {
     in-out property <string> tag;
     private property <bool> picked: client == "native" ? native-available : client == "flatpak" && flatpak-available;
     private property <bool> online: fetch-state != "";
+    private property <bool> local: root.custom && ProtonReview.local;
+    private property <bool> manual: root.custom && !root.online && !root.local;
+    private property <string> archive-name: root.local ? ProtonReview.archive-name(root.family) : "";
+    private property <string> offline-target: root.local ? ProtonReview.offline-target(root.family, root.tag) : "";
+    private property <bool> valid-tag: root.custom && !root.local && ProtonReview.exact-tag(root.family, root.tag);
+    private property <bool> reviewable: root.enabled && root.picked
+        && (!root.custom || (root.local ? root.offline-target != "" : root.valid-tag && (!root.online || root.fetch-state == "ready")));
+    function review() {
+        if !root.reviewable { return; }
+        if root.local {
+            root.preview(root.client == "flatpak" ? "proton-offline-flatpak" : "proton-offline", root.offline-target);
+        } else {
+            root.preview(root.family + (root.client == "flatpak" ? "-install-flatpak" : "-install"), root.custom ? root.tag : "latest");
+        }
+    }
     spacing: 8px;
     setup-scroll := ScrollView {
         vertical-stretch: 1;
@@ -28,7 +53,7 @@ export component ProtonSetup inherits VerticalLayout {
         VerticalLayout {
             width: setup-scroll.viewport-width;
             padding-right: 16px;
-            spacing: 14px;
+            spacing: root.height < 550px ? 9px : 14px;
             alignment: start;
             Text {
                 text: root.english ? "1   Choose the Steam client you use" : "1   选择正在使用的 Steam 客户端";
@@ -88,7 +113,12 @@ export component ProtonSetup inherits VerticalLayout {
                     text: root.english ? "Latest stable" : "最新稳定版";
                     primary: !root.custom;
                     enabled: root.enabled && root.picked;
-                    clicked => { root.custom = false; root.fetch-state = ""; }
+                    clicked => {
+                        root.custom = false;
+                        ProtonReview.local = false;
+                        root.tag = "";
+                        root.fetch-state = "";
+                    }
                 }
                 Button {
                     text: root.fetch-state == "loading" ? (root.english ? "Fetching…" : "正在获取…")
@@ -96,13 +126,34 @@ export component ProtonSetup inherits VerticalLayout {
                         : (root.english ? "Browse online" : "在线选版本");
                     primary: root.online;
                     enabled: root.enabled && root.picked && root.fetch-state != "loading";
-                    clicked => { root.custom = true; root.tag = ""; root.fetch(); }
+                    clicked => {
+                        root.custom = true;
+                        ProtonReview.local = false;
+                        root.tag = "";
+                        root.fetch();
+                    }
                 }
                 Button {
                     text: root.english ? "Enter tag" : "手动输入";
-                    primary: root.custom && !root.online;
+                    primary: root.manual;
                     enabled: root.enabled && root.picked;
-                    clicked => { root.custom = true; root.fetch-state = ""; }
+                    clicked => {
+                        if root.local { root.tag = ""; }
+                        root.custom = true;
+                        ProtonReview.local = false;
+                        root.fetch-state = "";
+                    }
+                }
+                Button {
+                    text: root.english ? "Local archive" : "本地安装包";
+                    primary: root.local;
+                    enabled: root.enabled && root.picked;
+                    clicked => {
+                        if !root.local { root.tag = ""; }
+                        root.custom = true;
+                        ProtonReview.local = true;
+                        root.fetch-state = "";
+                    }
                 }
             }
             if root.fetch-state == "ready" : ComboBox {
@@ -123,16 +174,60 @@ export component ProtonSetup inherits VerticalLayout {
                 color: root.muted;
                 wrap: word-wrap;
             }
-            if root.custom && !root.online : LineEdit {
+            if root.manual : LineEdit {
                 text <=> root.tag;
                 height: 44px;
                 enabled: root.enabled && root.picked;
                 placeholder-text: root.english ? "Exact release tag" : "输入该兼容层的完整版本标签";
+                accepted => { root.review(); }
+            }
+            if root.manual && root.tag != "" && !root.valid-tag : Text {
+                text: root.english ? "Enter an exact tag for this tool, without spaces. For latest, choose Latest stable."
+                    : "请输入所选兼容层的完整版本标签，不含空格。如需最新版本，请选最新稳定版。";
+                color: root.title;
+                wrap: word-wrap;
+            }
+            if root.local : VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: (root.english ? "Supported file: " : "支持的文件：") + root.archive-name;
+                    color: root.title;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    height: 44px;
+                    path-input := LineEdit {
+                        text <=> root.tag;
+                        enabled: root.enabled && root.picked;
+                        placeholder-text: root.english ? "Absolute archive path" : "输入本地安装包的绝对路径";
+                        accepted => { root.review(); }
+                    }
+                    Button {
+                        text: root.tag == "" ? "~/Downloads" : root.english ? "Clear" : "清空";
+                        enabled: root.enabled && root.picked;
+                        clicked => {
+                            root.tag = root.tag == "" ? ProtonReview.download-path(root.family) : "";
+                            path-input.focus();
+                        }
+                    }
+                }
+                Text {
+                    text: root.tag != "" && root.offline-target == ""
+                        ? (root.english ? "Use an absolute file path. Avoid .., | and spaces at the end."
+                            : "请输入文件的绝对路径，不含上级目录、| 或结尾空格。")
+                        : (root.english ? "Offline. The file size and SHA-256 are checked after confirmation."
+                            : "不联网。确认后才会核对文件大小和 SHA-256。");
+                    color: root.tag != "" && root.offline-target == "" ? root.title : root.muted;
+                    wrap: word-wrap;
+                }
             }
             if root.picked : Text {
                 text: (root.client == "native" ? (root.english ? "Native Steam" : "原生 Steam") : "Flatpak Steam")
                     + "   /   " + (root.family == "ge" ? "GE-Proton" : root.family == "cachy" ? "CachyOS SLR" : "DW Proton")
-                    + "   /   " + (root.custom ? (root.tag == "" ? "…" : root.tag) : root.english ? "Latest stable" : "最新稳定版");
+                    + "   /   " + (root.local ? (root.english ? "Local archive" : "本地安装包")
+                        : root.custom ? (root.valid-tag ? root.tag : "…") : root.english ? "Latest stable" : "最新稳定版");
                 color: root.accent;
                 wrap: word-wrap;
             }
@@ -142,7 +237,7 @@ export component ProtonSetup inherits VerticalLayout {
         height: 46px;
         primary: true;
         text: root.english ? "Review installation" : "核对安装方案";
-        enabled: root.enabled && root.picked && (!root.custom || (root.tag != "" && root.tag != "latest"));
-        clicked => { root.preview(root.family + (root.client == "flatpak" ? "-install-flatpak" : "-install"), root.custom ? root.tag : "latest"); }
+        enabled: root.reviewable;
+        clicked => { root.review(); }
     }
 }
