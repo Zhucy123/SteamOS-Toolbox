@@ -3,6 +3,8 @@ pub mod advanced;
 pub mod asklink;
 pub mod cache;
 pub mod catalog;
+pub mod classic_admin;
+pub mod classic_recovery;
 pub mod clover;
 pub mod cryo_memory;
 pub mod decky;

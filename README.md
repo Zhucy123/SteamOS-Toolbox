@@ -1,5 +1,8 @@
 # SteamOS Toolbox
 
+> **当前分支：GTK 经典版 · `compat/legacy-ui`**
+> 想用原版 Steam Deck 工具箱界面，请看 [经典版构建、启动与 42 个入口的实际范围](classic/README.md)，构建命令为 `bash ci/build-classic.sh`。下文介绍主线 Slint 版，原来的构建命令不会切换到经典版。
+
 为 SteamOS 桌面模式提供软件管理、游戏库备份、Proton 管理和系统维护。界面使用 Rust 和 Slint 开发，支持简体中文、English、深色和浅色主题。
 
 **当前版本为 `0.2.0-beta.119`，处于测试阶段。** 主要面向 x86_64 SteamOS。已在 Steam Deck 上验证桌面交互，其他机型按硬件和系统能力开放功能。ARM64 仅有有限功能的试用构建。详见[设备兼容性](COMPATIBILITY.md)。
